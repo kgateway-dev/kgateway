@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/onsi/gomega/types"
 	"go.uber.org/mock/gomock"
 	"istio.io/istio/pkg/kube/krt"
 	corev1 "k8s.io/api/core/v1"
@@ -86,6 +87,9 @@ func tlsToIr(tlsRoute *gwv1a2.TLSRoute) *ir.TlsRouteIR {
 		},
 		SourceObject: tlsRoute,
 		ParentRefs:   tlsRoute.Spec.ParentRefs,
+	}
+	for _, h := range tlsRoute.Spec.Hostnames {
+		routeir.Hostnames = append(routeir.Hostnames, string(h))
 	}
 	if len(tlsRoute.Spec.Rules) == 0 {
 		return routeir
@@ -1131,6 +1135,90 @@ var _ = Describe("Translator TCPRoute Listener", func() {
 			tcpListener := translatedListener.TcpFilterChain[0]
 			Expect(tcpListener.FilterChainCommon.TLS).NotTo(BeNil())
 			Expect(tcpListener.FilterChainCommon.TLS.AlpnProtocols).To(Equal([]string{string(annotations.AllowEmptyAlpnProtocols)}))
+			Expect(tcpListener.FilterChainCommon.Matcher.SniDomains).To(Equal([]string{"example.com"}))
+		})
+
+		Context("with several routes on the port", func() {
+			var (
+				parentRefs  []gwv1.ParentReference
+				backendRefs []gwv1.BackendRef
+			)
+
+			BeforeEach(func() {
+				parentRefs = []gwv1.ParentReference{
+					{
+						Name:      gwv1.ObjectName("test-gateway"),
+						Namespace: new(gwv1.Namespace("default")),
+						Kind:      new(gwv1.Kind(wellknown.GatewayKind)),
+					},
+				}
+				backendRefs = []gwv1.BackendRef{
+					{
+						BackendObjectReference: gwv1.BackendObjectReference{
+							Name:      "backend-svc1",
+							Namespace: new(gwv1.Namespace("default")),
+							Port:      new(gwv1.PortNumber(3001)),
+						},
+					},
+				}
+
+				certPEM, keyPEM, err := k8scert.GenerateSelfSignedCertKey("example.com", nil, nil)
+				Expect(err).NotTo(HaveOccurred())
+
+				queries.EXPECT().
+					GetSecretForRef(
+						gomock.Any(),
+						gomock.Any(),
+						wellknown.GatewayGVK.GroupKind(),
+						"default",
+						gomock.Eq(tlsSecretRef),
+					).
+					Return(&ir.Secret{
+						ObjectSource: ir.ObjectSource{
+							Group:     "",
+							Kind:      "Secret",
+							Namespace: "default",
+							Name:      string(tlsSecretRef.Name),
+						},
+						Data: map[string][]byte{
+							corev1.TLSCertKey:       certPEM,
+							corev1.TLSPrivateKeyKey: keyPEM,
+						},
+					}, nil).
+					AnyTimes()
+			})
+
+			It("should match only the hostname of the listener the TCPRoute is attached to", func() {
+				By("Creating a second TLS listener on the same port with another hostname")
+				otherListener := *gwListener.DeepCopy()
+				otherListener.Name = "bar-tls-tcproute"
+				otherListener.Hostname = new(gwv1.Hostname("other.example.com"))
+
+				route := tcpRoute("tcp-route")
+				route.Spec = gwv1a2.TCPRouteSpec{
+					CommonRouteSpec: gwv1.CommonRouteSpec{ParentRefs: parentRefs},
+					Rules:           []gwv1a2.TCPRouteRule{{BackendRefs: backendRefs}},
+				}
+				otherRoute := tcpRoute("other-tcp-route")
+				otherRoute.Spec = *route.Spec.DeepCopy()
+
+				ml.AppendTlsListener(lisToIr(gwListener), []*query.RouteInfo{{Object: tcpToIr(route)}}, listenerReporter)
+				ml.AppendTlsListener(lisToIr(otherListener), []*query.RouteInfo{{Object: tcpToIr(otherRoute)}}, statusReporter.Gateway(gateway).Listener(&otherListener))
+				Expect(ml.Listeners).To(HaveLen(1))
+
+				By("Validating that each TCPRoute's filter chain matches its own listener's hostname")
+				translatedListener := ml.Listeners[0].TranslateListener(krt.TestingDummyContext{}, ctx, queries, statusReporter)
+				haveChain := func(name, sni string) types.GomegaMatcher {
+					return SatisfyAll(
+						WithTransform(func(c ir.TcpIR) string { return c.FilterChainName }, ContainSubstring(name)),
+						WithTransform(func(c ir.TcpIR) []string { return c.Matcher.SniDomains }, Equal([]string{sni})),
+					)
+				}
+				Expect(translatedListener.TcpFilterChain).To(ConsistOf(
+					haveChain("default.tcp-route", "example.com"),
+					haveChain("default.other-tcp-route", "other.example.com"),
+				))
+			})
 		})
 	})
 })
