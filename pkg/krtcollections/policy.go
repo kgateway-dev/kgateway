@@ -11,6 +11,7 @@ import (
 	"istio.io/istio/pkg/ptr"
 	"istio.io/istio/pkg/slices"
 	"istio.io/istio/pkg/util/smallset"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -472,6 +473,12 @@ func (i *BackendIndex) GetBackendFromRef(kctx krt.HandlerContext, src ir.ObjectS
 type GatewayIndex struct {
 	Gateways            krt.Collection[ir.Gateway]
 	GatewaysForDeployer krt.Collection[ir.GatewayForDeployer]
+	// Validation holds the inputs that each Gateway's configuration is validated
+	// with. It is nil when GatewayIndexConfig.ConfigMaps is nil.
+	Validation krt.Collection[GatewayValidation]
+	// RunningBootstraps lists the bootstrap revisions that each Gateway's proxy pods
+	// run. It is nil when GatewayIndexConfig.Pods is nil.
+	RunningBootstraps krt.Collection[GatewayRunningBootstraps]
 }
 
 type GatewayIndexConfig struct {
@@ -483,6 +490,13 @@ type GatewayIndexConfig struct {
 	ListenerSets        krt.Collection[*gwv1.ListenerSet]
 	GatewayClasses      krt.Collection[*gwv1.GatewayClass]
 	Namespaces          krt.Collection[NamespaceMetadata]
+	// ConfigMaps are read to build each Gateway's ValidationInputs. These hold the
+	// validation runtime of the Gateway's current bootstrap and the ports that
+	// bootstrap listens on. When ConfigMaps is nil, every Gateway is validated with
+	// Envoy's defaults and the default reserved ports.
+	ConfigMaps krt.Collection[*corev1.ConfigMap]
+	// Pods are read to build each Gateway's RunningBootstraps.
+	Pods krt.Collection[WrappedPod]
 
 	gatewaysForDeployerTransformationFunc func(config *GatewayIndexConfig) func(kctx krt.HandlerContext, gw *gwv1.Gateway) *ir.GatewayForDeployer
 	gatewaysForEnvoyTransformationFunc    func(config *GatewayIndexConfig) func(kctx krt.HandlerContext, gw *gwv1.Gateway) *ir.Gateway
@@ -520,9 +534,27 @@ func NewGatewayIndex(config GatewayIndexConfig, opts ...GatewayIndexConfigOption
 	gatewaySpecs := krt.NewCollection(config.Gateways, func(_ krt.HandlerContext, gw *gwv1.Gateway) *gatewaySpec {
 		return &gatewaySpec{gw: gw}
 	}, config.KrtOpts.ToOptions("GatewaySpecs")...)
+	// Each Gateway's validation inputs are built in a separate collection. A
+	// ConfigMap change that does not change the inputs then does not re-run the Envoy
+	// transformation.
+	if config.ConfigMaps != nil {
+		h.Validation = newGatewayValidation(gatewaySpecs, config.ConfigMaps, config.KrtOpts)
+	}
+	if config.Pods != nil {
+		h.RunningBootstraps = newGatewayRunningBootstraps(gatewaySpecs, config.Pods, config.KrtOpts)
+	}
 	envoyTransformation := config.gatewaysForEnvoyTransformationFunc(&config)
 	h.Gateways = krt.NewCollection(gatewaySpecs, func(kctx krt.HandlerContext, gw gatewaySpec) *ir.Gateway {
-		return envoyTransformation(kctx, gw.gw)
+		// Set the validation inputs here, not in the transformation, so they are also
+		// set when WithGatewayForEnvoyTransformationFunc replaces the transformation.
+		out := envoyTransformation(kctx, gw.gw)
+		if out == nil || h.Validation == nil {
+			return out
+		}
+		if v := krt.FetchOne(kctx, h.Validation, krt.FilterKey(krt.GetKey(gw.gw))); v != nil {
+			out.ValidationInputs = v.Inputs
+		}
+		return out
 	}, config.KrtOpts.ToOptions("gateways")...)
 
 	return h
