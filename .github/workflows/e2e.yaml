@@ -91,10 +91,10 @@ jobs:
             go-test-args: '-timeout=25m'
             go-test-run-regex: '^TestKgateway$$/^TimeoutRetry$$|^TestKgateway$$/^HeaderModifiers$$|^TestKgateway$$/^RBAC$$|^TestKgateway$$/^HttpACL$$|^TestKgateway$$/^APIKeyAuth$$|^TestKgateway$$/^Transforms$$|^TestRouteReplacement$$|^TestKgateway$$/^RouteDelegation$$|^TestKgateway$$/^JWT$$|^TestKgateway$$/^BasicAuth$$|^TestKgateway$$/^WebSocket$$'
             localstack: 'false'
-          # Oct 28, 2026: ~4 minutes
+          # Nov 24, 2026: ~5 minutes
           - cluster-name: 'cluster-six'
             go-test-args: '-timeout=25m'
-            go-test-run-regex: '^TestListenerSet$$|^TestKgateway$$/^TCPRouteServices$$|^TestKgatewayIstioAutoMtls$$|^TestZeroDowntimeRollout$$'
+            go-test-run-regex: '^TestListenerSet$$|^TestKgateway$$/^TCPRouteServices$$|^TestKgatewayIstioAutoMtls$$|^TestZeroDowntimeRollout$$|^TestBootstrapOverlays$$'
             localstack: 'false'
             ordered-ads: 'true'
           # Oct 28, 2026: ~4 minutes
