@@ -1,7 +1,10 @@
 package locality
 
 import (
+	"bytes"
 	"cmp"
+	"encoding/json"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -33,15 +36,17 @@ func AddToBootstrap(bootstrapYaml []byte) ([]byte, error) {
 // mergeIntoBootstrap merges locality into the bootstrap's node.locality. When locality is
 // nil the input bytes are returned unchanged. Otherwise the bootstrap is decoded into a
 // generic map, merged (preserving unknown fields and any existing locality keys), and
-// re-encoded as YAML. The re-encoding may reorder keys and normalize scalar formatting.
-// This is safe because Envoy parses the YAML again.
+// re-encoded as YAML. The re-encoding may reorder keys and normalize scalar formatting,
+// but keeps every value. This is safe because Envoy parses the YAML again.
 func mergeIntoBootstrap(bootstrapYaml []byte, locality *envoycorev3.Locality) ([]byte, error) {
 	if locality == nil {
 		return bootstrapYaml, nil
 	}
 
-	bootstrap := map[string]any{}
-	if err := yaml.Unmarshal(bootstrapYaml, &bootstrap); err != nil {
+	// Decode without rounding integers through float64, so every value the locality
+	// does not set is encoded again unchanged.
+	bootstrap, err := DecodeYAMLMap(bootstrapYaml)
+	if err != nil {
 		return nil, err
 	}
 
@@ -74,6 +79,30 @@ func mergeIntoBootstrap(bootstrapYaml []byte, locality *envoycorev3.Locality) ([
 	node["locality"] = localityMap
 
 	return yaml.Marshal(bootstrap)
+}
+
+// DecodeYAMLMap decodes a YAML mapping into a generic map. Numbers are decoded as
+// json.Number rather than float64, so encoding the map again with yaml.Marshal keeps
+// every value, including integers above 2^53. Key order and number formatting may
+// change. An empty document decodes to an empty map.
+func DecodeYAMLMap(data []byte) (map[string]any, error) {
+	// Convert to JSON, which keeps integers exact, then decode without float64.
+	jsn, err := yaml.YAMLToJSON(data)
+	if err != nil {
+		return nil, fmt.Errorf("does not parse as YAML: %w", err)
+	}
+	var m map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(jsn))
+	decoder.UseNumber()
+	if err := decoder.Decode(&m); err != nil {
+		return nil, fmt.Errorf("is not a YAML mapping: %w", err)
+	}
+
+	// Treat an empty document as an empty mapping.
+	if m == nil {
+		m = map[string]any{}
+	}
+	return m, nil
 }
 
 // localityFromEnvOrLabels returns the proxy's locality. Each field comes from its

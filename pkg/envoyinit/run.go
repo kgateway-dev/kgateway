@@ -2,17 +2,15 @@ package envoyinit
 
 import (
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"syscall"
 
-	envoybootstrapv3 "github.com/envoyproxy/go-control-plane/envoy/config/bootstrap/v3"
-	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
-	envoytlsv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/tls/v3"
+	"sigs.k8s.io/yaml"
 
 	"github.com/kgateway-dev/kgateway/v2/internal/envoyinit/pkg/locality"
 	"github.com/kgateway-dev/kgateway/v2/internal/envoyinit/pkg/utils"
-	"github.com/kgateway-dev/kgateway/v2/pkg/utils/protoutils"
 )
 
 const (
@@ -50,28 +48,9 @@ func RunEnvoy(envoyExecutable, inputPath, outputPath string) {
 	}
 	if caPath != "" {
 		log.Printf("Using OS CA certificate for proxy: %s", caPath)
-		// If the CA cert path is set, we need to set the CA cert path in the bootstrap config
-		var bootstrap envoybootstrapv3.Bootstrap
-		err := protoutils.UnmarshalYaml(bootstrapConfig, &bootstrap)
+		bootstrapConfig, err = addSystemCASecret(bootstrapConfig, caPath)
 		if err != nil {
-			log.Fatalf("failed to unmarshal bootstrap config: %v", err)
-		}
-		bootstrap.GetStaticResources().Secrets = append(bootstrap.GetStaticResources().GetSecrets(), &envoytlsv3.Secret{
-			Name: utils.SystemCaSecretName,
-			Type: &envoytlsv3.Secret_ValidationContext{
-				ValidationContext: &envoytlsv3.CertificateValidationContext{
-					TrustedCa: &envoycorev3.DataSource{
-						Specifier: &envoycorev3.DataSource_Filename{
-							Filename: caPath,
-						},
-					},
-				},
-			},
-		})
-
-		bootstrapConfig, err = protoutils.MarshalBytes(&bootstrap)
-		if err != nil {
-			log.Fatalf("failed to marshal bootstrap config: %v", err)
+			log.Fatalf("failed to add the system CA secret to the bootstrap: %v", err)
 		}
 	}
 
@@ -139,4 +118,60 @@ func getOSRootFilePath() (string, error) {
 		}
 	}
 	return "", errors.New("OS CA Cert could not be found for agent")
+}
+
+// addSystemCASecret appends a static secret named SYSTEM_CA_CERT to the bootstrap's
+// static_resources.secrets, and returns the bootstrap as YAML. The secret trusts the CA
+// bundle at caPath.
+//
+// It edits the bootstrap as a generic map, not as an Envoy Bootstrap proto. A field or
+// extension type this binary does not know reaches Envoy unchanged, and Envoy alone
+// decides whether the bootstrap is valid. Re-encoding can change key order and number
+// formatting, but integers are not rounded through float64.
+//
+// A bootstrap may spell the field static_resources or staticResources. The secret goes
+// into whichever is present. When neither is present, a new static_resources is added.
+func addSystemCASecret(bootstrapYAML []byte, caPath string) ([]byte, error) {
+	// Decode the bootstrap into a generic map without rounding integers.
+	bootstrap, err := locality.DecodeYAMLMap(bootstrapYAML)
+	if err != nil {
+		return nil, fmt.Errorf("the bootstrap %w", err)
+	}
+
+	// Find static_resources under either spelling, creating it when neither is set.
+	key := "static_resources"
+	if _, ok := bootstrap[key]; !ok {
+		if _, ok := bootstrap["staticResources"]; ok {
+			key = "staticResources"
+		}
+	}
+	staticResources, ok := bootstrap[key].(map[string]any)
+	if !ok {
+		if bootstrap[key] != nil {
+			return nil, fmt.Errorf("the bootstrap's %s is not a mapping", key)
+		}
+		staticResources = map[string]any{}
+		bootstrap[key] = staticResources
+	}
+
+	// Append the secret to the existing secrets.
+	secrets, ok := staticResources["secrets"].([]any)
+	if !ok && staticResources["secrets"] != nil {
+		return nil, fmt.Errorf("the bootstrap's %s.secrets is not a list", key)
+	}
+	staticResources["secrets"] = append(secrets, map[string]any{
+		"name": utils.SystemCaSecretName,
+		"validation_context": map[string]any{
+			"trusted_ca": map[string]any{
+				"filename": caPath,
+			},
+		},
+	})
+
+	// Encode the result as YAML.
+	out, err := yaml.Marshal(bootstrap)
+	if err != nil {
+		return nil, fmt.Errorf("failed to encode the bootstrap: %w", err)
+	}
+	return out, nil
 }
