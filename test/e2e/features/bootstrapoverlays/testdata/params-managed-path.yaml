@@ -1,0 +1,18 @@
+# A bootstrap overlay that sets node, a path the control plane manages. It only adds
+# a metadata key, so the node keeps the role that the controller uses to select the
+# proxy's configuration.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayParameters
+metadata:
+  name: bootstrap-overlays
+  namespace: default
+spec:
+  kube:
+    envoyContainer:
+      bootstrap:
+        overlay:
+          mergeStrategy: StructuredMerge
+          value:
+            node:
+              metadata:
+                e2e_marker: set

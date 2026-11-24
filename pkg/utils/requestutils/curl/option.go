@@ -318,6 +318,16 @@ func WithCookieJar(cookieJar string) Option {
 	}
 }
 
+// WithRequestTarget returns the Option to send target, exactly as written, as the
+// request target. The request target is the path and query in the request line. This
+// lets a test send what a client normally does not, such as a URL fragment.
+// https://curl.se/docs/manpage.html#--request-target
+func WithRequestTarget(target string) Option {
+	return func(config *requestConfig) {
+		config.requestTarget = target
+	}
+}
+
 func WithProxyProto() Option {
 	return func(config *requestConfig) {
 		config.proxyProto = true
