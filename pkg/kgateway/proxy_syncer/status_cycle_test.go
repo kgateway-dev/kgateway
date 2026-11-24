@@ -17,6 +17,7 @@ import (
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 	gatewayfake "sigs.k8s.io/gateway-api/pkg/client/clientset/versioned/fake"
 
+	"github.com/kgateway-dev/kgateway/v2/api/conditions"
 	apifake "github.com/kgateway-dev/kgateway/v2/pkg/apiclient/fake"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/wellknown"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/krtutil"
@@ -521,7 +522,7 @@ func TestGatewayWriterReportsDeployerVerdict(t *testing.T) {
 	}
 
 	pushes := settledPushes()
-	f.paramsStatus.Set(gwNN, generation, errors.New("invalid parametersRef"))
+	f.paramsStatus.Set(gwNN, generation, errors.New("invalid parametersRef"), reports.DeployerConditions{})
 	require.Eventually(t, func() bool { return f.queue.count(gatewayResource()) > pushes },
 		5*time.Second, 10*time.Millisecond, "a failed verdict should enqueue the Gateway")
 	waitForDesired(gwv1.GatewayReasonInvalidParameters)
@@ -535,7 +536,7 @@ func TestGatewayWriterReportsDeployerVerdict(t *testing.T) {
 
 	// A deployer retry publishes the same verdict again; nothing may be enqueued or written.
 	unchangedPushes := settledPushes()
-	f.paramsStatus.Set(gwNN, generation, errors.New("invalid parametersRef"))
+	f.paramsStatus.Set(gwNN, generation, errors.New("invalid parametersRef"), reports.DeployerConditions{})
 	require.Never(t, func() bool { return f.queue.count(gatewayResource()) > unchangedPushes },
 		300*time.Millisecond, 10*time.Millisecond, "an unchanged verdict should not enqueue the Gateway")
 	f.gatewayWriter.ApplyStatus(ctx, gatewayResource())
@@ -543,7 +544,7 @@ func TestGatewayWriterReportsDeployerVerdict(t *testing.T) {
 
 	// The parameters are fixed: the new verdict alone must clear the condition.
 	pushes = settledPushes()
-	f.paramsStatus.Set(gwNN, generation, nil)
+	f.paramsStatus.Set(gwNN, generation, nil, reports.DeployerConditions{})
 	require.Eventually(t, func() bool { return f.queue.count(gatewayResource()) > pushes },
 		5*time.Second, 10*time.Millisecond, "a changed verdict should enqueue the Gateway")
 	waitForDesired(gwv1.GatewayReasonAccepted)
@@ -551,6 +552,52 @@ func TestGatewayWriterReportsDeployerVerdict(t *testing.T) {
 	require.Equal(t, 2, f.statusWrites("gateways"))
 	waitForEcho(gwv1.GatewayReasonAccepted)
 	require.Equal(t, metav1.ConditionTrue, accepted().Status)
+}
+
+// TestGatewayWriterReportsDeployerConditions tests that the Gateway writer sets the
+// conditions in the deployer's verdict, and removes a condition the verdict owns and no
+// longer sets.
+func TestGatewayWriterReportsDeployerConditions(t *testing.T) {
+	f := newStatusCycleFixture(t)
+	ctx := context.Background()
+	gwNN := gatewayResource().NamespacedName
+	generation := f.liveGateway(t).Generation
+	owned := []string{conditions.KgatewayConditionBootstrapApplied}
+	// waitForDesired waits until the status the writer would write has the condition when
+	// present is set, and does not have it otherwise.
+	waitForDesired := func(present bool) {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			status, ok := f.gatewayWriter.Desired(gatewayResource(), f.liveGateway(t))
+			return ok && (meta.FindStatusCondition(status.Conditions, conditions.KgatewayConditionBootstrapApplied) != nil) == present
+		}, 5*time.Second, 10*time.Millisecond, "the writer should see the verdict")
+	}
+
+	// A verdict that sets the condition. The writer writes it.
+	f.paramsStatus.Set(gwNN, generation, nil, reports.DeployerConditions{
+		Conditions: []metav1.Condition{{
+			Type:               conditions.KgatewayConditionBootstrapApplied,
+			Status:             metav1.ConditionTrue,
+			Reason:             conditions.KgatewayReasonBootstrapApplied,
+			Message:            "applied",
+			ObservedGeneration: generation,
+		}},
+		OwnedTypes: owned,
+	})
+	waitForDesired(true)
+	f.gatewayWriter.ApplyStatus(ctx, gatewayResource())
+	require.Eventually(t, func() bool {
+		cond := meta.FindStatusCondition(f.liveGateway(t).Status.Conditions, conditions.KgatewayConditionBootstrapApplied)
+		return cond != nil && cond.Reason == conditions.KgatewayReasonBootstrapApplied && cond.ObservedGeneration == generation
+	}, 5*time.Second, 10*time.Millisecond, "the writer should set the condition")
+
+	// A verdict that owns the condition and does not set it. The writer removes it.
+	f.paramsStatus.Set(gwNN, generation, nil, reports.DeployerConditions{OwnedTypes: owned})
+	waitForDesired(false)
+	f.gatewayWriter.ApplyStatus(ctx, gatewayResource())
+	require.Eventually(t, func() bool {
+		return meta.FindStatusCondition(f.liveGateway(t).Status.Conditions, conditions.KgatewayConditionBootstrapApplied) == nil
+	}, 5*time.Second, 10*time.Millisecond, "the writer should remove the condition")
 }
 
 // TestStatusWritersAreIdempotent runs the same invariant through the exported harness, on

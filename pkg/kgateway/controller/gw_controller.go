@@ -8,6 +8,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"unicode/utf8"
 
 	"istio.io/istio/pkg/config/schema/gvk"
 	"istio.io/istio/pkg/config/schema/gvr"
@@ -17,22 +18,26 @@ import (
 	"istio.io/istio/pkg/kube/krt"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/client-go/tools/cache"
+	"k8s.io/client-go/tools/events"
 	utilretry "k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/certwatcher"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
+	"github.com/kgateway-dev/kgateway/v2/api/conditions"
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
 	"github.com/kgateway-dev/kgateway/v2/pkg/deployer"
 	internaldeployer "github.com/kgateway-dev/kgateway/v2/pkg/kgateway/deployer"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/wellknown"
+	"github.com/kgateway-dev/kgateway/v2/pkg/krtcollections"
 	"github.com/kgateway-dev/kgateway/v2/pkg/logging"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
@@ -42,6 +47,19 @@ import (
 
 const (
 	GatewayAutoDeployAnnotationKey = "gateway.kgateway.dev/auto-deploy"
+
+	// maxEventNoteLength is the API server's limit, in bytes, on the note of an
+	// events.k8s.io event.
+	maxEventNoteLength = 1024
+	// maxConditionMessageLength is the API server's limit, in characters, on a
+	// condition message.
+	maxConditionMessageLength = 32768
+	// maxOverlayErrorLength is the most bytes of a bootstrap overlay error that a
+	// condition message includes. Envoy's error names the rejected field first, and
+	// can then include the whole rejected message.
+	maxOverlayErrorLength = 4096
+	// truncatedSuffix is appended to a text that truncateText shortens.
+	truncatedSuffix = " ... (truncated; the controller log has the full text)"
 )
 
 var logger = logging.New("gateway-controller")
@@ -66,9 +84,19 @@ type gatewayReconciler struct {
 
 	controllerExtension pluginsdk.GatewayControllerExtension
 
+	// recorder records the events the deployer reports on Gateways.
+	recorder events.EventRecorder
+
+	// runningBootstraps holds the bootstrap revisions that each Gateway's proxy pods
+	// run. The deployer keeps these revisions in the generated ConfigMap. It is nil
+	// when the GatewayIndex does not provide it.
+	runningBootstraps krt.Collection[krtcollections.GatewayRunningBootstraps]
+
 	// paramsStatus is where Reconcile reports whether each Gateway's objects could be built
-	// from its parameters. The Gateway status writer turns a failure into
-	// Accepted=False/InvalidParameters; this controller never writes that condition itself.
+	// from its parameters, and the other conditions the deployer reports, such as
+	// kgateway.dev/BootstrapApplied. The Gateway status writer turns a failure into
+	// Accepted=False/InvalidParameters and sets the other conditions. This controller never
+	// writes a Gateway condition itself.
 	paramsStatus *reports.GatewayParametersStatus
 
 	queue controllers.Queue
@@ -87,6 +115,7 @@ func NewGatewayReconciler(
 		scheme:              cfg.Mgr.GetScheme(),
 		controllerName:      cfg.ControllerName,
 		controllerExtension: controllerExtension,
+		recorder:            cfg.Mgr.GetEventRecorder(cfg.ControllerName),
 
 		gwClient:         kclient.NewFilteredDelayed[*gwv1.Gateway](cfg.Client, gvr.KubernetesGateway, filter),
 		gwClassClient:    kclient.NewFilteredDelayed[*gwv1.GatewayClass](cfg.Client, gvr.GatewayClass, filter),
@@ -207,12 +236,38 @@ func NewGatewayReconciler(
 		r.queue.Add(ref)
 	})
 
+	// Reconcile a Gateway when the bootstrap revisions that its proxy pods run change.
+	// The reconcile can then remove a revision that no pod uses from the generated
+	// ConfigMap.
+	if running := cfg.CommonCollections.GatewayIndex.RunningBootstraps; running != nil {
+		r.runningBootstraps = running
+		running.Register(func(o krt.Event[krtcollections.GatewayRunningBootstraps]) {
+			ref := o.Latest().Gateway
+			logger.Debug("reconciling Gateway due to a change in the bootstraps its proxies run", "ref", ref)
+			r.queue.Add(ref)
+		})
+	}
+
 	// Add a handler to reconcile the parent Gateway when child objects (Deployment, Service, etc.)
-	parentHandler := controllers.ObjectHandler(controllers.EnqueueForParentHandler(r.queue, gvk.KubernetesGateway))
+	enqueueParent := controllers.EnqueueForParentHandler(r.queue, gvk.KubernetesGateway)
+	parentHandler := controllers.ObjectHandler(enqueueParent)
 	r.deploymentClient.AddEventHandler(parentHandler)
 	r.svcAccountClient.AddEventHandler(parentHandler)
 	r.svcClient.AddEventHandler(parentHandler)
 	r.configMapClient.AddEventHandler(parentHandler)
+
+	// When a ReplicaSet of a proxy Deployment changes, reconcile the Deployment's
+	// Gateway. The reconcile removes a bootstrap revision from the generated ConfigMap
+	// once no ReplicaSet can create a pod that uses it.
+	r.gwParams.GetReplicaSetClient().AddEventHandler(controllers.ObjectHandler(func(o controllers.Object) {
+		owner := metav1.GetControllerOf(o)
+		if owner == nil || owner.Kind != wellknown.DeploymentGVK.Kind {
+			return
+		}
+		if dep := r.deploymentClient.Get(owner.Name, o.GetNamespace()); dep != nil {
+			enqueueParent(dep)
+		}
+	}))
 
 	// Register controller extensions
 	if controllerExtension != nil {
@@ -246,6 +301,13 @@ func (r *gatewayReconciler) Start(ctx context.Context) error {
 	// Add GatewayParameters cache sync handlers
 	hasSynced = append(hasSynced, r.gwParams.GetCacheSyncHandlers()...)
 
+	// Also wait for the running bootstrap revisions. The deployer removes a revision
+	// that no pod runs. Before this collection syncs, a reconcile would see no running
+	// revisions and could remove ones that pods still use.
+	if r.runningBootstraps != nil {
+		hasSynced = append(hasSynced, r.runningBootstraps.HasSynced)
+	}
+
 	// Wait for all caches to sync
 	kube.WaitForCacheSync("GatewayController", ctx.Done(), hasSynced...)
 	if r.controllerExtension != nil {
@@ -258,6 +320,7 @@ func (r *gatewayReconciler) Start(ctx context.Context) error {
 		r.gwClient,
 		r.gwClassClient,
 		r.gwParamClient,
+		r.gwParams.GetReplicaSetClient(),
 		r.nsClient,
 		r.deploymentClient,
 		r.svcAccountClient,
@@ -280,6 +343,7 @@ func (r *gatewayReconciler) Reconcile(req types.NamespacedName) (rErr error) {
 	if gw == nil || gw.GetDeletionTimestamp() != nil {
 		// ignore the event if the Gateway is not found. A subsequent event should handle this if needed
 		logger.Debug("gateway not found, skipping reconciliation", "ref", req)
+		internaldeployer.ForgetBootstrapOverlayMetrics(req)
 		r.paramsStatus.Remove(req)
 		return nil
 	}
@@ -304,30 +368,132 @@ func (r *gatewayReconciler) Reconcile(req types.NamespacedName) (rErr error) {
 
 	logger.Info("reconciling Gateway", "ref", req)
 	ctx := r.ctx
-	objs, err := r.deployer.GetObjsToDeploy(ctx, gw)
-	// ErrNoValidPorts is only returned once the GatewayParameters resolve, so the parameters
-	// are valid; the listener ports' own status is reported from the translator.
-	noValidPorts := errors.Is(err, internaldeployer.ErrNoValidPorts)
-	if err != nil && !noValidPorts {
+	objs, report, err := r.deployer.GetObjsToDeployWithReport(ctx, gw)
+	if errors.Is(err, internaldeployer.ErrNoValidPorts) {
+		// ErrNoValidPorts is returned only after the GatewayParameters resolve, so the
+		// parameters are valid. The translator reports the status of the listener ports.
+		// No objects are deployed, so the Gateway keeps its BootstrapApplied condition.
+		r.applyGatewayConditions(gw, nil, reports.DeployerConditions{}, nil)
+		return err
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			// The controller is stopping. The error is not a problem with the Gateway.
+			return err
+		}
+		if errors.Is(err, internaldeployer.ErrBootstrapConfigMapUnreadable) {
+			// A failed read from the API server is not a problem with the Gateway. Its
+			// status and objects are left as they are, and the reconcile is retried.
+			logger.Info("not deploying Gateway: could not read its generated bootstrap ConfigMap; retrying", "ref", req, "error", err)
+			return err
+		}
+		if overlayErr, ok := errors.AsType[*internaldeployer.BootstrapOverlayError](err); ok {
+			// Log the whole error. The condition message includes only the start of the
+			// error, so the sentences added after it are not cut.
+			logger.Info("not deploying Gateway: its bootstrap overlay was not applied", "ref", req, "reason", overlayErr.Reason, "retry", overlayErr.Retry, "error", overlayErr)
+			overlayMsg := truncateText(overlayErr.Error(), maxOverlayErrorLength)
+			cond := metav1.Condition{
+				Type:               conditions.KgatewayConditionBootstrapApplied,
+				Status:             metav1.ConditionFalse,
+				ObservedGeneration: gw.Generation,
+				Reason:             overlayErr.Reason,
+				Message:            overlayMsg,
+			}
+
+			// Add a note when the proxy does not read the generated bootstrap, so the
+			// overlay has no effect on it.
+			if note := overlayErr.MountNote(); note != "" {
+				cond.Message += " " + note
+			}
+
+			evts := overlayErr.Events()
+
+			// Decide whether to report the Gateway's parameters as failed. The status
+			// writer turns a failure into Accepted=False/InvalidParameters.
+			//   - When the bootstrap ConfigMap does not exist yet, the Gateway has no
+			//     proxy. A failure is reported.
+			//   - When the ConfigMap name is empty, the Gateway is treated as having a
+			//     proxy. Only a controller bug leaves the name empty.
+			//   - Otherwise the existing proxy keeps running its last applied bootstrap,
+			//     and the overlay error is not reported as a parameters failure. The
+			//     error from building the other objects is reported, or nil. This
+			//     replaces a failure from an earlier reconcile of the same generation.
+			paramsErr := overlayErr.ObjectsErr
+			hasProxy := overlayErr.ConfigMapName == "" || r.configMapClient.Get(overlayErr.ConfigMapName, gw.Namespace) != nil
+			if !hasProxy {
+				paramsErr = errors.New("No proxy is deployed until the bootstrap overlay applies: " + overlayMsg)
+			}
+
+			// The existing proxy also keeps running its current image. When the objects
+			// that were not deployed use a different image, name both images in the
+			// condition and in an event.
+			if heldBack := r.heldBackProxyImage(gw, overlayErr.Proxy); hasProxy && heldBack != "" {
+				cond.Message += " " + heldBack
+				evts = append(evts, internaldeployer.HeldBackProxyImageEvent(heldBack))
+			}
+			r.applyGatewayConditions(gw, paramsErr, reports.DeployerConditions{
+				Conditions: []metav1.Condition{cond},
+				OwnedTypes: []string{conditions.KgatewayConditionBootstrapApplied},
+			}, evts)
+
+			// Retry only when applying the overlays again can succeed. Otherwise the
+			// Gateway is reconciled again when its GatewayParameters or GatewayClass
+			// change, or when the controller restarts.
+			if overlayErr.Retry {
+				return overlayErr
+			}
+			return nil
+		}
+		if tooLarge, ok := errors.AsType[*internaldeployer.BootstrapConfigMapTooLargeError](err); ok {
+			// The deployer returns this error only for a Gateway without bootstrap
+			// overlays, so there is no BootstrapApplied condition to report it in. Each
+			// reconcile that hits it records a Warning event and leaves the objects as
+			// they are. A change to the proxy's pods or ReplicaSets that frees an
+			// earlier revision starts a new reconcile.
+			logger.Info("not deploying Gateway: its generated bootstrap ConfigMap would be too large", "ref", req, "error", tooLarge)
+			r.applyGatewayConditions(gw, nil, noBootstrapApplied(), nil)
+			evts := tooLarge.Events()
+			if heldBack := r.heldBackProxyImage(gw, tooLarge.Proxy); heldBack != "" {
+				evts = append(evts, internaldeployer.HeldBackProxyImageEvent(heldBack))
+			}
+			r.recordEvents(gw, evts)
+			return nil
+		}
+
 		// if we fail to either reference a valid GatewayParameters or
 		// the GatewayParameters configuration leads to issues building the
-		// objects, we want to set the status to InvalidParameters.
-		r.paramsStatus.Set(req, gw.Generation, err)
-		return err
-	}
-	r.paramsStatus.Set(req, gw.Generation, nil)
-	if noValidPorts {
-		return err
-	}
-	objs = r.deployer.SetNamespaceAndOwnerWithGVK(gw, wellknown.GatewayGVK, objs)
-	err = r.deployer.DeployObjsWithSource(ctx, objs, gw)
-	if err != nil {
+		// objects, we want to set the status to InvalidParameters. The bootstrap
+		// overlay was never tried, so its condition is removed.
+		r.applyGatewayConditions(gw, err, noBootstrapApplied(), nil)
 		return err
 	}
 
+	// Deploy the objects. When that fails, the parameters are still valid, and the
+	// Gateway keeps its BootstrapApplied condition, because the objects in the
+	// deployer's report were not deployed.
+	objs = r.deployer.SetNamespaceAndOwnerWithGVK(gw, wellknown.GatewayGVK, objs)
+	if err := r.deployer.DeployObjsWithSource(ctx, objs, gw); err != nil {
+		r.applyGatewayConditions(gw, nil, reports.DeployerConditions{}, nil)
+		return err
+	}
+
+	// Now that the objects are deployed, apply the conditions and events in the
+	// deployer's report. This runs before the prune, so the conditions are set even
+	// when the prune fails. There is no report when kgateway deploys no proxy for the
+	// Gateway, such as a self-managed Gateway. Then the BootstrapApplied condition and
+	// the overlay metrics from an earlier reconcile are removed.
+	if report != nil {
+		r.applyGatewayConditions(gw, nil, reports.DeployerConditions{
+			Conditions: report.Conditions,
+			OwnedTypes: report.OwnedConditionTypes,
+		}, report.Events)
+	} else {
+		internaldeployer.ForgetBootstrapOverlayMetrics(req)
+		r.applyGatewayConditions(gw, nil, noBootstrapApplied(), nil)
+	}
+
 	// Prune any PDB/HPA/VPA resources that are no longer desired
-	err = r.deployer.PruneRemovedResources(ctx, gw, objs)
-	if err != nil {
+	if err := r.deployer.PruneRemovedResources(ctx, gw, objs); err != nil {
 		return fmt.Errorf("error pruning removed resources for Gateway %s: %w", req, err)
 	}
 
@@ -478,6 +644,102 @@ func updateGatewayAddresses(
 			return *newStatus, true
 		},
 	)
+}
+
+// noBootstrapApplied returns deployer conditions that remove the Gateway's
+// kgateway.dev/BootstrapApplied condition.
+func noBootstrapApplied() reports.DeployerConditions {
+	return reports.DeployerConditions{OwnedTypes: []string{conditions.KgatewayConditionBootstrapApplied}}
+}
+
+// applyGatewayConditions sets the Gateway's conditions for its current generation in
+// paramsStatus. The status writer then updates the Gateway's status from them. This
+// function does not write the Gateway's status.
+//   - paramsErr is why the Gateway's objects could not be built from its parameters, or nil.
+//     The status writer reports it as Accepted=False/InvalidParameters.
+//   - conds are the other conditions the deployer reports on the Gateway. When conds is
+//     empty, paramsStatus keeps the conditions last set for the Gateway.
+//
+// It records evts on the Gateway only when the status, reason or message of a condition in
+// conds changes. A retry, or a change to only the observed generation, does not record the
+// events again.
+func (r *gatewayReconciler) applyGatewayConditions(gw *gwv1.Gateway, paramsErr error, conds reports.DeployerConditions, evts []deployer.ReportEvent) {
+	key := client.ObjectKeyFromObject(gw)
+
+	// Cut each message to the API server's limit, so a long message does not fail the
+	// status update. Cut it before the comparison below. The message set in paramsStatus is
+	// the cut one, so comparing the full message would find a change every time.
+	conds.Conditions = slices.Clone(conds.Conditions)
+	for i := range conds.Conditions {
+		if cut := truncateText(conds.Conditions[i].Message, maxConditionMessageLength); cut != conds.Conditions[i].Message {
+			logger.Info("truncated a Gateway condition message to the API server's limit", "ref", key, "type", conds.Conditions[i].Type, "message", conds.Conditions[i].Message)
+			conds.Conditions[i].Message = cut
+		}
+	}
+
+	// Compare each condition with the one last set in paramsStatus. When none was set, such
+	// as after a controller restart, compare it with the Gateway's status.
+	eventsDue := false
+	for _, c := range conds.Conditions {
+		prev, published := r.paramsStatus.OwnedCondition(key, c.Type)
+		if !published {
+			prev = meta.FindStatusCondition(gw.Status.Conditions, c.Type)
+		}
+		if prev == nil || prev.Status != c.Status || prev.Reason != c.Reason || prev.Message != c.Message {
+			eventsDue = true
+		}
+	}
+
+	// Set the conditions, and record the events that go with a changed condition.
+	r.paramsStatus.Set(key, gw.Generation, paramsErr, conds)
+	if eventsDue {
+		r.recordEvents(gw, evts)
+	}
+}
+
+// heldBackProxyImage returns a sentence that names the image that gw's proxy
+// Deployment runs in the cluster, and the image of rendered, which was not deployed.
+// It returns "" when the two images are the same or either is unknown.
+func (r *gatewayReconciler) heldBackProxyImage(gw *gwv1.Gateway, rendered internaldeployer.RenderedProxy) string {
+	if rendered.DeploymentName == "" {
+		return ""
+	}
+	return internaldeployer.HeldBackProxyImage(r.deploymentClient.Get(rendered.DeploymentName, gw.Namespace), rendered)
+}
+
+// recordEvents records evts on gw. The API server rejects an event whose note is over
+// its limit, so such a note is cut to the limit. The full note is logged.
+func (r *gatewayReconciler) recordEvents(gw *gwv1.Gateway, evts []deployer.ReportEvent) {
+	for _, e := range evts {
+		note := truncateText(e.Note, maxEventNoteLength)
+		if note != e.Note {
+			logger.Info("truncated a Gateway event note to the API server's limit", "ref", client.ObjectKeyFromObject(gw), "reason", e.Reason, "note", e.Note)
+		}
+		r.recorder.Eventf(gw, nil, e.Type, e.Reason, e.Action, "%s", note)
+	}
+}
+
+// truncateText returns s when it is at most limit bytes. Otherwise it returns the start
+// of s followed by truncatedSuffix, at most limit bytes in all. When truncatedSuffix
+// does not fit in limit, it returns the start of s alone. It does not split a
+// multi-byte character.
+func truncateText(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+
+	// Leave room for the suffix when it fits.
+	suffix := truncatedSuffix
+	if limit < len(suffix) {
+		suffix = ""
+	}
+
+	// Cut before the first byte of a character.
+	cut := max(limit-len(suffix), 0)
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + suffix
 }
 
 // setupTLSCertificateWatch configures a watch for xDS TLS certificate changes.

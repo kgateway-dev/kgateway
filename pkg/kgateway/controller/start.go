@@ -150,8 +150,9 @@ func NewControllerBuilder(ctx context.Context, cfg StartConfig) (*ControllerBuil
 	// This only effects metrics in the resources subsystem and is not required for other metrics.
 	metrics.StartResourceSyncMetricsProcessing(ctx)
 
-	// The deployer reports its verdict on each Gateway's parameters through the status
-	// contribution pipeline, so only the status syncer writes the Gateway's Accepted condition.
+	// The deployer reports its verdict on each Gateway's parameters, and its other conditions
+	// such as kgateway.dev/BootstrapApplied, through the status contribution pipeline. Only the
+	// status syncer writes the Gateway's conditions.
 	paramsStatus := reports.NewGatewayParametersStatus(cfg.KrtOptions.ToOptions("GatewayParametersStatus")...)
 
 	// Create the proxy syncer for the Gateway API resources
@@ -274,11 +275,13 @@ func (c *ControllerBuilder) Build(ctx context.Context) error {
 			Tag:        globalSettings.DefaultImageTag,
 			PullPolicy: globalSettings.DefaultImagePullPolicy,
 		},
-		DiscoveryNamespaceFilter: c.cfg.Client.ObjectFilter(),
-		CommonCollections:        c.commoncol,
-		GatewayClassName:         c.cfg.GatewayClassName,
-		CertWatcher:              c.cfg.SetupOpts.CertWatcher,
-		GatewayParametersStatus:  c.paramsStatus,
+		DiscoveryNamespaceFilter:     c.cfg.Client.ObjectFilter(),
+		CommonCollections:            c.commoncol,
+		GatewayClassName:             c.cfg.GatewayClassName,
+		CertWatcher:                  c.cfg.SetupOpts.CertWatcher,
+		BootstrapValidator:           validator.BootstrapValidatorFor(c.cfg.Validator),
+		BootstrapOverlayManagedPaths: globalSettings.BootstrapOverlayManagedPaths,
+		GatewayParametersStatus:      c.paramsStatus,
 	}
 
 	setupLog.Info("creating base gateway controller")
