@@ -3,9 +3,13 @@ package envoyinit
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
+	"path/filepath"
+	"strings"
 	"syscall"
+	"time"
 
 	"sigs.k8s.io/yaml"
 
@@ -30,6 +34,7 @@ const (
 // RunEnvoy run Envoy with bootstrap configuration injected from a file
 func RunEnvoy(envoyExecutable, inputPath, outputPath string) {
 	// 1. Read the configuration and add the node locality to it
+	waitForInputConfig(inputPath, filepath.Dir(defaultInputConfigPath))
 	bootstrapConfig, err := os.ReadFile(inputPath)
 	if err != nil {
 		// The "initializer failed" prefix is asserted by the envoy-wrapper
@@ -174,4 +179,46 @@ func addSystemCASecret(bootstrapYAML []byte, caPath string) ([]byte, error) {
 		return nil, fmt.Errorf("failed to encode the bootstrap: %w", err)
 	}
 	return out, nil
+}
+
+// inputConfigPollInterval is how often envoyinit checks for a missing bootstrap file
+// that INPUT_CONF names.
+const inputConfigPollInterval = time.Second
+
+// waitForInputConfig blocks until path exists. It waits only when INPUT_CONF is set and
+// path is inside configDir, where the generated bootstrap ConfigMap is mounted.
+// Otherwise it returns at once, and the read that follows fails on a missing file.
+//
+// The controller sets INPUT_CONF to the file of the ConfigMap key that holds the pod's
+// bootstrap revision. kubelet fills ConfigMap volumes from a watch-based cache. A pod
+// created right after the ConfigMap is updated can briefly see the previous content,
+// which does not have that key. The wait has no time limit of its own. The pod's
+// startup probe limits how long it can last.
+func waitForInputConfig(path, configDir string) {
+	// Only a key of the generated ConfigMap can be waited for.
+	if os.Getenv(inputConfigPathEnv) == "" || !strings.HasPrefix(filepath.Clean(path), filepath.Clean(configDir)+string(filepath.Separator)) {
+		return
+	}
+
+	waitForFile(path, inputConfigPollInterval, os.Stat, log.Printf)
+}
+
+// waitForFile calls stat on path every interval until stat stops reporting that path
+// does not exist. It returns at once on any other stat error, so the read that follows
+// reports it.
+func waitForFile(path string, interval time.Duration, stat func(string) (fs.FileInfo, error), logf func(string, ...any)) {
+	// Return at once when the file is there, or when stat fails for another reason.
+	_, err := stat(path)
+	if !errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+
+	// Poll until the file appears.
+	logf("Waiting for the bootstrap file %s to appear in the mounted ConfigMap", path)
+	start := time.Now()
+	for errors.Is(err, fs.ErrNotExist) {
+		time.Sleep(interval)
+		_, err = stat(path)
+	}
+	logf("The bootstrap file %s appeared after %s", path, time.Since(start).Round(time.Millisecond))
 }
