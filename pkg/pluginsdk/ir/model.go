@@ -48,6 +48,13 @@ type UniquelyConnectedClient struct {
 	// just the local cluster (https://github.com/kgateway-dev/kgateway/issues/14471).
 	KnowsLocalCluster bool
 
+	// ValidationInputs holds the validation inputs of the bootstrap the client's pod
+	// started with. They are read when the client connects. The client's first
+	// snapshot is not published until the Gateway's configuration is validated with
+	// them. It is nil when the client has no pod, which happens when pod locality is
+	// off. The first snapshot of such a client is not held.
+	ValidationInputs *PodValidationInputs
+
 	// modified role that includes the namespace and the hash of the labels.
 	// we set the client's role to this value in the node metadata. so the snapshot key in the cache
 	// should also be set to this value.
@@ -62,7 +69,8 @@ var _ krt.Equaler[UniquelyConnectedClient] = new(UniquelyConnectedClient)
 
 func (c UniquelyConnectedClient) Equals(k UniquelyConnectedClient) bool {
 	return c.Role == k.Role && c.Namespace == k.Namespace && c.Locality == k.Locality &&
-		c.KnowsLocalCluster == k.KnowsLocalCluster && maps.Equal(c.Labels, k.Labels) && c.resourceName == k.resourceName
+		c.KnowsLocalCluster == k.KnowsLocalCluster && maps.Equal(c.Labels, k.Labels) && c.resourceName == k.resourceName &&
+		c.ValidationInputs.Equals(k.ValidationInputs)
 }
 
 // GatewayNameFromLabels returns the Gateway name recorded on a pod or client,
