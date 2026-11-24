@@ -17,6 +17,7 @@ import (
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/collections"
 	"github.com/kgateway-dev/kgateway/v2/pkg/reports"
+	"github.com/kgateway-dev/kgateway/v2/pkg/validator"
 )
 
 // rateLimiter uses token bucket for overall rate limiting and exponential backoff for per-item rate limiting
@@ -51,9 +52,14 @@ type GatewayConfig struct {
 	AdditionalGatewayClasses map[string]*deployer.GatewayClassInfo
 	// CertWatcher is the shared certificate watcher for xDS TLS
 	CertWatcher *certwatcher.CertWatcher
-	// GatewayParametersStatus receives the deployer's verdict on each Gateway's parameters,
-	// which the status syncer reports as the Gateway's Accepted=False/InvalidParameters.
-	// Without it, invalid parameters are not reported.
+	// BootstrapValidator is passed to the deployer's Inputs of the same name.
+	BootstrapValidator validator.BootstrapValidator
+	// GatewayParametersStatus receives the deployer's report on each Gateway:
+	//   - Whether the Gateway's objects could be built from its parameters. The status
+	//     syncer reports a failure as the Gateway's Accepted=False/InvalidParameters.
+	//   - The other conditions the deployer reports, such as kgateway.dev/BootstrapApplied.
+	//
+	// Without it, neither is reported.
 	GatewayParametersStatus *reports.GatewayParametersStatus
 }
 
@@ -99,6 +105,7 @@ func watchGw(
 		ImageInfo:            cfg.ImageInfo,
 		CommonCollections:    cfg.CommonCollections,
 		GatewayClassName:     cfg.GatewayClassName,
+		BootstrapValidator:   cfg.BootstrapValidator,
 	}
 
 	gwParams := internaldeployer.NewGatewayParameters(cfg.Client, inputs)
