@@ -81,6 +81,10 @@ type ConnectedClient struct {
 	// priorXDSVersion marks a stream that reported config held from an earlier
 	// stream (a reconnect, or a proxy that outlived a controller restart).
 	priorXDSVersion bool
+	// podReady marks a stream whose pod was Ready when the stream was admitted. That
+	// pod's Envoy already serves configuration from an earlier stream. A restarted
+	// Envoy container is not Ready until it has configuration.
+	podReady bool
 }
 
 func newConnectedClient(uniqueClientName, originalRole string) ConnectedClient {
@@ -123,7 +127,10 @@ type callbacksCollection struct {
 	// flag, so a shared name (pod locality off) stops being warm when its last
 	// warm stream closes, even with cold streams left.
 	priorXDSVersions map[string]int
-	stateLock        sync.RWMutex
+	// readyPodStreams counts, per resource name, the streams whose pod was Ready when
+	// they were admitted.
+	readyPodStreams map[string]int
+	stateLock       sync.RWMutex
 
 	trigger *krt.RecomputeTrigger
 	// hooks are start hooks registered on the owning callbacks; nil without an owner.
@@ -244,6 +251,7 @@ func buildCollection(callbacks *callbacks) UniquelyConnectedClientsBuilder {
 			uniqClients:            make(map[string]ir.UniquelyConnectedClient),
 			knownLocalClusterBySid: make(map[int64]bool),
 			priorXDSVersions:       make(map[string]int),
+			readyPodStreams:        make(map[string]int),
 			trigger:                trigger,
 			hooks:                  &callbacks.hooks,
 		}
@@ -309,6 +317,13 @@ func (x *callbacksCollection) del(sid int64) *ir.UniquelyConnectedClient {
 				delete(x.priorXDSVersions, resourceName)
 			}
 		}
+		if c.podReady {
+			if n := x.readyPodStreams[resourceName] - 1; n > 0 {
+				x.readyPodStreams[resourceName] = n
+			} else {
+				delete(x.readyPodStreams, resourceName)
+			}
+		}
 		current := x.uniqClientsCount[resourceName]
 		x.uniqClientsCount[resourceName] = current - 1
 		if current == 1 {
@@ -316,6 +331,7 @@ func (x *callbacksCollection) del(sid int64) *ir.UniquelyConnectedClient {
 			delete(x.uniqClientsCount, resourceName)
 			delete(x.uniqClients, resourceName)
 			delete(x.priorXDSVersions, resourceName)
+			delete(x.readyPodStreams, resourceName)
 			return &ucc
 		}
 	}
@@ -348,6 +364,7 @@ func (x *callbacksCollection) deriveClientIdentity(r *envoy_service_discovery_v3
 	var locality ir.PodLocality
 	var ns string
 	var labels map[string]string
+	var inputs *ir.PodValidationInputs
 	// see if user wants to use pod locality info; this is only possible when podRef is set in getPeerInfo
 	if peer.podRef != nil {
 		k := krt.Named{Name: peer.podRef.Name, Namespace: peer.podRef.Namespace}.ResourceName()
@@ -363,8 +380,18 @@ func (x *callbacksCollection) deriveClientIdentity(r *envoy_service_discovery_v3
 		ns = pod.Namespace
 		labels = pod.AugmentedLabels
 		peer.role = NormalizeGatewayRole(peer.role, ns, labels)
+
+		// Record the validation inputs of the pod's bootstrap. The client key includes
+		// the pod-template-hash label, so every pod of the client runs this bootstrap.
+		inputs = pod.ValidationInputs
+		if inputs == nil {
+			inputs = defaultPodValidationInputs()
+		}
 	}
+
+	// Build the client with the pod's validation inputs.
 	ucc := ir.NewUniquelyConnectedClient(peer.role, ns, labels, locality)
+	ucc.ValidationInputs = inputs
 	return &ucc, nil
 }
 
@@ -463,6 +490,7 @@ func (x *callbacksCollection) add(sid int64, r *envoy_service_discovery_v3.Disco
 	// peer.role is the raw, pre-augmentation role from this first request
 	// (deriveClientIdentity normalizes its own copy); pin it for follow-ups.
 	c = newConnectedClient(ucc.ResourceName(), peer.role)
+	c.podReady = x.podReady(peer.podRef)
 
 	// Re-lock only to publish the new stream into the shared maps. uniqClients
 	// and uniqClientsCount are keyed by resource name and shared across all
@@ -471,6 +499,9 @@ func (x *callbacksCollection) add(sid int64, r *envoy_service_discovery_v3.Disco
 	x.stateLock.Lock()
 	defer x.stateLock.Unlock()
 	x.clients[sid] = c
+	if c.podReady {
+		x.readyPodStreams[ucc.ResourceName()]++
+	}
 	currentUnique := x.uniqClientsCount[ucc.ResourceName()]
 	x.uniqClientsCount[ucc.ResourceName()] = currentUnique + 1
 	if currentUnique == 0 {
@@ -590,6 +621,30 @@ func (x *callbacksCollection) hasPriorXDSVersion(resourceName string) bool {
 	x.stateLock.RLock()
 	defer x.stateLock.RUnlock()
 	return x.priorXDSVersions[resourceName] > 0
+}
+
+// podReady reports whether the pod that ref names is in the pod collection and is
+// Ready.
+func (x *callbacksCollection) podReady(ref *types.NamespacedName) bool {
+	if ref == nil || x.augmentedPods == nil {
+		return false
+	}
+	pod := x.augmentedPods.GetKey(krt.Named{Name: ref.Name, Namespace: ref.Namespace}.ResourceName())
+	return pod != nil && pod.Ready
+}
+
+// HasReadyPodStream reports whether resourceName has a connected stream whose pod
+// was Ready when the stream was admitted. That pod's Envoy is serving
+// configuration from an earlier stream, for example after a controller restart.
+// This is known before the proxy sends a listener request with a prior version.
+func (x *callbacks) HasReadyPodStream(resourceName string) bool {
+	c := x.collection.Load()
+	if c == nil {
+		return false
+	}
+	c.stateLock.RLock()
+	defer c.stateLock.RUnlock()
+	return c.readyPodStreams[resourceName] > 0
 }
 
 // HasColdStreamSince reports whether a cold stream has been connected under
