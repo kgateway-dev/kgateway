@@ -154,7 +154,7 @@ func TestPerClientSnapshotUpdatesWhenBackendTLSPolicyConflictsAddedLater(t *test
 		if xdsSnap == nil {
 			return nil
 		}
-		return &toTranslationOutput(gw, *xdsSnap, reportsMap, clusterScoping{}).Xds
+		return &toTranslationOutput(gw, *xdsSnap, reportsMap, clusterScoping{}, settings.ValidationMode).Xds
 	}, krtopts.ToOptions("MostXdsSnapshots")...)
 
 	epPerClient := NewPerClientEnvoyEndpoints(
@@ -394,7 +394,7 @@ func TestPerClientSnapshotUsesSectionSpecificAndServiceWideBackendTLSPolicies(t 
 		if xdsSnap == nil {
 			return nil
 		}
-		return &toTranslationOutput(gw, *xdsSnap, reportsMap, clusterScoping{}).Xds
+		return &toTranslationOutput(gw, *xdsSnap, reportsMap, clusterScoping{}, settings.ValidationMode).Xds
 	}, krtopts.ToOptions("MostXdsSnapshots")...)
 
 	epPerClient := NewPerClientEnvoyEndpoints(
