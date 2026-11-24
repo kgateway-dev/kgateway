@@ -124,6 +124,7 @@ func BuildGWStatus(gwReport *GatewayReport, gw gwv1.Gateway, attachedRoutes map[
 	// After every other Accepted the report or this builder derives, so the deployer's verdict
 	// takes precedence over all of them.
 	gwConditions = gatewayAccepted(gwConditions, &gw, gwReport.observedGeneration, gwReport.parameters)
+	gwConditions, deployerOwned := deployerConditions(gwConditions, gwReport.observedGeneration, gwReport.parameters)
 	gwConditions = gatewayConditionsWithDefaults(gwConditions, finalListeners)
 
 	finalConditions := make([]metav1.Condition, 0)
@@ -132,8 +133,8 @@ func BuildGWStatus(gwReport *GatewayReport, gw gwv1.Gateway, attachedRoutes map[
 		// skew between the translation cache and the syncer's cache cannot freeze
 		// observedGeneration.
 		//
-		// Only gatewayAccepted sets a generation of its own: the deployer's verdict is about
-		// the generation the deployer reconciled.
+		// Only the deployer's conditions, from gatewayAccepted and deployerConditions, have a
+		// generation of their own: the generation the deployer reconciled.
 		if gwCondition.ObservedGeneration == 0 {
 			gwCondition.ObservedGeneration = gwReport.observedGeneration
 		}
@@ -145,9 +146,10 @@ func BuildGWStatus(gwReport *GatewayReport, gw gwv1.Gateway, attachedRoutes map[
 		meta.SetStatusCondition(&finalConditions, gwCondition)
 	}
 	// If there are conditions on the Gateway that are not owned by our reporter, include
-	// them in the final list of conditions to preseve conditions we do not own
+	// them in the final list of conditions to preseve conditions we do not own. A type the
+	// deployer's report owns and does not set is removed.
 	for _, condition := range gw.Status.Conditions {
-		if shouldPreserveGatewayCondition(condition, finalConditions) {
+		if shouldPreserveGatewayCondition(condition, finalConditions) && !slices.Contains(deployerOwned, condition.Type) {
 			finalConditions = append(finalConditions, condition)
 		}
 	}
