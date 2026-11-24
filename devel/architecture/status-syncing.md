@@ -45,6 +45,7 @@ flowchart TD
 
     GSS --> SC["StatusContributions (krt.JoinCollection)<br/>keyed by (target, source), indexed by target"]
     BC --> SC
+    DEP["Gateway deployer<br/>GatewayParametersStatus"] --> SC
 
     RAW["Raw informer-backed collections<br/>(one per kind)"] --> RR
     SC -- "contributions for target" --> RR["ResourceReports reducer (one per kind)<br/>raw object ⋈ contributions"]
@@ -75,12 +76,17 @@ values instead of populating a shared map. A contribution is identified by:
   backend's full resource name, which includes the port, so two ports of one
   Service contributing to the same policy never collide).
 
-Exactly one typed report fragment (`Gateway`, `ListenerSet`, `Route`,
-`Policy`, or `Backend`) is populated per contribution. The three producer
-collections — Gateway translation snapshots, backend-policy contributions, and
-backend-status contributions — are joined into one `StatusContributions`
-collection; their `Source.Kind` values are disjoint, so keys cannot collide
-across producers.
+Exactly one typed report fragment (`Gateway`, `GatewayParameters`,
+`ListenerSet`, `Route`, `Policy`, or `Backend`) is populated per contribution.
+The three producer collections — Gateway translation snapshots, backend-policy
+contributions, and backend-status contributions — are joined into one
+`StatusContributions` collection; their `Source.Kind` values are disjoint, so
+keys cannot collide across producers.
+
+A producer outside translation joins the same collection with
+`proxy_syncer.WithStatusContributions`. The Gateway deployer is the one built-in
+producer of this kind; see
+[The Gateway deployer's contribution](#the-gateway-deployers-contribution).
 
 Gateway translation exposes **separate xDS and status projections**
 (`GatewayXdsResources` vs `GatewayStatusSnapshot` inside one translation
@@ -111,6 +117,54 @@ object gets one reduction containing everything currently known about it:
 Removal of one producer removes only that producer's facts; a change to one
 producer recomputes only the owners it contributed to. KRT tracks the indexed
 fetch, so this locality is structural, not best-effort.
+
+### The Gateway deployer's contribution
+
+The Gateway reconciler (the deployer) does not write Gateway conditions. It
+stores a report for each Gateway it reconciles in
+`reports.GatewayParametersStatus`, and the Gateway status writer applies it.
+
+- **Producer.** `GatewayParametersStatus` wraps a static krt collection of
+  contributions. Each one targets a Gateway, has the source
+  `gateway-parameters/deployer`, and holds a `GatewayParametersReport`.
+  `NewControllerBuilder` creates it, passes its collection to the proxy syncer
+  with `WithStatusContributions`, and passes the same value to the reconciler.
+- **Report.** `GatewayParametersStatus.Set` stores three things:
+  - the Gateway generation the deployer reconciled;
+  - why the Gateway's objects could not be built from its parameters, or nothing;
+  - `DeployerConditions`: other conditions to set on the Gateway, and the
+    condition types the deployer owns. Today the only owned type is
+    `kgateway.dev/BootstrapApplied`.
+- **Reduction.** `ReduceStatusContributions` does not treat the report as a
+  second Gateway report. It attaches the report to the translation's
+  `GatewayReport`. A Gateway with no translation report gets no status from the
+  deployer's report.
+- **Build.** `BuildGWStatus` applies the report with `gatewayAccepted` and
+  `deployerConditions` in `pkg/reports/gateway_parameters.go`:
+  - A report on the translation report's generation, or a later one, is applied.
+    A failure to build the objects sets `Accepted=False/InvalidParameters`. Each
+    condition in the report is set with the generation the deployer reconciled.
+    An owned type that the report does not set is removed from the Gateway.
+  - A report on an older generation, or no report, changes nothing. The Gateway
+    keeps a live `InvalidParameters` and the live conditions of the deployer's
+    types. This covers a new leader before the deployer's first reconcile, and a
+    spec edit the deployer has not reconciled yet.
+- **Keeping conditions.** `Set` with the zero `DeployerConditions` keeps the
+  conditions and owned types already stored for the Gateway. The reconciler uses
+  this when it deploys nothing new, so a stored condition that the status writer
+  has not written yet is not lost.
+- **Lifecycle.** Only the leader's reconciler calls `Set`, so the collection is
+  empty on other replicas and after a restart. The collection always reports
+  synced. The status writer does not wait for the deployer; the generation rule
+  covers a missing report.
+
+`BuildGWStatus` keeps every live condition of a type that kgateway's reporter
+does not own. A type in the deployer's owned types is the exception. A change
+to that loop must keep the exception, or a removed `BootstrapApplied` condition
+stays on the Gateway.
+
+[Bootstrap overlays](bootstrap-overlays.md#reporting) describes what the
+deployer reports and when.
 
 ### Writing: identity in the queue, everything else just in time
 
@@ -210,6 +264,11 @@ deployer. The Gateway writer carries the live addresses through **verbatim
 and unreordered**: the deployer compares order-sensitively against a
 source-ordered list, so any normalization here makes the two controllers
 flip-flop the field forever.
+
+The addresses are the only part of Gateway status the deployer writes itself.
+It reports its conditions as a contribution, and the Gateway writer writes
+them; see
+[The Gateway deployer's contribution](#the-gateway-deployers-contribution).
 
 ### 4. A nil build with a report in hand is a bug, not an erase
 
@@ -339,6 +398,12 @@ This replaces the removed `WithCustomStatusSync` whole-`ReportMap` callback.
 Both entry points receive the same `RegistrationInputs` struct on purpose —
 they were once field-for-field duplicate types, and a field added to one
 silently did not reach the other.
+
+**Producers outside translation** use
+`proxy_syncer.WithStatusContributions(collection)` to add a collection of
+`reports.StatusContribution` to the join. The contributions are reduced and
+written by the existing writer for their target's kind. The Gateway deployer's
+`GatewayParametersStatus` is added this way.
 
 A downstream writer inherits every invariant in this document, most
 importantly #1 (read from the enqueuing collection) and #2 (run
