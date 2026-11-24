@@ -1,0 +1,51 @@
+# The Gateway from gateway.yaml without bootstrap overlays. It has no generated
+# bootstrap ConfigMap, so routes are validated with Envoy's default limits.
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: example-gateway
+  namespace: gwtest
+  uid: example-gateway-uid
+spec:
+  gatewayClassName: kgateway
+  listeners:
+  - name: http
+    port: 8080
+    protocol: HTTP
+    allowedRoutes:
+      namespaces:
+        from: All
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: example-svc
+  namespace: gwtest
+spec:
+  ports:
+  - port: 80
+    protocol: TCP
+    targetPort: 8080
+  selector:
+    app: example
+---
+# The path regex compiles to an RE2 program of 205 instructions, over Envoy's default
+# limit of 100.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: long-regex
+  namespace: gwtest
+spec:
+  parentRefs:
+  - name: example-gateway
+    sectionName: http
+  rules:
+  - matches:
+    - path:
+        type: RegularExpression
+        value: "/(abcdefgh){20}"
+    backendRefs:
+    - name: example-svc
+      port: 80
