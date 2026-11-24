@@ -2,11 +2,13 @@ package envoyinit
 
 import (
 	"bytes"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	envoybootstrapv3 "github.com/envoyproxy/go-control-plane/envoy/config/bootstrap/v3"
 	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
@@ -317,6 +319,111 @@ func TestAddSystemCASecretRejectsWrongShapes(t *testing.T) {
 	// The bootstrap must be a mapping.
 	_, err = addSystemCASecret([]byte("- a\n"), testCAPath)
 	assert.ErrorContains(t, err, "the bootstrap is not a YAML mapping")
+}
+
+func TestWaitForFilePresent(t *testing.T) {
+	// Write the bootstrap file before waiting.
+	path := filepath.Join(t.TempDir(), "envoy-abc.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("node: {}"), 0o600))
+
+	// The wait returns without polling or logging.
+	var logs []string
+	waitForFile(path, time.Hour, os.Stat, func(format string, _ ...any) { logs = append(logs, format) })
+	assert.Empty(t, logs, "a present file should not be waited for")
+}
+
+func TestWaitForFileAppearsLater(t *testing.T) {
+	// Report the file missing for the first three checks.
+	path := "/etc/envoy/envoy-abc.yaml"
+	calls := 0
+	stat := func(name string) (fs.FileInfo, error) {
+		calls++
+		assert.Equal(t, path, name)
+		if calls <= 3 {
+			return nil, fs.ErrNotExist
+		}
+		return nil, nil
+	}
+
+	// The wait returns once the file is found, logging the start and the end.
+	var logs []string
+	waitForFile(path, time.Millisecond, stat, func(format string, _ ...any) { logs = append(logs, format) })
+	assert.Equal(t, 4, calls, "the wait should check until the file is found")
+	assert.Len(t, logs, 2, "the wait should log when it starts and when the file appears")
+}
+
+func TestWaitForFileOtherError(t *testing.T) {
+	// Fail the check with an error other than a missing file.
+	calls := 0
+	stat := func(string) (fs.FileInfo, error) {
+		calls++
+		return nil, fs.ErrPermission
+	}
+
+	// The wait returns at once, leaving the read to report the error.
+	waitForFile("/etc/envoy/envoy-abc.yaml", time.Hour, stat, func(string, ...any) {})
+	assert.Equal(t, 1, calls, "only a missing file should be waited for")
+}
+
+func TestWaitForInputConfigWithoutEnv(t *testing.T) {
+	// Leave INPUT_CONF unset and point at a file that never appears.
+	t.Setenv(inputConfigPathEnv, "")
+	configDir := t.TempDir()
+	path := filepath.Join(configDir, "envoy.yaml")
+
+	// The wait returns at once.
+	done := startWaitForInputConfig(path, configDir)
+	require.Eventually(t, isClosed(done), 5*time.Second, 10*time.Millisecond, "without INPUT_CONF the default path should not be waited for")
+}
+
+func TestWaitForInputConfigOutsideConfigDir(t *testing.T) {
+	// Set INPUT_CONF to a file that never appears, outside the directory the generated
+	// ConfigMap is mounted at.
+	path := filepath.Join(t.TempDir(), "envoy.yaml")
+	t.Setenv(inputConfigPathEnv, path)
+
+	// The wait returns at once, so reading the file reports that it is missing.
+	done := startWaitForInputConfig(path, t.TempDir())
+	require.Eventually(t, isClosed(done), 5*time.Second, 10*time.Millisecond, "a file outside the generated ConfigMap's mount should not be waited for")
+}
+
+func TestWaitForInputConfigWithEnv(t *testing.T) {
+	// Set INPUT_CONF to a file that does not exist yet, in the directory the generated
+	// ConfigMap is mounted at.
+	configDir := t.TempDir()
+	path := filepath.Join(configDir, "envoy-abc.yaml")
+	t.Setenv(inputConfigPathEnv, path)
+
+	// Start waiting, and check the wait has not returned.
+	done := startWaitForInputConfig(path, configDir)
+	assert.Never(t, isClosed(done), 1500*time.Millisecond, 100*time.Millisecond, "the wait should last while the file is missing")
+
+	// Write the file, and check that the wait returns.
+	require.NoError(t, os.WriteFile(path, []byte("node: {}"), 0o600))
+	require.Eventually(t, isClosed(done), 5*time.Second, 10*time.Millisecond, "the wait should return once the file appears")
+}
+
+// startWaitForInputConfig runs waitForInputConfig in a goroutine and returns a channel
+// that is closed when it returns.
+func startWaitForInputConfig(path, configDir string) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		waitForInputConfig(path, configDir)
+		close(done)
+	}()
+	return done
+}
+
+// isClosed returns a condition that reports whether ch is closed.
+func isClosed(ch <-chan struct{}) func() bool {
+	return func() bool {
+		select {
+		case <-ch:
+			return true
+		default:
+			return false
+		}
+	}
 }
 
 // envoyRun is the result of a RunEnvoy call that started Envoy.
