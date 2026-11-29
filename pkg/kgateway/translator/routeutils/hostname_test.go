@@ -62,12 +62,12 @@ func TestCompareToRouteHostnameBeforeMatch(t *testing.T) {
 	newer.CreationTimestamp.Time = older.CreationTimestamp.Add(1)
 
 	wildcardWithLongerPath := &SortableRoute{
-		Route:         ir.HttpRouteRuleMatchIR{Match: prefixMatcher("/foo")},
+		Route:         &ir.HttpRouteRuleMatchIR{Match: prefixMatcher("/foo")},
 		RouteObject:   older,
 		RouteHostname: "*.example.com",
 	}
 	exact := &SortableRoute{
-		Route:         ir.HttpRouteRuleMatchIR{Match: defaultMatcher()},
+		Route:         &ir.HttpRouteRuleMatchIR{Match: defaultMatcher()},
 		RouteObject:   newer,
 		RouteHostname: "abc.example.com",
 	}
@@ -84,11 +84,11 @@ func TestCompareToRouteHostnameBeforeMatch(t *testing.T) {
 // without hostnames and PathPrefix /api.
 func TestCompareToRouteWithoutHostnamesIsLeastSpecific(t *testing.T) {
 	noHostnames := &SortableRoute{
-		Route:       ir.HttpRouteRuleMatchIR{Match: prefixMatcher("/api")},
+		Route:       &ir.HttpRouteRuleMatchIR{Match: prefixMatcher("/api")},
 		RouteObject: defaultRt(),
 	}
 	withHostname := &SortableRoute{
-		Route:         ir.HttpRouteRuleMatchIR{Match: defaultMatcher()},
+		Route:         &ir.HttpRouteRuleMatchIR{Match: defaultMatcher()},
 		RouteObject:   defaultRtB(),
 		RouteHostname: MostSpecificRouteHostname([]string{"foo.com"}, "foo.com"),
 	}
