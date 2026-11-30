@@ -1241,6 +1241,26 @@ spec:
                     disable] must be set
                   rule: '[has(self.delay),has(self.abort),has(self.responseRateLimit),has(self.disable)].filter(x,x==true).size()
                     >= 1'
+              grpcWeb:
+                description: |-
+                  GRPCWeb enables gRPC-Web on the targeted routes: browser gRPC-Web requests are converted
+                  to gRPC before they reach the backend, and gRPC responses are converted back to gRPC-Web.
+                  Requests that are not gRPC-Web (by `content-type`) pass through unchanged.
+                  The backend must speak gRPC. A backend that already speaks gRPC-Web does not need this.
+                  gRPC-Web is disabled unless a policy enables it. Set `grpcWeb: {}` to enable it, or
+                  `grpcWeb: {disable: {}}` to disable it for routes covered by a broader policy that
+                  enables it.
+                  Browsers making cross-origin gRPC-Web calls also need a CORS policy that allows the
+                  `x-grpc-web` and `x-user-agent` request headers and exposes the `grpc-status` and
+                  `grpc-message` response headers.
+                properties:
+                  disable:
+                    description: |-
+                      Disable gRPC-Web.
+                      Can be used to disable gRPC-Web enabled by a policy applied at a higher level in the
+                      config hierarchy.
+                    type: object
+                type: object
               headerModifiers:
                 description: HeaderModifiers defines the policy to modify request
                   and response headers.
@@ -2154,8 +2174,7 @@ spec:
                   perTryTimeout:
                     description: |-
                       PerTryTimeout specifies the timeout per retry attempt (including the initial attempt).
-                      If a global timeout is configured on a route, this timeout must be less than the global
-                      route timeout.
+                      It cannot be longer than the route's request timeout, unless that timeout is 0s (disabled).
                       It is specified as a sequence of decimal numbers, each with optional fraction and a unit suffix, such as "1s" or "500ms".
                     maxLength: 32
                     type: string
@@ -2846,10 +2865,11 @@ spec:
             - message: httpUpgrade types must be unique ignoring ASCII case
               rule: '!has(self.httpUpgrade) || self.httpUpgrade.all(x, self.httpUpgrade.exists_one(y,
                 y.type.lowerAscii() == x.type.lowerAscii()))'
-            - message: retry.perTryTimeout must be less than timeouts.request
-              rule: 'has(self.retry) && has(self.timeouts) ? (has(self.retry.perTryTimeout)
-                && has(self.timeouts.request) ? duration(self.retry.perTryTimeout)
-                < duration(self.timeouts.request) : true) : true'
+            - message: retry.perTryTimeout cannot be longer than timeouts.request
+                unless timeouts.request is 0s
+              rule: '!(has(self.retry) && has(self.retry.perTryTimeout) && has(self.timeouts)
+                && has(self.timeouts.request) && duration(self.timeouts.request) !=
+                duration(''0s'') && duration(self.retry.perTryTimeout) > duration(self.timeouts.request))'
             - message: buffer cannot be used together with httpUpgrade unless buffering
                 is disabled
               rule: '!has(self.buffer) || has(self.buffer.disable) || !has(self.httpUpgrade)
