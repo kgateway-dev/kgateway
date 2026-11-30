@@ -649,6 +649,7 @@ type CommonAccessLogHttpService struct {
 // Ref: https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/core/v3/base.proto#envoy-v3-api-msg-config-core-v3-headervalue
 type HeaderValue struct {
 	// Header name.
+	// +kubebuilder:validation:MinLength=1
 	// +required
 	Key string `json:"key"`
 
