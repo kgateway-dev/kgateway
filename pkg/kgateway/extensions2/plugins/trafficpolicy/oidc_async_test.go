@@ -840,3 +840,75 @@ func TestOIDCIssuerEditAfterIncompleteDocumentReportsNewIssuer(t *testing.T) {
 		return tokenEndpointOf(h.get("default", "sso")) == "https://new.example.com/token"
 	}, 10*time.Second, 10*time.Millisecond)
 }
+
+// TestOIDCIssuerEditNeverActivatesPreviousIssuer asserts an issuer the extension never worked
+// with does not become active once the extension names another one. Issuer A's document is
+// complete, but the extension is rejected because its JWKS backend is missing; it is then
+// re-pointed at issuer B, and the backend appears while B is pending. The first working config
+// must be built from B's document, not A's.
+func TestOIDCIssuerEditNeverActivatesPreviousIssuer(t *testing.T) {
+	r := require.New(t)
+	ctx := t.Context()
+
+	oldIssuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(oidcProviderConfig{
+			TokenEndpoint:         "https://old.example.com/token",
+			AuthorizationEndpoint: "https://old.example.com/auth",
+		})
+	}))
+	t.Cleanup(oldIssuer.Close)
+	newIssuer := newGatedIssuer(t, "https://new.example.com/token")
+
+	ext := oauth2Extension("default", "sso", oldIssuer.URL)
+	jwksURI := kgateway.HttpsUri("https://keys.example.com/keys")
+	ext.Spec.OAuth2.JWT = &kgateway.OAuth2JWTConfig{
+		JWKSURI: &jwksURI,
+		JWKSBackendRef: &gwv1.BackendObjectReference{
+			Kind: new(gwv1.Kind("Service")),
+			Name: "jwks",
+			Port: new(gwv1.PortNumber(80)),
+		},
+		AccessToken: &kgateway.OAuth2JWTProcessingConfig{},
+	}
+	h := &pendingEditHarness{oidcHarness: newOIDCHarness(t, nil, append(oauth2Namespace("default"), ext)...)}
+	require.Eventually(t, func() bool {
+		out := h.get("default", "sso")
+		return out != nil && out.Err != nil && !errors.Is(out.Err, errOIDCDiscoveryPending)
+	}, 10*time.Second, 10*time.Millisecond)
+	r.ErrorContains(h.get("default", "sso").Err, "JWKS backend", "the missing JWKS backend should reject the extension")
+	h.extensions.Register(func(ev krt.Event[TrafficPolicyGatewayExtensionIR]) {
+		if ev.New != nil && ev.New.Name == "default/sso" {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			h.seen = append(h.seen, ev.New)
+		}
+	})
+
+	h.edit(t, func(p *kgateway.OAuth2Provider) { p.IssuerURI = new(newIssuer.URL) })
+	h.waitPending(t, newIssuer.URL)
+
+	_, err := h.client.Kube().CoreV1().Services("default").Create(ctx, &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: "jwks", Namespace: "default"},
+		Spec: corev1.ServiceSpec{
+			Ports: []corev1.ServicePort{{Port: 80, TargetPort: intstr.FromInt32(80)}},
+		},
+	}, metav1.CreateOptions{})
+	r.NoError(err)
+	require.Eventually(t, func() bool {
+		return errors.Is(h.get("default", "sso").Err, errOIDCDiscoveryPending)
+	}, 10*time.Second, 10*time.Millisecond, "with its backend present, the extension should wait for the new issuer")
+	r.ErrorContains(h.get("default", "sso").Err, newIssuer.URL+wellKnownOpenIDConfPath)
+
+	newIssuer.release(0)
+	require.Eventually(t, func() bool {
+		return tokenEndpointOf(h.get("default", "sso")) == "https://new.example.com/token"
+	}, 10*time.Second, 10*time.Millisecond)
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, out := range h.seen {
+		r.NotEqual("https://old.example.com/token", tokenEndpointOf(out),
+			"the previous issuer, which never worked, should never become active")
+	}
+}
