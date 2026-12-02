@@ -1249,6 +1249,15 @@ type EnvoyHealthCheck struct {
 type GrpcStats struct {
 	// StatsForAllMethods enables emitting stats for every gRPC method seen on the
 	// listener. Mutually exclusive with methodAllowlist.
+	//
+	// Every distinct method name that a client sends creates a new set of stats,
+	// and Envoy never frees them, so clients can grow proxy memory and the
+	// /metrics output without bound by sending made-up method names. Envoy
+	// documents this option as safe only when all clients are trusted. For a
+	// listener that untrusted clients can reach, use methodAllowlist instead.
+	// Only requests that a route sends to a backend are counted, so a listener
+	// whose GRPCRoutes match only exact service and method pairs creates stats
+	// for those names alone.
 	// +optional
 	StatsForAllMethods *bool `json:"statsForAllMethods,omitempty"`
 
