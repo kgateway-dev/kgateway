@@ -1,7 +1,6 @@
 package envoyinit
 
 import (
-	"bytes"
 	"errors"
 	"log"
 	"os"
@@ -32,12 +31,16 @@ const (
 
 // RunEnvoy run Envoy with bootstrap configuration injected from a file
 func RunEnvoy(envoyExecutable, inputPath, outputPath string) {
-	// 1. Transform the configuration using the Kubernetes Downward API
-	bootstrapConfig, err := getAndTransformConfig(inputPath)
+	// 1. Read the configuration and add the node locality to it
+	bootstrapConfig, err := os.ReadFile(inputPath)
 	if err != nil {
 		// The "initializer failed" prefix is asserted by the envoy-wrapper
 		// container-structure test (test/container-structure/envoy-wrapper.yaml)
 		// as proof the binary loads and runs; update that test if this changes.
+		log.Fatalf("initializer failed: %v", err)
+	}
+	bootstrapConfig, err = downward.AddToBootstrap(bootstrapConfig)
+	if err != nil {
 		log.Fatalf("initializer failed: %v", err)
 	}
 
@@ -49,7 +52,7 @@ func RunEnvoy(envoyExecutable, inputPath, outputPath string) {
 		log.Printf("Using OS CA certificate for proxy: %s", caPath)
 		// If the CA cert path is set, we need to set the CA cert path in the bootstrap config
 		var bootstrap envoybootstrapv3.Bootstrap
-		err := protoutils.UnmarshalYaml([]byte(bootstrapConfig), &bootstrap)
+		err := protoutils.UnmarshalYaml(bootstrapConfig, &bootstrap)
 		if err != nil {
 			log.Fatalf("failed to unmarshal bootstrap config: %v", err)
 		}
@@ -66,20 +69,19 @@ func RunEnvoy(envoyExecutable, inputPath, outputPath string) {
 			},
 		})
 
-		newBootstrapConfig, err := protoutils.MarshalBytes(&bootstrap)
+		bootstrapConfig, err = protoutils.MarshalBytes(&bootstrap)
 		if err != nil {
 			log.Fatalf("failed to marshal bootstrap config: %v", err)
 		}
-		bootstrapConfig = string(newBootstrapConfig)
 	}
 
 	// 2. Write to a file for debug purposes
 	// since this operation is meant only for debug purposes, we ignore the error
 	// this might fail if root fs is read only
-	_ = os.WriteFile(outputPath, []byte(bootstrapConfig), 0o444) //nolint:gosec // G306: Debug file with read-only permissions is intentional
+	_ = os.WriteFile(outputPath, bootstrapConfig, 0o444) //nolint:gosec // G306: Debug file with read-only permissions is intentional
 
 	// 3. Execute Envoy with the provided configuration
-	args := []string{envoyExecutable, "--config-yaml", bootstrapConfig}
+	args := []string{envoyExecutable, "--config-yaml", string(bootstrapConfig)}
 	if len(os.Args) > 1 {
 		args = append(args, os.Args[1:]...)
 	}
@@ -89,8 +91,6 @@ func RunEnvoy(envoyExecutable, inputPath, outputPath string) {
 }
 
 // GetInputConfigPath returns the path to a file containing the Envoy bootstrap configuration
-// This configuration may leverage the Kubernetes Downward API
-// https://kubernetes.io/docs/tasks/inject-data-application/downward-api-volume-expose-pod-information/#the-downward-api
 func GetInputConfigPath() string {
 	return getEnvOrDefault(inputConfigPathEnv, defaultInputConfigPath)
 }
@@ -113,23 +113,6 @@ func getEnvOrDefault(envName, defaultValue string) string {
 		return maybeEnvValue
 	}
 	return defaultValue
-}
-
-// getAndTransformConfig reads a file, transforms it using the Downward API
-// and returns the transformed configuration
-func getAndTransformConfig(inputFile string) (string, error) {
-	inReader, err := os.Open(inputFile)
-	if err != nil {
-		return "", err
-	}
-	defer inReader.Close()
-
-	var buffer bytes.Buffer
-	err = downward.Transform(inReader, &buffer)
-	if err != nil {
-		return "", err
-	}
-	return buffer.String(), nil
 }
 
 // getOSRootFilePath returns the first file path detected from a list of known CA certificate file paths.

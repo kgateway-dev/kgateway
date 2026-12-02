@@ -1,4 +1,4 @@
-package downward_test
+package downward
 
 import (
 	"testing"

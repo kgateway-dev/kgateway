@@ -260,6 +260,10 @@ wIDAQABMA0GCSqGSIb3DQEBCwUAA4IBAQBtestcertdata
 			InputFile: "stats-matcher-exclusion",
 		},
 		{
+			Name:      "gwparams with stats values that need YAML quoting",
+			InputFile: "stats-yaml-escaping",
+		},
+		{
 			Name:      "envoy-infrastructure",
 			InputFile: "envoy-infrastructure",
 		},

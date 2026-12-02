@@ -1,10 +1,6 @@
-package downward_test
+package downward
 
 import (
-	"bytes"
-	"os"
-	"strings"
-
 	envoybootstrapv3 "github.com/envoyproxy/go-control-plane/envoy/config/bootstrap/v3"
 	envoyclusterv3 "github.com/envoyproxy/go-control-plane/envoy/config/cluster/v3"
 	"sigs.k8s.io/yaml"
@@ -12,55 +8,50 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	. "github.com/kgateway-dev/kgateway/v2/internal/envoyinit/pkg/downward"
 	// Register Envoy types used in bootstrap typed_config attributes before test unmarshalling.
 	_ "github.com/kgateway-dev/kgateway/v2/pkg/utils/filter_types"
 	"github.com/kgateway-dev/kgateway/v2/pkg/utils/protoutils"
 )
 
 var _ = Describe("Transform", func() {
-	Context("bootstrap transforms", func() {
-		var api *mockDownward
+	// Clear the locality env vars so values set in the shell running the tests are not read.
+	BeforeEach(func() {
+		GinkgoT().Setenv(envRegion, "")
+		GinkgoT().Setenv(envZone, "")
+		GinkgoT().Setenv(envSubzone, "")
+	})
+
+	Context("adding the locality to the bootstrap", func() {
+		var labels map[string]string
 		BeforeEach(func() {
-			api = &mockDownward{
-				podName: "Test",
-				nodeIp:  "5.5.5.5",
-			}
+			labels = nil
 		})
 
-		It("should set node locality through the public IO transform", func() {
-			setLocalityEnv("us-east1", "us-east1-b", "")
+		// merge adds the locality that labels and the env vars set to the bootstrap.
+		merge := func(bootstrapYaml string) ([]byte, error) {
+			return mergeIntoBootstrap([]byte(bootstrapYaml), localityFromEnvOrLabels(labels))
+		}
 
-			transformed := transformBootstrapYaml(`
+		It("should set node locality through AddToBootstrap", func() {
+			GinkgoT().Setenv(envRegion, "us-east1")
+			GinkgoT().Setenv(envZone, "us-east1-b")
+
+			bootstrap := addToBootstrapAndDecode(`
 node:
   id: static
   cluster: static
 `)
-			Expect(transformed.Node.Locality).NotTo(BeNil())
-			Expect(transformed.Node.Locality.Region).To(Equal("us-east1"))
-			Expect(transformed.Node.Locality.Zone).To(Equal("us-east1-b"))
+			Expect(bootstrap.Node.Locality).NotTo(BeNil())
+			Expect(bootstrap.Node.Locality.Region).To(Equal("us-east1"))
+			Expect(bootstrap.Node.Locality.Zone).To(Equal("us-east1-b"))
 		})
 
-		It("should interpolate node id, cluster and metadata through the public IO transform", func() {
-			Expect(os.Setenv("POD_NAME", "test-pod")).To(Succeed())
-			DeferCleanup(os.Unsetenv, "POD_NAME")
+		It("should preserve local cluster EDS wiring through AddToBootstrap", func() {
+			GinkgoT().Setenv(envRegion, "us-east1")
+			GinkgoT().Setenv(envZone, "us-east1-b")
+			GinkgoT().Setenv(envSubzone, "rack-a")
 
-			transformed := transformBootstrapYaml(
-				"node:\n" +
-					"  id: '{{.PodName}}'\n" +
-					"  cluster: '{{.PodName}}'\n" +
-					"  metadata:\n" +
-					"    role: '{{.PodName}}'\n",
-			)
-			Expect(transformed.GetNode().GetId()).To(Equal("test-pod"))
-			Expect(transformed.GetNode().GetCluster()).To(Equal("test-pod"))
-			Expect(transformed.GetNode().GetMetadata().GetFields()["role"].GetStringValue()).To(Equal("test-pod"))
-		})
-
-		It("should preserve local cluster EDS wiring through the public IO transform", func() {
-			setLocalityEnv("us-east1", "us-east1-b", "rack-a")
-
-			transformed := transformBootstrapYaml(
+			bootstrap := addToBootstrapAndDecode(
 				"node:\n" +
 					"  id: static\n" +
 					"  cluster: local-proxy\n" +
@@ -77,17 +68,20 @@ node:
 					"        ads: {}\n" +
 					"        resource_api_version: V3\n",
 			)
-			Expect(transformed.GetClusterManager().GetLocalClusterName()).To(Equal("local-proxy"))
-			Expect(transformed.GetNode().GetLocality().GetRegion()).To(Equal("us-east1"))
-			Expect(transformed.GetNode().GetLocality().GetZone()).To(Equal("us-east1-b"))
-			Expect(transformed.GetNode().GetLocality().GetSubZone()).To(Equal("rack-a"))
-			localCluster := transformed.GetStaticResources().GetClusters()[0]
+			Expect(bootstrap.GetClusterManager().GetLocalClusterName()).To(Equal("local-proxy"))
+			Expect(bootstrap.GetNode().GetLocality().GetRegion()).To(Equal("us-east1"))
+			Expect(bootstrap.GetNode().GetLocality().GetZone()).To(Equal("us-east1-b"))
+			Expect(bootstrap.GetNode().GetLocality().GetSubZone()).To(Equal("rack-a"))
+			localCluster := bootstrap.GetStaticResources().GetClusters()[0]
 			Expect(localCluster.GetType()).To(Equal(envoyclusterv3.Cluster_EDS))
 			Expect(localCluster.GetEdsClusterConfig().GetEdsConfig().GetAds()).ToNot(BeNil())
 		})
 
-		It("should preserve typed configs through the public IO transform", func() {
-			transformed := transformBootstrapYaml(
+		It("should preserve typed configs through AddToBootstrap", func() {
+			// Set a locality so the bootstrap is decoded and re-encoded as YAML.
+			GinkgoT().Setenv(envRegion, "us-east1")
+
+			bootstrap := addToBootstrapAndDecode(
 				"static_resources:\n" +
 					"  listeners:\n" +
 					"  - name: listener-0\n" +
@@ -108,45 +102,21 @@ node:
 					"            typed_config:\n" +
 					"              '@type': type.googleapis.com/envoy.extensions.filters.http.router.v3.Router\n",
 			)
-			filters := transformed.GetStaticResources().GetListeners()[0].GetFilterChains()[0].GetFilters()
+			filters := bootstrap.GetStaticResources().GetListeners()[0].GetFilterChains()[0].GetFilters()
 			Expect(filters).To(HaveLen(1))
 			Expect(filters[0].GetTypedConfig().GetTypeUrl()).To(Equal("type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager"))
 		})
 
-		It("should transform static resources through the public IO transform", func() {
-			Expect(os.Setenv("NODE_IP", "5.5.5.5")).To(Succeed())
-			DeferCleanup(os.Unsetenv, "NODE_IP")
-
-			transformed := transformBootstrapYaml(
-				"static_resources:\n" +
-					"  clusters:\n" +
-					"  - name: static\n" +
-					"    connect_timeout: 0.250s\n" +
-					"    type: STATIC\n" +
-					"    load_assignment:\n" +
-					"      cluster_name: static\n" +
-					"      endpoints:\n" +
-					"      - lb_endpoints:\n" +
-					"        - endpoint:\n" +
-					"            address:\n" +
-					"              socket_address:\n" +
-					"                address: '{{.NodeIp}}'\n" +
-					"                port_value: 8080\n",
-			)
-			address := transformed.GetStaticResources().GetClusters()[0].GetLoadAssignment().GetEndpoints()[0].GetLbEndpoints()[0].GetEndpoint().GetAddress().GetSocketAddress().GetAddress()
-			Expect(address).To(Equal("5.5.5.5"))
-		})
-
 		It("should preserve unknown yaml fields when adding node locality", func() {
-			api.nodeZone = "us-east1-b"
+			GinkgoT().Setenv(envZone, "us-east1-b")
 
-			output, err := AddNodeLocalityToBootstrapYaml([]byte(`
+			output, err := merge(`
 node:
   id: static
   unknown_node_field: keep-me
 unknown_top_level:
   nested: true
-`), api)
+`)
 			Expect(err).NotTo(HaveOccurred())
 
 			var decoded map[string]any
@@ -163,9 +133,9 @@ unknown_top_level:
 		})
 
 		It("should derive node locality from pod topology labels when env vars are unset", func() {
-			api.podLabels = topologyPodLabels()
+			labels = topologyPodLabels()
 
-			output, err := AddNodeLocalityToBootstrapYaml([]byte(staticNodeBootstrap), api)
+			output, err := merge(staticNodeBootstrap)
 			Expect(err).NotTo(HaveOccurred())
 
 			locality := decodeNodeLocality(output)
@@ -177,10 +147,10 @@ unknown_top_level:
 		It("should prefer KGATEWAY_NODE_* values over pod topology labels field by field", func() {
 			// Subzone comes from the env var (it is not covered by PodTopologyLabelsAdmission);
 			// zone and region fall back to the pod's topology labels.
-			api.nodeSubzone = "rack-override"
-			api.podLabels = topologyPodLabels()
+			GinkgoT().Setenv(envSubzone, "rack-override")
+			labels = topologyPodLabels()
 
-			output, err := AddNodeLocalityToBootstrapYaml([]byte(staticNodeBootstrap), api)
+			output, err := merge(staticNodeBootstrap)
 			Expect(err).NotTo(HaveOccurred())
 
 			locality := decodeNodeLocality(output)
@@ -190,26 +160,26 @@ unknown_top_level:
 		})
 
 		It("should not add locality when pod labels contain no topology keys", func() {
-			api.podLabels = map[string]string{
+			labels = map[string]string{
 				"app.kubernetes.io/name": "zone-gw",
 			}
 
-			output, err := AddNodeLocalityToBootstrapYaml([]byte(staticNodeBootstrap), api)
+			output, err := merge(staticNodeBootstrap)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(output).To(Equal([]byte(staticNodeBootstrap)), "bootstrap should pass through unchanged without locality sources")
 		})
 
 		It("should merge node locality fields when adding partial node locality", func() {
-			api.nodeZone = "us-east1-b"
+			GinkgoT().Setenv(envZone, "us-east1-b")
 
-			output, err := AddNodeLocalityToBootstrapYaml([]byte(`
+			output, err := merge(`
 node:
   locality:
     region: us-east1
     zone: old-zone
     sub_zone: rack-a
     custom_field: keep-me
-`), api)
+`)
 			Expect(err).NotTo(HaveOccurred())
 
 			var decoded map[string]any
@@ -252,29 +222,13 @@ func decodeNodeLocality(bootstrapYaml []byte) map[string]any {
 	return locality
 }
 
-func setLocalityEnv(region, zone, subzone string) {
-	GinkgoHelper()
-	setEnvIfNotEmpty("KGATEWAY_NODE_REGION", region)
-	setEnvIfNotEmpty("KGATEWAY_NODE_ZONE", zone)
-	setEnvIfNotEmpty("KGATEWAY_NODE_SUBZONE", subzone)
-}
-
-func setEnvIfNotEmpty(name, value string) {
-	GinkgoHelper()
-	if value == "" {
-		return
-	}
-	Expect(os.Setenv(name, value)).To(Succeed())
-	DeferCleanup(os.Unsetenv, name)
-}
-
-func transformBootstrapYaml(input string) *envoybootstrapv3.Bootstrap {
+func addToBootstrapAndDecode(input string) *envoybootstrapv3.Bootstrap {
 	GinkgoHelper()
 
-	var output bytes.Buffer
-	Expect(Transform(strings.NewReader(input), &output)).To(Succeed())
+	output, err := AddToBootstrap([]byte(input))
+	Expect(err).NotTo(HaveOccurred())
 
-	transformed := &envoybootstrapv3.Bootstrap{}
-	Expect(protoutils.UnmarshalYaml(output.Bytes(), transformed)).To(Succeed())
-	return transformed
+	bootstrap := &envoybootstrapv3.Bootstrap{}
+	Expect(protoutils.UnmarshalYaml(output, bootstrap)).To(Succeed())
+	return bootstrap
 }
