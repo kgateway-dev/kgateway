@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/avast/retry-go/v4"
-	"github.com/mitchellh/hashstructure"
 	"istio.io/istio/pkg/kube/krt"
 	"k8s.io/utils/ptr"
 
@@ -47,8 +46,8 @@ const (
 	oidcDiscoveryHTTPTimeout = 30 * time.Second
 
 	// firstDiscoveryTimeout bounds the first discovery of an issuer, and the wait at startup for
-	// the issuers of the initial state. Until a first discovery completes, an extension with no
-	// previous config to serve carries a pending error, so it is deliberately tight: the
+	// the issuers of the initial state. Until a first discovery completes, the extensions naming
+	// that issuer carry a pending error, so it is deliberately tight: the
 	// refresh loop retries a failure, so giving up quickly costs only a short-lived error on
 	// the policy rather than a lost configuration.
 	firstDiscoveryTimeout = 10 * time.Second
@@ -239,16 +238,12 @@ type discoveryTarget struct {
 	discoveryURL string
 	// +noKrtEquals covered by key.tlsDigest
 	tls *ir.UpstreamTLSValidation
-	// restOfSpec hashes the extension's OAuth2 spec but for its issuer URI, together with the
-	// client secret it references, or is 0 if they could not be hashed. It tells an edit of the
-	// issuer alone from any other change to what the extension's config is built from.
-	restOfSpec uint64
 }
 
-// resolveDiscoveryTarget resolves the target of ext, whose issuer backend is backend and whose
-// client secret is clientSecret, nil if it does not resolve. Both newOIDCDiscoveryTargets and
-// buildOAuth2ProviderConfig resolve through it, so they agree on the target of every extension.
-func resolveDiscoveryTarget(ext ir.GatewayExtension, backend *ir.BackendObjectIR, clientSecret []byte) (discoveryTarget, error) {
+// resolveDiscoveryTarget resolves the target of ext, whose issuer backend is backend. Both
+// newOIDCDiscoveryTargets and buildOAuth2ProviderConfig resolve through it, so they agree on the
+// key of every extension.
+func resolveDiscoveryTarget(ext ir.GatewayExtension, backend *ir.BackendObjectIR) (discoveryTarget, error) {
 	tlsValidation, err := upstreamTLSValidationForBackend(backend)
 	if err != nil {
 		return discoveryTarget{}, err
@@ -258,49 +253,13 @@ func resolveDiscoveryTarget(ext ir.GatewayExtension, backend *ir.BackendObjectIR
 	if err != nil {
 		return discoveryTarget{}, err
 	}
-	spec := ext.OAuth2.DeepCopy()
-	spec.IssuerURI = nil
-	// The secret is rotated under the same reference, so the spec alone does not show it changed.
-	restOfSpecHash, err := hashstructure.Hash(struct {
-		Spec         *kgwv1a1.OAuth2Provider
-		ClientSecret [sha256.Size]byte
-	}{Spec: spec, ClientSecret: sha256.Sum256(clientSecret)}, nil)
-	if err != nil {
-		// Never carried across an issuer change: see publishLocked.
-		restOfSpecHash = 0
-	}
 	return discoveryTarget{
 		ext:          ext.ResourceName(),
 		namespace:    ext.Namespace,
 		key:          discoveryKey{issuerURI: issuerURI, tlsDigest: tlsDigest(tlsValidation)},
 		discoveryURL: discoveryURL,
 		tls:          tlsValidation,
-		restOfSpec:   restOfSpecHash,
 	}, nil
-}
-
-// reuses reports whether an extension whose target is t builds from s, the state published for
-// it. That is the outcome of t's own entry, or while t's entry has none yet, a document
-// discovered for the extension's previous issuer, if the issuer URI is all that changed since:
-// same trust material, same everything else in the spec. The translation reads the current spec
-// as always, so the extension's references and credentials stay checked, and it builds the same
-// config as before the edit, rather than rejecting every TrafficPolicy using it for a round trip
-// to the new provider. Any other edit gets the pending error, so that one provider's endpoints
-// are never paired with another's settings.
-func (t discoveryTarget) reuses(s *oidcDiscoveryState) bool {
-	switch {
-	case s == nil:
-		return false
-	case s.key != t.key:
-		// The discoverer has not caught up with this target yet.
-		return t.sameButIssuer(s)
-	default:
-		return s.fromKey == t.key || t.sameButIssuer(s)
-	}
-}
-
-func (t discoveryTarget) sameButIssuer(s *oidcDiscoveryState) bool {
-	return s.cfg != nil && s.fromKey.tlsDigest == t.key.tlsDigest && t.restOfSpec != 0 && s.restOfSpec == t.restOfSpec
 }
 
 func (t discoveryTarget) ResourceName() string {
@@ -311,23 +270,17 @@ func (t discoveryTarget) Equals(other discoveryTarget) bool {
 	return t.ext == other.ext &&
 		t.namespace == other.namespace &&
 		t.key == other.key &&
-		t.discoveryURL == other.discoveryURL &&
-		t.restOfSpec == other.restOfSpec
+		t.discoveryURL == other.discoveryURL
 }
 
 // oidcDiscoveryState is what the discoverer publishes for an extension: the outcome of the entry
-// at key it reads, or while that entry has none, a pending error, or the document of the
-// extension's previous entry fromKey, kept as discoveryTarget.reuses allows. A translation only
-// builds from a state its target reuses.
+// at key it reads, or a pending error until there is one. key says which entry it is for: a
+// translation only builds from a state whose key is the one it resolves itself.
 type oidcDiscoveryState struct {
 	ext string
 	key discoveryKey
-	// fromKey is the entry cfg and err were discovered from.
-	fromKey discoveryKey
-	// restOfSpec is that of the target cfg was published for.
-	restOfSpec uint64
-	cfg        *oidcProviderConfig
-	err        error
+	cfg *oidcProviderConfig
+	err error
 }
 
 func (s oidcDiscoveryState) ResourceName() string {
@@ -337,12 +290,7 @@ func (s oidcDiscoveryState) ResourceName() string {
 // Equals compares errors by message, matching how TrafficPolicyGatewayExtensionIR compares its
 // Err field, so a retry that keeps failing the same way does not churn krt.
 func (s oidcDiscoveryState) Equals(other oidcDiscoveryState) bool {
-	return s.ext == other.ext &&
-		s.key == other.key &&
-		s.fromKey == other.fromKey &&
-		s.restOfSpec == other.restOfSpec &&
-		s.cfg.equals(other.cfg) &&
-		errorMessagesEqual(s.err, other.err)
+	return s.ext == other.ext && s.key == other.key && s.cfg.equals(other.cfg) && errorMessagesEqual(s.err, other.err)
 }
 
 func errorMessagesEqual(a, b error) bool {
@@ -445,9 +393,7 @@ func newOIDCDiscoveryTargets(
 		if err != nil {
 			return nil
 		}
-		// An unresolved secret is reported by the translation; it still has a target.
-		clientSecret, _ := resolveOAuth2ClientSecret(krtctx, commoncol.Secrets, ext)
-		t, err := resolveDiscoveryTarget(ext, backend, clientSecret)
+		t, err := resolveDiscoveryTarget(ext, backend)
 		if err != nil {
 			// The extension's translation reports it.
 			return nil
@@ -643,23 +589,10 @@ func (o *oidcProviderConfigDiscoverer) detachLocked(ext string, key discoveryKey
 }
 
 // publishLocked publishes the state of the extension whose target is t, which reads e: its
-// outcome, or until there is one, the document it builds from now if its target reuses it, or a
-// pending error saying what it waits for, which names the issuer actually pending.
+// outcome, or until there is one, a pending error saying what it waits for.
 func (o *oidcProviderConfigDiscoverer) publishLocked(t discoveryTarget, e *discoveryEntry) {
 	if e.settled() {
-		o.states.ConditionalUpdateObject(oidcDiscoveryState{
-			ext: t.ext, key: t.key, fromKey: t.key, restOfSpec: t.restOfSpec, cfg: e.cfg, err: e.err,
-		})
-		return
-	}
-	if cur := o.states.GetKey(t.ext); cur != nil && t.sameButIssuer(cur) {
-		if cur.key != t.key {
-			logger.Info("keeping the previous issuer's OpenID provider config while the new issuer is discovered",
-				"gateway_extension", t.ext, "issuer_uri", redactURL(t.key.issuerURI))
-		}
-		o.states.ConditionalUpdateObject(oidcDiscoveryState{
-			ext: t.ext, key: t.key, fromKey: cur.fromKey, restOfSpec: t.restOfSpec, cfg: cur.cfg,
-		})
+		o.states.ConditionalUpdateObject(oidcDiscoveryState{ext: t.ext, key: t.key, cfg: e.cfg, err: e.err})
 		return
 	}
 	o.states.ConditionalUpdateObject(oidcDiscoveryState{ext: t.ext, key: t.key, err: o.pendingErrLocked(e)})

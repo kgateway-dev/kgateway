@@ -641,11 +641,10 @@ func clientIDOf(out *TrafficPolicyGatewayExtensionIR) string {
 	return out.OAuth2.cfg.GetConfig().GetCredentials().GetClientId()
 }
 
-// TestOIDCIssuerEditKeepsWorkingConfig asserts re-pointing a working OAuth2 extension at another
-// issuer, with nothing else changed, keeps it working on the previous issuer's discovered
-// endpoints until the new issuer's discovery completes, instead of rejecting every
-// TrafficPolicy that references it meanwhile.
-func TestOIDCIssuerEditKeepsWorkingConfig(t *testing.T) {
+// TestOIDCIssuerEditReportsNewIssuerPending asserts re-pointing an extension at another issuer
+// reports that issuer pending until its discovery completes, and never builds the extension from
+// the previous issuer's document meanwhile.
+func TestOIDCIssuerEditReportsNewIssuerPending(t *testing.T) {
 	r := require.New(t)
 
 	oldIssuer, _ := newHealthyIssuer(t, "https://old.example.com/token")
@@ -656,49 +655,22 @@ func TestOIDCIssuerEditKeepsWorkingConfig(t *testing.T) {
 	h.edit(t, func(p *kgateway.OAuth2Provider) { p.IssuerURI = new(newIssuer.URL) })
 	h.waitPending(t, newIssuer.URL)
 	require.Eventually(t, func() bool {
-		out := h.get("default", "sso")
-		return out.Err == nil && tokenEndpointOf(out) == "https://old.example.com/token"
-	}, 10*time.Second, 10*time.Millisecond)
-	for range 20 {
-		out := h.get("default", "sso")
-		r.NoError(out.Err, "the extension should not be rejected while the new issuer is pending")
-		r.Equal("https://old.example.com/token", tokenEndpointOf(out), "the previous endpoints should stay in use")
-		time.Sleep(10 * time.Millisecond)
-	}
+		return errors.Is(h.get("default", "sso").Err, errOIDCDiscoveryPending)
+	}, 10*time.Second, 10*time.Millisecond, "the new issuer should be reported pending")
+	r.ErrorContains(h.get("default", "sso").Err, newIssuer.URL+wellKnownOpenIDConfPath)
 
 	newIssuer.release(0)
 	require.Eventually(t, func() bool {
 		return tokenEndpointOf(h.get("default", "sso")) == "https://new.example.com/token"
 	}, 10*time.Second, 10*time.Millisecond, "the completed discovery should re-translate the extension")
+
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for _, out := range h.seen {
-		r.NoError(out.Err, "the extension should never have been rejected")
+	for i, out := range h.seen {
+		if i > 0 && tokenEndpointOf(out) == "https://old.example.com/token" {
+			r.Fail("the extension should not be built from the previous issuer's document after the edit")
+		}
 	}
-}
-
-// TestOIDCIssuerEditStillChecksCredentials asserts an extension kept working across an issuer
-// edit still has its references and credentials checked meanwhile: deleting its client Secret
-// takes effect at once, rather than once the new issuer's discovery completes.
-func TestOIDCIssuerEditStillChecksCredentials(t *testing.T) {
-	r := require.New(t)
-
-	oldIssuer, _ := newHealthyIssuer(t, "https://old.example.com/token")
-	newIssuer := newGatedIssuer(t, "https://new.example.com/token")
-	h := newPendingEditHarness(t, oldIssuer.URL)
-
-	h.edit(t, func(p *kgateway.OAuth2Provider) { p.IssuerURI = new(newIssuer.URL) })
-	h.waitPending(t, newIssuer.URL)
-	require.Eventually(t, func() bool {
-		return tokenEndpointOf(h.get("default", "sso")) == "https://old.example.com/token"
-	}, 10*time.Second, 10*time.Millisecond)
-
-	r.NoError(h.client.Kube().CoreV1().Secrets("default").Delete(t.Context(), "idp-client-secret", metav1.DeleteOptions{}))
-	require.Eventually(t, func() bool {
-		out := h.get("default", "sso")
-		return out.Err != nil && out.OAuth2 == nil
-	}, 10*time.Second, 10*time.Millisecond, "a deleted client Secret should take effect while the issuer is pending")
-	r.ErrorContains(h.get("default", "sso").Err, "idp-client-secret")
 }
 
 // TestOIDCProviderMigrationNeverMixesProviders asserts an edit that changes the issuer together
@@ -835,55 +807,6 @@ func TestOIDCInvalidIssuerURIIsReportedNotDiscovered(t *testing.T) {
 	h.discoverer.mu.Lock()
 	defer h.discoverer.mu.Unlock()
 	require.Empty(t, h.discoverer.entries)
-}
-
-// TestOIDCIssuerEditThenSecretRotationReportsPending asserts the previous issuer's endpoints are
-// not kept once the client secret is rotated while the new issuer is pending: the rotated secret
-// may be the new provider's, so it is never paired with the previous provider's token endpoint.
-func TestOIDCIssuerEditThenSecretRotationReportsPending(t *testing.T) {
-	r := require.New(t)
-
-	oldIssuer, _ := newHealthyIssuer(t, "https://old.example.com/token")
-	newIssuer := newGatedIssuer(t, "https://new.example.com/token")
-	h := newPendingEditHarness(t, oldIssuer.URL)
-
-	h.edit(t, func(p *kgateway.OAuth2Provider) { p.IssuerURI = new(newIssuer.URL) })
-	h.waitPending(t, newIssuer.URL)
-	require.Eventually(t, func() bool {
-		out := h.get("default", "sso")
-		return out.Err == nil && tokenEndpointOf(out) == "https://old.example.com/token"
-	}, 10*time.Second, 10*time.Millisecond, "an issuer-only edit should keep the extension working")
-
-	secrets := h.client.Kube().CoreV1().Secrets("default")
-	secret, err := secrets.Get(t.Context(), "idp-client-secret", metav1.GetOptions{})
-	r.NoError(err)
-	secret.Data[clientSecretKey] = []byte("rotated")
-	// The fake tracker does not bump it, and krt skips updates that keep it.
-	secret.ResourceVersion = "rotated"
-	_, err = secrets.Update(t.Context(), secret, metav1.UpdateOptions{})
-	r.NoError(err)
-
-	require.Eventually(t, func() bool {
-		return errors.Is(h.get("default", "sso").Err, errOIDCDiscoveryPending)
-	}, 10*time.Second, 10*time.Millisecond, "a rotated secret should not be paired with the previous issuer's endpoints")
-	r.ErrorContains(h.get("default", "sso").Err, newIssuer.URL+wellKnownOpenIDConfPath)
-
-	newIssuer.release(0)
-	require.Eventually(t, func() bool {
-		return tokenEndpointOf(h.get("default", "sso")) == "https://new.example.com/token"
-	}, 10*time.Second, 10*time.Millisecond)
-
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for _, out := range h.seen {
-		if out.OAuth2 == nil || tokenEndpointOf(out) != "https://old.example.com/token" {
-			continue
-		}
-		for _, s := range out.OAuth2.secrets {
-			r.NotEqual("rotated", string(s.GetGenericSecret().GetSecret().GetInlineBytes()),
-				"the previous issuer's token endpoint should never be paired with the rotated secret")
-		}
-	}
 }
 
 // TestOIDCIssuerEditAfterIncompleteDocumentReportsNewIssuer asserts a document that did not build
