@@ -239,15 +239,16 @@ type discoveryTarget struct {
 	discoveryURL string
 	// +noKrtEquals covered by key.tlsDigest
 	tls *ir.UpstreamTLSValidation
-	// restOfSpec hashes the extension's OAuth2 spec but for its issuer URI, or is 0 if it could
-	// not be hashed. It tells an edit of the issuer alone from any other.
+	// restOfSpec hashes the extension's OAuth2 spec but for its issuer URI, together with the
+	// client secret it references, or is 0 if they could not be hashed. It tells an edit of the
+	// issuer alone from any other change to what the extension's config is built from.
 	restOfSpec uint64
 }
 
-// resolveDiscoveryTarget resolves the target of ext, whose issuer backend is backend. Both
-// newOIDCDiscoveryTargets and buildOAuth2ProviderConfig resolve through it, so they agree on the
-// key of every extension.
-func resolveDiscoveryTarget(ext ir.GatewayExtension, backend *ir.BackendObjectIR) (discoveryTarget, error) {
+// resolveDiscoveryTarget resolves the target of ext, whose issuer backend is backend and whose
+// client secret is clientSecret, nil if it does not resolve. Both newOIDCDiscoveryTargets and
+// buildOAuth2ProviderConfig resolve through it, so they agree on the target of every extension.
+func resolveDiscoveryTarget(ext ir.GatewayExtension, backend *ir.BackendObjectIR, clientSecret []byte) (discoveryTarget, error) {
 	tlsValidation, err := upstreamTLSValidationForBackend(backend)
 	if err != nil {
 		return discoveryTarget{}, err
@@ -257,9 +258,13 @@ func resolveDiscoveryTarget(ext ir.GatewayExtension, backend *ir.BackendObjectIR
 	if err != nil {
 		return discoveryTarget{}, err
 	}
-	restOfSpec := ext.OAuth2.DeepCopy()
-	restOfSpec.IssuerURI = nil
-	restOfSpecHash, err := hashstructure.Hash(restOfSpec, nil)
+	spec := ext.OAuth2.DeepCopy()
+	spec.IssuerURI = nil
+	// The secret is rotated under the same reference, so the spec alone does not show it changed.
+	restOfSpecHash, err := hashstructure.Hash(struct {
+		Spec         *kgwv1a1.OAuth2Provider
+		ClientSecret [sha256.Size]byte
+	}{Spec: spec, ClientSecret: sha256.Sum256(clientSecret)}, nil)
 	if err != nil {
 		// Never carried across an issuer change: see publishLocked.
 		restOfSpecHash = 0
@@ -440,7 +445,9 @@ func newOIDCDiscoveryTargets(
 		if err != nil {
 			return nil
 		}
-		t, err := resolveDiscoveryTarget(ext, backend)
+		// An unresolved secret is reported by the translation; it still has a target.
+		clientSecret, _ := resolveOAuth2ClientSecret(krtctx, commoncol.Secrets, ext)
+		t, err := resolveDiscoveryTarget(ext, backend, clientSecret)
 		if err != nil {
 			// The extension's translation reports it.
 			return nil

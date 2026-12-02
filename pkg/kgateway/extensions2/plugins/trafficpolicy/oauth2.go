@@ -166,6 +166,36 @@ func resolveOAuth2Backend(
 	return backend, nil
 }
 
+// resolveOAuth2ClientSecret returns the client secret an OAuth2 extension references.
+func resolveOAuth2ClientSecret(
+	krtctx krt.HandlerContext,
+	secrets *krtcollections.SecretIndex,
+	ext ir.GatewayExtension,
+) ([]byte, error) {
+	credSecret, err := secrets.GetSecret(krtctx,
+		krtcollections.From{GroupKind: wellknown.GatewayExtensionGVK.GroupKind(), Namespace: ext.Namespace},
+		gwv1.SecretObjectReference{
+			Name: gwv1.ObjectName(ext.OAuth2.Credentials.ClientSecretRef.Name), Namespace: new(gwv1.Namespace(ext.Namespace)),
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+	clientSecretData, ok := credSecret.Data[clientSecretKey]
+	if !ok || len(clientSecretData) == 0 {
+		return nil, fmt.Errorf("%s not found or empty in secret %s referenced by GatewayExtension %s",
+			clientSecretKey, credSecret.ResourceName(), ext.ResourceName())
+	}
+	return clientSecretData, nil
+}
+
+// oauth2EndpointsComplete reports whether the endpoints resolved for an OAuth2 provider are all
+// it needs: a token and an authorization endpoint, and a JWKS URI if it parses tokens.
+func oauth2EndpointsComplete(in *kgwv1a1.OAuth2Provider, tokenEndpoint, authorizationEndpoint, jwksURI string) bool {
+	parsesTokens := in.JWT != nil && (in.JWT.AccessToken != nil || in.JWT.IDToken != nil)
+	return tokenEndpoint != "" && authorizationEndpoint != "" && (!parsesTokens || jwksURI != "")
+}
+
 func buildOAuth2ProviderConfig(
 	krtctx krt.HandlerContext,
 	ext *ir.GatewayExtension,
@@ -187,11 +217,15 @@ func buildOAuth2ProviderConfig(
 	if err != nil {
 		return nil, err
 	}
+	clientSecretData, err := resolveOAuth2ClientSecret(krtctx, secrets, *ext)
+	if err != nil {
+		return nil, err
+	}
 
 	// Only use discovery if we need to, i.e. when the issuer is set and at least one endpoint is
 	// left for the well-known document to supply.
 	if oidcDiscoveryRequired(in) {
-		target, err := resolveDiscoveryTarget(*ext, backend)
+		target, err := resolveDiscoveryTarget(*ext, backend, clientSecretData)
 		if err != nil {
 			return nil, err
 		}
@@ -221,6 +255,11 @@ func buildOAuth2ProviderConfig(
 		if jwksURI == "" {
 			jwksURI = openidCfg.JWKSURI
 		}
+		// The previous issuer's document only stands in for the new one's if it built a working
+		// config; otherwise its errors would mask the issuer actually pending.
+		if state.fromKey != target.key && !oauth2EndpointsComplete(in, tokenEndpoint, authorizationEndpoint, jwksURI) {
+			return nil, pendingDiscoveryErr(target.discoveryURL, "")
+		}
 	}
 
 	if tokenEndpoint == "" {
@@ -244,21 +283,6 @@ func buildOAuth2ProviderConfig(
 		jwksBackend = resolved
 	}
 
-	// Fetch the client credentials
-	credSecret, err := secrets.GetSecret(krtctx,
-		krtcollections.From{GroupKind: wellknown.GatewayExtensionGVK.GroupKind(), Namespace: ext.Namespace},
-		gwv1.SecretObjectReference{
-			Name: gwv1.ObjectName(in.Credentials.ClientSecretRef.Name), Namespace: new(gwv1.Namespace(ext.Namespace)),
-		},
-	)
-	if err != nil {
-		return nil, err
-	}
-	clientSecretData, ok := credSecret.Data[clientSecretKey]
-	if !ok || len(clientSecretData) == 0 {
-		return nil, fmt.Errorf("%s not found or empty in secret %s referenced by GatewayExtension %s",
-			clientSecretKey, credSecret.ResourceName(), ext.ResourceName())
-	}
 	// TODO(shashank): customize cookie names for collisions
 	hmacSecret, err := secrets.GetSecretWithoutRefGrant(krtctx, wellknown.OAuth2HMACSecret.Name, wellknown.OAuth2HMACSecret.Namespace)
 	if err != nil {

@@ -836,3 +836,84 @@ func TestOIDCInvalidIssuerURIIsReportedNotDiscovered(t *testing.T) {
 	defer h.discoverer.mu.Unlock()
 	require.Empty(t, h.discoverer.entries)
 }
+
+// TestOIDCIssuerEditThenSecretRotationReportsPending asserts the previous issuer's endpoints are
+// not kept once the client secret is rotated while the new issuer is pending: the rotated secret
+// may be the new provider's, so it is never paired with the previous provider's token endpoint.
+func TestOIDCIssuerEditThenSecretRotationReportsPending(t *testing.T) {
+	r := require.New(t)
+
+	oldIssuer, _ := newHealthyIssuer(t, "https://old.example.com/token")
+	newIssuer := newGatedIssuer(t, "https://new.example.com/token")
+	h := newPendingEditHarness(t, oldIssuer.URL)
+
+	h.edit(t, func(p *kgateway.OAuth2Provider) { p.IssuerURI = new(newIssuer.URL) })
+	h.waitPending(t, newIssuer.URL)
+	require.Eventually(t, func() bool {
+		out := h.get("default", "sso")
+		return out.Err == nil && tokenEndpointOf(out) == "https://old.example.com/token"
+	}, 10*time.Second, 10*time.Millisecond, "an issuer-only edit should keep the extension working")
+
+	secrets := h.client.Kube().CoreV1().Secrets("default")
+	secret, err := secrets.Get(t.Context(), "idp-client-secret", metav1.GetOptions{})
+	r.NoError(err)
+	secret.Data[clientSecretKey] = []byte("rotated")
+	// The fake tracker does not bump it, and krt skips updates that keep it.
+	secret.ResourceVersion = "rotated"
+	_, err = secrets.Update(t.Context(), secret, metav1.UpdateOptions{})
+	r.NoError(err)
+
+	require.Eventually(t, func() bool {
+		return errors.Is(h.get("default", "sso").Err, errOIDCDiscoveryPending)
+	}, 10*time.Second, 10*time.Millisecond, "a rotated secret should not be paired with the previous issuer's endpoints")
+	r.ErrorContains(h.get("default", "sso").Err, newIssuer.URL+wellKnownOpenIDConfPath)
+
+	newIssuer.release(0)
+	require.Eventually(t, func() bool {
+		return tokenEndpointOf(h.get("default", "sso")) == "https://new.example.com/token"
+	}, 10*time.Second, 10*time.Millisecond)
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, out := range h.seen {
+		if out.OAuth2 == nil || tokenEndpointOf(out) != "https://old.example.com/token" {
+			continue
+		}
+		for _, s := range out.OAuth2.secrets {
+			r.NotEqual("rotated", string(s.GetGenericSecret().GetSecret().GetInlineBytes()),
+				"the previous issuer's token endpoint should never be paired with the rotated secret")
+		}
+	}
+}
+
+// TestOIDCIssuerEditAfterIncompleteDocumentReportsNewIssuer asserts a document that did not build
+// a working config, here one without a token endpoint, does not stand in for the new issuer's:
+// the extension reports the new issuer pending rather than the previous document's problem.
+func TestOIDCIssuerEditAfterIncompleteDocumentReportsNewIssuer(t *testing.T) {
+	r := require.New(t)
+
+	incomplete := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(oidcProviderConfig{AuthorizationEndpoint: "https://old.example.com/auth"})
+	}))
+	t.Cleanup(incomplete.Close)
+	newIssuer := newGatedIssuer(t, "https://new.example.com/token")
+	h := newPendingEditHarness(t, incomplete.URL)
+	require.Eventually(t, func() bool {
+		out := h.get("default", "sso")
+		return out.Err != nil && !errors.Is(out.Err, errOIDCDiscoveryPending)
+	}, 10*time.Second, 10*time.Millisecond)
+	r.ErrorContains(h.get("default", "sso").Err, "token endpoint not specified")
+
+	h.edit(t, func(p *kgateway.OAuth2Provider) { p.IssuerURI = new(newIssuer.URL) })
+	h.waitPending(t, newIssuer.URL)
+	require.Eventually(t, func() bool {
+		return errors.Is(h.get("default", "sso").Err, errOIDCDiscoveryPending)
+	}, 10*time.Second, 10*time.Millisecond, "the extension should report the new issuer pending")
+	r.ErrorContains(h.get("default", "sso").Err, newIssuer.URL+wellKnownOpenIDConfPath)
+
+	newIssuer.release(0)
+	require.Eventually(t, func() bool {
+		return tokenEndpointOf(h.get("default", "sso")) == "https://new.example.com/token"
+	}, 10*time.Second, 10*time.Millisecond)
+}
