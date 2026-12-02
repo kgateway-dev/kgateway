@@ -115,6 +115,7 @@ func TestTranslateTLSConfig(t *testing.T) {
 		tlsConfig *kgateway.TLS
 		secret    *ir.Secret
 		wantErr   bool
+		errMsg    string
 		expected  *envoytlsv3.UpstreamTlsContext
 	}{
 		{
@@ -295,6 +296,31 @@ func TestTranslateTLSConfig(t *testing.T) {
 				VerifySubjectAltNames: []string{"test.example.com"},
 			},
 			wantErr: true,
+			errMsg:  "verifySubjectAltNames requires files.rootCA",
+		},
+		{
+			name: "should error with san and a secret without ca.crt",
+			tlsConfig: &kgateway.TLS{
+				SecretRef: &corev1.LocalObjectReference{
+					Name: "test-secret",
+				},
+				VerifySubjectAltNames: []string{"test.example.com"},
+			},
+			secret: &ir.Secret{
+				ObjectSource: ir.ObjectSource{
+					Group:     "",
+					Kind:      "Secret",
+					Namespace: "default",
+					Name:      "test-secret",
+				},
+				Obj: &corev1.Secret{},
+				Data: map[string][]byte{
+					"tls.crt": []byte(CACert),
+					"tls.key": []byte(TLSKey),
+				},
+			},
+			wantErr: true,
+			errMsg:  `verifySubjectAltNames requires a ca.crt key in Secret "test-secret"`,
 		},
 		{
 			name: "should error with only cert and no key",
@@ -552,6 +578,9 @@ func TestTranslateTLSConfig(t *testing.T) {
 			// Check error
 			if tt.wantErr {
 				assert.Error(t, err)
+				if tt.errMsg != "" {
+					assert.EqualError(t, err, tt.errMsg)
+				}
 				return
 			}
 

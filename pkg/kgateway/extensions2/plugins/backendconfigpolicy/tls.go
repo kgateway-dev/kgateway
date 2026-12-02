@@ -185,8 +185,13 @@ func buildValidationContext(tlsData *tlsData, tlsConfig *kgateway.TLS, tlsContex
 		if len(sanMatchers) == 0 {
 			return nil
 		}
-		// Root CA is required if SAN verification is specified
-		return errors.New("a root_ca must be provided if verify_subject_alt_name is not empty")
+		// The CRD rejects files without rootCA at admission, but it cannot see
+		// whether the referenced Secret has a ca.crt key.
+		if tlsConfig.SecretRef != nil {
+			return fmt.Errorf("verifySubjectAltNames requires a ca.crt key in Secret %q", tlsConfig.SecretRef.Name)
+		}
+		// Reachable only for policies stored before the CRD rejected this.
+		return errors.New("verifySubjectAltNames requires files.rootCA")
 	}
 
 	// If root CA is provided, build a validation context
