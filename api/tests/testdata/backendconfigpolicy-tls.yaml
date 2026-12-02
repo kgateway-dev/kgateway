@@ -117,3 +117,124 @@ spec:
   tls:
     sni: example.com
     wellKnownCACertificates: example.com/corporate-roots
+---
+_err: "verifySubjectAltNames requires files.rootCA when files is set"
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: san-files-without-root-ca
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: backend
+  tls:
+    files:
+      tlsCertificate: /etc/envoy/certs/tls.crt
+      tlsKey: /etc/envoy/certs/tls.key
+    verifySubjectAltNames:
+    - backend.example.com
+---
+_err: "verifySubjectAltNames cannot be used with insecureSkipVerify"
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: san-insecure-skip-verify
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: backend
+  tls:
+    insecureSkipVerify: true
+    verifySubjectAltNames:
+    - backend.example.com
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: san-files-root-ca
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: backend
+  tls:
+    files:
+      rootCA: /etc/ssl/certs/ca.crt
+    verifySubjectAltNames:
+    - backend.example.com
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: san-files-mtls-root-ca
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: backend
+  tls:
+    files:
+      tlsCertificate: /etc/envoy/certs/tls.crt
+      tlsKey: /etc/envoy/certs/tls.key
+      rootCA: /etc/ssl/certs/ca.crt
+    verifySubjectAltNames:
+    - backend.example.com
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: san-secret-ref
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: backend
+  tls:
+    secretRef:
+      name: tls-secret
+    verifySubjectAltNames:
+    - backend.example.com
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: san-system-ca
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: backend
+  tls:
+    wellKnownCACertificates: System
+    verifySubjectAltNames:
+    - backend.example.com
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: empty-san-insecure-skip-verify
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: backend
+  tls:
+    insecureSkipVerify: true
+    verifySubjectAltNames: []
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: empty-san-files-without-root-ca
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: backend
+  tls:
+    files:
+      tlsCertificate: /etc/envoy/certs/tls.crt
+      tlsKey: /etc/envoy/certs/tls.key
+    verifySubjectAltNames: []
