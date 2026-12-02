@@ -144,11 +144,6 @@ func gatewayExtensionBuilder(
 	oidcDiscoverer *oidcProviderConfigDiscoverer,
 ) func(krtctx krt.HandlerContext, gExt ir.GatewayExtension) *TrafficPolicyGatewayExtensionIR {
 	return func(krtctx krt.HandlerContext, gExt ir.GatewayExtension) *TrafficPolicyGatewayExtensionIR {
-		// Read for every extension, whatever its type, so that every stored translation depends
-		// on its discovery state: an OAuth2 translation waiting on discovery keeps the previous
-		// result, and relies on the state's change to be translated again. Until the initial
-		// discoveries complete, bounded by one firstDiscoveryTimeout, this waits.
-		discoveryState := oidcDiscoverer.state(krtctx, gExt.ResourceName())
 		p := &TrafficPolicyGatewayExtensionIR{
 			Name:             krt.Named{Name: gExt.Name, Namespace: gExt.Namespace}.ResourceName(),
 			PrecedenceWeight: gExt.PrecedenceWeight,
@@ -247,7 +242,7 @@ func gatewayExtensionBuilder(
 			p.Jwt = buildCompositeJwtFilter(jwtConfig)
 
 		case gExt.OAuth2 != nil:
-			out, err := buildOAuth2ProviderConfig(krtctx, &gExt, commoncol.BackendIndex, commoncol.Secrets, discoveryState)
+			out, err := buildOAuth2ProviderConfig(krtctx, &gExt, commoncol.BackendIndex, commoncol.Secrets, oidcDiscoverer)
 			if err != nil {
 				p.Err = fmt.Errorf("error building OAuth2 config: %w", err)
 				return p

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/avast/retry-go/v4"
+	"github.com/mitchellh/hashstructure"
 	"istio.io/istio/pkg/kube/krt"
 	"k8s.io/utils/ptr"
 
@@ -238,6 +239,9 @@ type discoveryTarget struct {
 	discoveryURL string
 	// +noKrtEquals covered by key.tlsDigest
 	tls *ir.UpstreamTLSValidation
+	// restOfSpec hashes the extension's OAuth2 spec but for its issuer URI, or is 0 if it could
+	// not be hashed. It tells an edit of the issuer alone from any other.
+	restOfSpec uint64
 }
 
 // resolveDiscoveryTarget resolves the target of ext, whose issuer backend is backend. Both
@@ -253,13 +257,45 @@ func resolveDiscoveryTarget(ext ir.GatewayExtension, backend *ir.BackendObjectIR
 	if err != nil {
 		return discoveryTarget{}, err
 	}
+	restOfSpec := ext.OAuth2.DeepCopy()
+	restOfSpec.IssuerURI = nil
+	restOfSpecHash, err := hashstructure.Hash(restOfSpec, nil)
+	if err != nil {
+		// Never carried across an issuer change: see publishLocked.
+		restOfSpecHash = 0
+	}
 	return discoveryTarget{
 		ext:          ext.ResourceName(),
 		namespace:    ext.Namespace,
 		key:          discoveryKey{issuerURI: issuerURI, tlsDigest: tlsDigest(tlsValidation)},
 		discoveryURL: discoveryURL,
 		tls:          tlsValidation,
+		restOfSpec:   restOfSpecHash,
 	}, nil
+}
+
+// reuses reports whether an extension whose target is t builds from s, the state published for
+// it. That is the outcome of t's own entry, or while t's entry has none yet, a document
+// discovered for the extension's previous issuer, if the issuer URI is all that changed since:
+// same trust material, same everything else in the spec. The translation reads the current spec
+// as always, so the extension's references and credentials stay checked, and it builds the same
+// config as before the edit, rather than rejecting every TrafficPolicy using it for a round trip
+// to the new provider. Any other edit gets the pending error, so that one provider's endpoints
+// are never paired with another's settings.
+func (t discoveryTarget) reuses(s *oidcDiscoveryState) bool {
+	switch {
+	case s == nil:
+		return false
+	case s.key != t.key:
+		// The discoverer has not caught up with this target yet.
+		return t.sameButIssuer(s)
+	default:
+		return s.fromKey == t.key || t.sameButIssuer(s)
+	}
+}
+
+func (t discoveryTarget) sameButIssuer(s *oidcDiscoveryState) bool {
+	return s.cfg != nil && s.fromKey.tlsDigest == t.key.tlsDigest && t.restOfSpec != 0 && s.restOfSpec == t.restOfSpec
 }
 
 func (t discoveryTarget) ResourceName() string {
@@ -270,17 +306,23 @@ func (t discoveryTarget) Equals(other discoveryTarget) bool {
 	return t.ext == other.ext &&
 		t.namespace == other.namespace &&
 		t.key == other.key &&
-		t.discoveryURL == other.discoveryURL
+		t.discoveryURL == other.discoveryURL &&
+		t.restOfSpec == other.restOfSpec
 }
 
-// oidcDiscoveryState is the outcome of the discovery an extension reads, which the discoverer
-// publishes per extension. key says which entry it is the outcome of: a translation must only
-// build from a state whose key is the one it resolves itself.
+// oidcDiscoveryState is what the discoverer publishes for an extension: the outcome of the entry
+// at key it reads, or while that entry has none, a pending error, or the document of the
+// extension's previous entry fromKey, kept as discoveryTarget.reuses allows. A translation only
+// builds from a state its target reuses.
 type oidcDiscoveryState struct {
 	ext string
 	key discoveryKey
-	cfg *oidcProviderConfig
-	err error
+	// fromKey is the entry cfg and err were discovered from.
+	fromKey discoveryKey
+	// restOfSpec is that of the target cfg was published for.
+	restOfSpec uint64
+	cfg        *oidcProviderConfig
+	err        error
 }
 
 func (s oidcDiscoveryState) ResourceName() string {
@@ -290,7 +332,12 @@ func (s oidcDiscoveryState) ResourceName() string {
 // Equals compares errors by message, matching how TrafficPolicyGatewayExtensionIR compares its
 // Err field, so a retry that keeps failing the same way does not churn krt.
 func (s oidcDiscoveryState) Equals(other oidcDiscoveryState) bool {
-	return s.ext == other.ext && s.key == other.key && s.cfg.equals(other.cfg) && errorMessagesEqual(s.err, other.err)
+	return s.ext == other.ext &&
+		s.key == other.key &&
+		s.fromKey == other.fromKey &&
+		s.restOfSpec == other.restOfSpec &&
+		s.cfg.equals(other.cfg) &&
+		errorMessagesEqual(s.err, other.err)
 }
 
 func errorMessagesEqual(a, b error) bool {
@@ -313,9 +360,9 @@ type discoveryEntry struct {
 	oidcDiscoveryResult
 	discoveryURL string
 	tls          *ir.UpstreamTLSValidation
-	// exts maps the extensions reading this entry to their namespaces, which a discovery of it
-	// can be charged to. The entry lives exactly as long as this is not empty.
-	exts map[string]string
+	// exts maps the extensions reading this entry to their targets. A discovery of the entry can
+	// be charged to any of their namespaces. The entry lives exactly as long as this is not empty.
+	exts map[string]discoveryTarget
 	// queued is set while the entry waits for a discovery slot.
 	queued bool
 	// flight is the discovery of this entry in progress, if any. Only that discovery may
@@ -536,13 +583,10 @@ func (o *oidcProviderConfigDiscoverer) onTargets(ctx context.Context, events []k
 	o.mu.Lock()
 	defer o.mu.Unlock()
 
-	var attached []discoveryTarget
+	var changed []discoveryTarget
 	for _, ev := range events {
 		prev, next := ev.Old, ev.New
-		if prev != nil && next != nil && prev.key == next.key {
-			continue
-		}
-		if prev != nil {
+		if prev != nil && (next == nil || prev.key != next.key) {
 			o.detachLocked(prev.ext, prev.key)
 		}
 		if next == nil {
@@ -551,17 +595,17 @@ func (o *oidcProviderConfigDiscoverer) onTargets(ctx context.Context, events []k
 		}
 		e := o.entries[next.key]
 		if e == nil {
-			e = &discoveryEntry{discoveryURL: next.discoveryURL, tls: next.tls, exts: map[string]string{}}
+			e = &discoveryEntry{discoveryURL: next.discoveryURL, tls: next.tls, exts: map[string]discoveryTarget{}}
 			o.entries[next.key] = e
 			o.enqueueLocked(next.key, e)
 		}
-		e.exts[next.ext] = next.namespace
-		attached = append(attached, *next)
+		e.exts[next.ext] = *next
+		changed = append(changed, *next)
 	}
 	o.dispatchLocked(ctx)
-	for _, t := range attached {
+	for _, t := range changed {
 		if e := o.entries[t.key]; e != nil {
-			o.publishLocked(t.ext, t.key, e)
+			o.publishLocked(t, e)
 		}
 	}
 }
@@ -591,14 +635,27 @@ func (o *oidcProviderConfigDiscoverer) detachLocked(ext string, key discoveryKey
 	o.clients.drop(key.tlsDigest)
 }
 
-// publishLocked publishes the state of ext, which reads e at key: its outcome, or until there is
-// one, a pending error saying what it waits for.
-func (o *oidcProviderConfigDiscoverer) publishLocked(ext string, key discoveryKey, e *discoveryEntry) {
+// publishLocked publishes the state of the extension whose target is t, which reads e: its
+// outcome, or until there is one, the document it builds from now if its target reuses it, or a
+// pending error saying what it waits for, which names the issuer actually pending.
+func (o *oidcProviderConfigDiscoverer) publishLocked(t discoveryTarget, e *discoveryEntry) {
 	if e.settled() {
-		o.states.ConditionalUpdateObject(oidcDiscoveryState{ext: ext, key: key, cfg: e.cfg, err: e.err})
+		o.states.ConditionalUpdateObject(oidcDiscoveryState{
+			ext: t.ext, key: t.key, fromKey: t.key, restOfSpec: t.restOfSpec, cfg: e.cfg, err: e.err,
+		})
 		return
 	}
-	o.states.ConditionalUpdateObject(oidcDiscoveryState{ext: ext, key: key, err: o.pendingErrLocked(e)})
+	if cur := o.states.GetKey(t.ext); cur != nil && t.sameButIssuer(cur) {
+		if cur.key != t.key {
+			logger.Info("keeping the previous issuer's OpenID provider config while the new issuer is discovered",
+				"gateway_extension", t.ext, "issuer_uri", redactURL(t.key.issuerURI))
+		}
+		o.states.ConditionalUpdateObject(oidcDiscoveryState{
+			ext: t.ext, key: t.key, fromKey: cur.fromKey, restOfSpec: t.restOfSpec, cfg: cur.cfg,
+		})
+		return
+	}
+	o.states.ConditionalUpdateObject(oidcDiscoveryState{ext: t.ext, key: t.key, err: o.pendingErrLocked(e)})
 }
 
 func (o *oidcProviderConfigDiscoverer) pendingErrLocked(e *discoveryEntry) error {
@@ -610,9 +667,9 @@ func (o *oidcProviderConfigDiscoverer) pendingErrLocked(e *discoveryEntry) error
 			fmt.Sprintf("waiting for a free slot, %d discoveries already in progress", o.inFlight))
 	}
 	namespace := ""
-	for _, ns := range e.exts {
-		if namespace == "" || ns < namespace {
-			namespace = ns
+	for _, t := range e.exts {
+		if namespace == "" || t.namespace < namespace {
+			namespace = t.namespace
 		}
 	}
 	return pendingDiscoveryErr(e.discoveryURL, fmt.Sprintf(
@@ -647,8 +704,8 @@ func (o *oidcProviderConfigDiscoverer) dispatchLocked(ctx context.Context) {
 			continue
 		}
 		namespace := ""
-		for _, ns := range e.exts {
-			if o.inFlightByNamespace[ns] < o.maxInFlightPerNamespace && (namespace == "" || ns < namespace) {
+		for _, t := range e.exts {
+			if ns := t.namespace; o.inFlightByNamespace[ns] < o.maxInFlightPerNamespace && (namespace == "" || ns < namespace) {
 				namespace = ns
 			}
 		}
@@ -688,8 +745,8 @@ func (o *oidcProviderConfigDiscoverer) startLocked(parent context.Context, key d
 
 	if !e.settled() {
 		// Its waiting extensions now wait for the discovery rather than for a slot.
-		for ext := range e.exts {
-			o.publishLocked(ext, key, e)
+		for _, t := range e.exts {
+			o.publishLocked(t, e)
 		}
 	}
 }
@@ -749,8 +806,8 @@ func (o *oidcProviderConfigDiscoverer) recordLocked(key discoveryKey, e *discove
 			"error", err)
 	}
 	e.oidcDiscoveryResult = next
-	for ext := range e.exts {
-		o.publishLocked(ext, key, e)
+	for _, t := range e.exts {
+		o.publishLocked(t, e)
 	}
 }
 

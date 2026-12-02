@@ -968,3 +968,70 @@ func TestOIDCConfigDiscoveryNullDocument(t *testing.T) {
 	r.NoError(err, "the extension should recover once the provider serves a document")
 	r.Equal("https://example.com/token", cfg.TokenEndpoint)
 }
+
+// TestDiscoveryTargetReuses pins which published states an extension builds from: its own
+// entry's outcome, or the previous issuer's document when nothing but the issuer URI changed.
+func TestDiscoveryTargetReuses(t *testing.T) {
+	ca := &ir.UpstreamTLSValidation{CAPEM: "ca"}
+	oldKey := testKey("https://old.example.com", nil)
+	target := discoveryTarget{key: testKey("https://new.example.com", nil), restOfSpec: 7}
+	doc := &oidcProviderConfig{TokenEndpoint: "https://old.example.com/token"}
+
+	tests := []struct {
+		name  string
+		state *oidcDiscoveryState
+		want  bool
+	}{
+		{name: "no state", state: nil, want: false},
+		{
+			name:  "own entry's document",
+			state: &oidcDiscoveryState{key: target.key, fromKey: target.key, restOfSpec: 7, cfg: doc},
+			want:  true,
+		},
+		{
+			name:  "own entry's failure",
+			state: &oidcDiscoveryState{key: target.key, fromKey: target.key, restOfSpec: 7, err: errors.New("boom")},
+			want:  true,
+		},
+		{
+			name:  "own entry pending",
+			state: &oidcDiscoveryState{key: target.key, err: pendingDiscoveryErr("https://new.example.com", "")},
+			want:  false,
+		},
+		{
+			name:  "previous issuer's document kept, nothing else changed",
+			state: &oidcDiscoveryState{key: target.key, fromKey: oldKey, restOfSpec: 7, cfg: doc},
+			want:  true,
+		},
+		{
+			name:  "previous issuer's document, discoverer not caught up yet",
+			state: &oidcDiscoveryState{key: oldKey, fromKey: oldKey, restOfSpec: 7, cfg: doc},
+			want:  true,
+		},
+		{
+			name:  "previous issuer's document, but more than the issuer changed",
+			state: &oidcDiscoveryState{key: oldKey, fromKey: oldKey, restOfSpec: 8, cfg: doc},
+			want:  false,
+		},
+		{
+			name:  "previous document discovered under other trust material",
+			state: &oidcDiscoveryState{key: oldKey, fromKey: testKey("https://old.example.com", ca), restOfSpec: 7, cfg: doc},
+			want:  false,
+		},
+		{
+			name:  "previous issuer failed",
+			state: &oidcDiscoveryState{key: oldKey, fromKey: oldKey, restOfSpec: 7, err: errors.New("boom")},
+			want:  false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, target.reuses(tt.state))
+		})
+	}
+
+	unhashed := target
+	unhashed.restOfSpec = 0
+	require.False(t, unhashed.reuses(&oidcDiscoveryState{key: oldKey, fromKey: oldKey, cfg: doc}),
+		"a spec that could not be hashed is never taken to be unchanged")
+}

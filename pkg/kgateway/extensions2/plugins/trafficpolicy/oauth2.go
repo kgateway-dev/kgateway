@@ -171,7 +171,7 @@ func buildOAuth2ProviderConfig(
 	ext *ir.GatewayExtension,
 	backends *krtcollections.BackendIndex,
 	secrets *krtcollections.SecretIndex,
-	state *oidcDiscoveryState,
+	discoverer *oidcProviderConfigDiscoverer,
 ) (*oauthPerProviderConfig, error) {
 	in := ext.OAuth2
 
@@ -195,18 +195,12 @@ func buildOAuth2ProviderConfig(
 		if err != nil {
 			return nil, err
 		}
-		// Discovery runs off this queue: state is its published outcome, and the extension is
-		// re-translated whenever that changes, including when a provider that was down recovers.
-		//
-		// Until there is an outcome for the entry this translation resolves, keep whatever the
-		// extension built last, as when discovery still ran on this queue: a changed issuer
-		// must not reject every TrafficPolicy using the extension for a round trip to the new
-		// provider, and the previous provider's document must not be paired with the rest of
-		// the new spec. Every GatewayExtension translation reads its state, so the kept result
-		// is re-translated when the state changes. One with no previous result reports pending.
-		if state == nil || state.key != target.key || errors.Is(state.err, errOIDCDiscoveryPending) {
-			krtctx.DiscardResult()
-			if state != nil && state.key == target.key {
+		// Discovery runs off this queue: state is what it published for this extension, and the
+		// extension is re-translated whenever that changes, including when a provider that was
+		// down recovers.
+		state := discoverer.state(krtctx, ext.ResourceName())
+		if !target.reuses(state) {
+			if state != nil && state.key == target.key && state.err != nil {
 				return nil, state.err
 			}
 			return nil, pendingDiscoveryErr(target.discoveryURL, "")

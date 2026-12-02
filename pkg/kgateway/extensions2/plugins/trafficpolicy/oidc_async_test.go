@@ -579,89 +579,217 @@ func TestOIDCDiscovererWarmUpIsBoundedAcrossIssuers(t *testing.T) {
 	r.LessOrEqual(host.peakConnections(), 2)
 }
 
-// TestOIDCPendingIssuerKeepsPreviousConfig asserts re-pointing a working OAuth2 extension at
-// another provider keeps its whole previous config in force until the new issuer's discovery
-// completes, instead of rejecting every TrafficPolicy that references it meanwhile, and that no
-// translation ever pairs one provider's discovered endpoints with the other's settings. A new
-// extension naming the pending issuer has nothing to keep, and gets the pending error.
-func TestOIDCPendingIssuerKeepsPreviousConfig(t *testing.T) {
-	r := require.New(t)
-	ctx := t.Context()
+// pendingEditHarness serves the extension default/sso from oldIssuer, and records every config it
+// is translated to from then on.
+type pendingEditHarness struct {
+	*oidcHarness
+	mu   sync.Mutex
+	seen []*TrafficPolicyGatewayExtensionIR
+}
 
-	oldIssuer, _ := newHealthyIssuer(t, "https://old.example.com/token")
-	newIssuer := newGatedIssuer(t, "https://new.example.com/token")
-	h := newOIDCHarness(t, nil, append(oauth2Namespace("default"), oauth2Extension("default", "sso", oldIssuer.URL))...)
-
-	clientID := func(out *TrafficPolicyGatewayExtensionIR) string {
-		if out == nil || out.OAuth2 == nil {
-			return ""
-		}
-		return out.OAuth2.cfg.GetConfig().GetCredentials().GetClientId()
-	}
+func newPendingEditHarness(t *testing.T, oldIssuer string) *pendingEditHarness {
+	t.Helper()
+	h := &pendingEditHarness{oidcHarness: newOIDCHarness(t, nil, append(oauth2Namespace("default"), oauth2Extension("default", "sso", oldIssuer))...)}
 	require.Eventually(t, func() bool {
-		return tokenEndpointOf(h.get("default", "sso")) == "https://old.example.com/token"
-	}, 10*time.Second, 10*time.Millisecond, "extension should serve the old issuer's config")
-
-	// Record every config the extension is translated to from here on.
-	var mu sync.Mutex
-	var seen []*TrafficPolicyGatewayExtensionIR
+		out := h.get("default", "sso")
+		return out != nil && (out.Err != nil || out.OAuth2 != nil)
+	}, 10*time.Second, 10*time.Millisecond, "extension should be translated")
 	h.extensions.Register(func(ev krt.Event[TrafficPolicyGatewayExtensionIR]) {
 		if ev.New != nil && ev.New.Name == "default/sso" {
-			mu.Lock()
-			defer mu.Unlock()
-			seen = append(seen, ev.New)
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			h.seen = append(h.seen, ev.New)
 		}
 	})
+	return h
+}
 
-	// Migrate to another provider: issuer and client ID change together.
+// edit applies change to default/sso.
+func (h *pendingEditHarness) edit(t *testing.T, change func(*kgateway.OAuth2Provider)) {
+	t.Helper()
 	gatewayExtensions := h.client.Kgateway().GatewayKgateway().GatewayExtensions("default")
-	current, err := gatewayExtensions.Get(ctx, "sso", metav1.GetOptions{})
-	r.NoError(err)
-	current.Spec.OAuth2.IssuerURI = new(newIssuer.URL)
-	current.Spec.OAuth2.Credentials.ClientID = "kgateway-v2"
-	_, err = gatewayExtensions.Update(ctx, current, metav1.UpdateOptions{})
-	r.NoError(err)
+	current, err := gatewayExtensions.Get(t.Context(), "sso", metav1.GetOptions{})
+	require.NoError(t, err)
+	change(current.Spec.OAuth2)
+	_, err = gatewayExtensions.Update(t.Context(), current, metav1.UpdateOptions{})
+	require.NoError(t, err)
+}
 
-	// Once the new issuer is pending, the previous config is still the one in force.
+// waitPending waits until the discoverer reports default/sso pending on issuer.
+func (h *pendingEditHarness) waitPending(t *testing.T, issuer string) {
+	t.Helper()
 	extName := ir.ObjectSource{
 		Group: wellknown.GatewayExtensionGVK.Group, Kind: wellknown.GatewayExtensionGVK.Kind,
 		Namespace: "default", Name: "sso",
 	}.ResourceName()
-	newKey := testKey(newIssuer.URL, nil)
 	require.Eventually(t, func() bool {
-		state := h.discoverer.states.GetKey(extName)
-		return state != nil && state.key == newKey && errors.Is(state.err, errOIDCDiscoveryPending)
+		h.discoverer.mu.Lock()
+		defer h.discoverer.mu.Unlock()
+		e := h.discoverer.entries[testKey(issuer, nil)]
+		if e == nil {
+			return false
+		}
+		_, reads := e.exts[extName]
+		return reads && !e.settled() && e.flight != nil
 	}, 10*time.Second, 10*time.Millisecond, "the new issuer should be pending")
+}
+
+func clientIDOf(out *TrafficPolicyGatewayExtensionIR) string {
+	if out == nil || out.OAuth2 == nil {
+		return ""
+	}
+	return out.OAuth2.cfg.GetConfig().GetCredentials().GetClientId()
+}
+
+// TestOIDCIssuerEditKeepsWorkingConfig asserts re-pointing a working OAuth2 extension at another
+// issuer, with nothing else changed, keeps it working on the previous issuer's discovered
+// endpoints until the new issuer's discovery completes, instead of rejecting every
+// TrafficPolicy that references it meanwhile.
+func TestOIDCIssuerEditKeepsWorkingConfig(t *testing.T) {
+	r := require.New(t)
+
+	oldIssuer, _ := newHealthyIssuer(t, "https://old.example.com/token")
+	newIssuer := newGatedIssuer(t, "https://new.example.com/token")
+	h := newPendingEditHarness(t, oldIssuer.URL)
+	r.Equal("https://old.example.com/token", tokenEndpointOf(h.get("default", "sso")))
+
+	h.edit(t, func(p *kgateway.OAuth2Provider) { p.IssuerURI = new(newIssuer.URL) })
+	h.waitPending(t, newIssuer.URL)
+	require.Eventually(t, func() bool {
+		out := h.get("default", "sso")
+		return out.Err == nil && tokenEndpointOf(out) == "https://old.example.com/token"
+	}, 10*time.Second, 10*time.Millisecond)
 	for range 20 {
 		out := h.get("default", "sso")
 		r.NoError(out.Err, "the extension should not be rejected while the new issuer is pending")
-		r.Equal("https://old.example.com/token", tokenEndpointOf(out), "the previous config should stay in force")
-		r.Equal("kgateway", clientID(out), "the previous config should stay in force whole")
+		r.Equal("https://old.example.com/token", tokenEndpointOf(out), "the previous endpoints should stay in use")
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	_, err = gatewayExtensions.Create(ctx, oauth2Extension("default", "fresh", newIssuer.URL), metav1.CreateOptions{})
-	r.NoError(err)
+	newIssuer.release(0)
 	require.Eventually(t, func() bool {
-		out := h.get("default", "fresh")
-		return out != nil && out.Err != nil
+		return tokenEndpointOf(h.get("default", "sso")) == "https://new.example.com/token"
+	}, 10*time.Second, 10*time.Millisecond, "the completed discovery should re-translate the extension")
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, out := range h.seen {
+		r.NoError(out.Err, "the extension should never have been rejected")
+	}
+}
+
+// TestOIDCIssuerEditStillChecksCredentials asserts an extension kept working across an issuer
+// edit still has its references and credentials checked meanwhile: deleting its client Secret
+// takes effect at once, rather than once the new issuer's discovery completes.
+func TestOIDCIssuerEditStillChecksCredentials(t *testing.T) {
+	r := require.New(t)
+
+	oldIssuer, _ := newHealthyIssuer(t, "https://old.example.com/token")
+	newIssuer := newGatedIssuer(t, "https://new.example.com/token")
+	h := newPendingEditHarness(t, oldIssuer.URL)
+
+	h.edit(t, func(p *kgateway.OAuth2Provider) { p.IssuerURI = new(newIssuer.URL) })
+	h.waitPending(t, newIssuer.URL)
+	require.Eventually(t, func() bool {
+		return tokenEndpointOf(h.get("default", "sso")) == "https://old.example.com/token"
 	}, 10*time.Second, 10*time.Millisecond)
-	r.ErrorIs(h.get("default", "fresh").Err, errOIDCDiscoveryPending)
+
+	r.NoError(h.client.Kube().CoreV1().Secrets("default").Delete(t.Context(), "idp-client-secret", metav1.DeleteOptions{}))
+	require.Eventually(t, func() bool {
+		out := h.get("default", "sso")
+		return out.Err != nil && out.OAuth2 == nil
+	}, 10*time.Second, 10*time.Millisecond, "a deleted client Secret should take effect while the issuer is pending")
+	r.ErrorContains(h.get("default", "sso").Err, "idp-client-secret")
+}
+
+// TestOIDCProviderMigrationNeverMixesProviders asserts an edit that changes the issuer together
+// with anything else, as migrating to another provider does, reports the new issuer pending
+// rather than pairing the previous provider's endpoints with the new settings.
+func TestOIDCProviderMigrationNeverMixesProviders(t *testing.T) {
+	r := require.New(t)
+
+	oldIssuer, _ := newHealthyIssuer(t, "https://old.example.com/token")
+	newIssuer := newGatedIssuer(t, "https://new.example.com/token")
+	h := newPendingEditHarness(t, oldIssuer.URL)
+
+	h.edit(t, func(p *kgateway.OAuth2Provider) {
+		p.IssuerURI = new(newIssuer.URL)
+		p.Credentials.ClientID = "kgateway-v2"
+	})
+	h.waitPending(t, newIssuer.URL)
+	require.Eventually(t, func() bool {
+		out := h.get("default", "sso")
+		return out.Err != nil
+	}, 10*time.Second, 10*time.Millisecond, "the new issuer should be reported pending")
+	r.ErrorIs(h.get("default", "sso").Err, errOIDCDiscoveryPending)
+	r.ErrorContains(h.get("default", "sso").Err, newIssuer.URL+wellKnownOpenIDConfPath)
 
 	newIssuer.release(0)
 	require.Eventually(t, func() bool {
 		out := h.get("default", "sso")
-		return tokenEndpointOf(out) == "https://new.example.com/token" && clientID(out) == "kgateway-v2" &&
-			tokenEndpointOf(h.get("default", "fresh")) == "https://new.example.com/token"
-	}, 10*time.Second, 10*time.Millisecond, "the completed discovery should re-translate both extensions")
+		return tokenEndpointOf(out) == "https://new.example.com/token" && clientIDOf(out) == "kgateway-v2"
+	}, 10*time.Second, 10*time.Millisecond, "the completed discovery should re-translate the extension")
 
-	mu.Lock()
-	defer mu.Unlock()
-	for _, out := range seen {
-		pair := tokenEndpointOf(out) + " " + clientID(out)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, out := range h.seen {
+		if out.OAuth2 == nil {
+			continue
+		}
+		pair := tokenEndpointOf(out) + " " + clientIDOf(out)
 		r.Contains([]string{"https://old.example.com/token kgateway", "https://new.example.com/token kgateway-v2"}, pair,
 			"a translation should never mix one provider's endpoints with the other's settings")
 	}
+}
+
+// TestOIDCIssuerEditAfterFailureReportsNewIssuer asserts an extension that was failing, and is
+// re-pointed at another issuer, reports that issuer pending rather than keeping the previous
+// issuer's failure, so the TrafficPolicies referencing it name the right issuer.
+func TestOIDCIssuerEditAfterFailureReportsNewIssuer(t *testing.T) {
+	r := require.New(t)
+
+	broken := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(broken.Close)
+	newIssuer := newGatedIssuer(t, "https://new.example.com/token")
+	h := newPendingEditHarness(t, broken.URL)
+	require.Eventually(t, func() bool {
+		out := h.get("default", "sso")
+		return out.Err != nil && !errors.Is(out.Err, errOIDCDiscoveryPending)
+	}, 10*time.Second, 10*time.Millisecond)
+	r.ErrorContains(h.get("default", "sso").Err, "unexpected status code 404")
+
+	h.edit(t, func(p *kgateway.OAuth2Provider) { p.IssuerURI = new(newIssuer.URL) })
+	h.waitPending(t, newIssuer.URL)
+	require.Eventually(t, func() bool {
+		return errors.Is(h.get("default", "sso").Err, errOIDCDiscoveryPending)
+	}, 10*time.Second, 10*time.Millisecond, "the extension should report the new issuer pending")
+	r.ErrorContains(h.get("default", "sso").Err, newIssuer.URL+wellKnownOpenIDConfPath)
+	r.NotContains(h.get("default", "sso").Err.Error(), "404")
+
+	newIssuer.release(0)
+	require.Eventually(t, func() bool {
+		return tokenEndpointOf(h.get("default", "sso")) == "https://new.example.com/token"
+	}, 10*time.Second, 10*time.Millisecond)
+}
+
+// TestOIDCNewExtensionReportsPending asserts a new extension naming an issuer still being
+// discovered has nothing to keep, and gets the pending error.
+func TestOIDCNewExtensionReportsPending(t *testing.T) {
+	newIssuer := newGatedIssuer(t, "https://new.example.com/token")
+	h := newOIDCHarness(t, nil, oauth2Namespace("default")...)
+	require.Eventually(t, h.extensions.HasSynced, 10*time.Second, 10*time.Millisecond)
+	_, err := h.client.Kgateway().GatewayKgateway().GatewayExtensions("default").
+		Create(t.Context(), oauth2Extension("default", "fresh", newIssuer.URL), metav1.CreateOptions{})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		out := h.get("default", "fresh")
+		return out != nil && out.Err != nil
+	}, 10*time.Second, 10*time.Millisecond)
+	require.ErrorIs(t, h.get("default", "fresh").Err, errOIDCDiscoveryPending)
+
+	newIssuer.release(0)
+	require.Eventually(t, func() bool {
+		return tokenEndpointOf(h.get("default", "fresh")) == "https://new.example.com/token"
+	}, 10*time.Second, 10*time.Millisecond)
 }
 
 // TestOIDCExtensionNoLongerDiscoveringReleasesEntry asserts an extension edited to spell out every
