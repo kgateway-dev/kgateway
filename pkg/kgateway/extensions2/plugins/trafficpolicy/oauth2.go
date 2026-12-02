@@ -151,6 +151,21 @@ func upstreamTLSValidationForBackend(backend *ir.BackendObjectIR) (*ir.UpstreamT
 	return provider.UpstreamTLSValidation(), nil
 }
 
+// resolveOAuth2Backend resolves the backend of an OAuth2 extension, for its token endpoint
+// cluster and for the trust material discovery validates its issuer with.
+func resolveOAuth2Backend(
+	krtctx krt.HandlerContext,
+	backends *krtcollections.BackendIndex,
+	ext ir.GatewayExtension,
+) (*ir.BackendObjectIR, error) {
+	ref := ext.OAuth2.BackendRef.BackendObjectReference
+	backend, err := backends.GetBackendFromRef(krtctx, ext.ObjectSource, ref)
+	if err != nil || backend == nil {
+		return nil, fmt.Errorf("error resolving oauth2 backend %v: %w", ref, err)
+	}
+	return backend, nil
+}
+
 func buildOAuth2ProviderConfig(
 	krtctx krt.HandlerContext,
 	ext *ir.GatewayExtension,
@@ -168,28 +183,19 @@ func buildOAuth2ProviderConfig(
 		jwksURI = ptr.Deref(in.JWT.JWKSURI, "").String()
 	}
 
-	// Resolve the backend first: discovery trusts the CA of its BackendTLSPolicy.
-	backend, err := backends.GetBackendFromRef(krtctx, ext.ObjectSource, in.BackendRef.BackendObjectReference)
-	if err != nil || backend == nil {
-		return nil, fmt.Errorf("error resolving oauth2 backend %v: %w", in.BackendRef.BackendObjectReference, err)
+	backend, err := resolveOAuth2Backend(krtctx, backends, *ext)
+	if err != nil {
+		return nil, err
 	}
 
 	// Only use discovery if we need to, i.e. when the issuer is set and at least one endpoint is
 	// left for the well-known document to supply.
 	if oidcDiscoveryRequired(in) {
-		// These are the cases newOIDCDiscoveryTargets skips, so report them here.
-		if _, err := upstreamTLSValidationForBackend(backend); err != nil {
-			return nil, err
-		}
-		discoveryURL, err := oidcDiscoveryURL(*in.IssuerURI)
-		if err != nil {
-			return nil, err
-		}
 		// Discovery runs off this queue; this only reads its outcome, and re-translates the
 		// extension whenever that changes, including when a provider that was down recovers.
 		state := discoverer.state(krtctx, ext.ResourceName())
 		if state == nil {
-			return nil, fmt.Errorf("%w for %s", errOIDCDiscoveryPending, redactURL(discoveryURL))
+			return nil, pendingDiscoveryErr(*in.IssuerURI, "")
 		}
 		if state.err != nil {
 			return nil, state.err

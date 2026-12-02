@@ -244,10 +244,10 @@ func TestTLSDigestSeparatesDistinctConfigurations(t *testing.T) {
 		tlsDigest(&ir.UpstreamTLSValidation{CAPEM: "ca-a"}), "digest must be stable")
 }
 
-// TestRefreshReleasesRotatedTrustKey asserts that rotating the CA on the issuer's backend
+// TestRotatedTrustKeyReleasesEntry asserts that rotating the CA on the issuer's backend
 // drops the entry discovered under the old CA: the extension moves to the new entry, leaving
 // the old one with no reader.
-func TestRefreshReleasesRotatedTrustKey(t *testing.T) {
+func TestRotatedTrustKeyReleasesEntry(t *testing.T) {
 	r := require.New(t)
 
 	server, caPEM, _ := newTLSDiscoveryServer(t)
@@ -256,8 +256,8 @@ func TestRefreshReleasesRotatedTrustKey(t *testing.T) {
 
 	oldCA := &ir.UpstreamTLSValidation{CAPEM: caPEM + unrelatedCAPEM(t)}
 	newCA := &ir.UpstreamTLSValidation{CAPEM: caPEM}
-	oldKey := discoveryKey{issuerURI: issuer, tlsDigest: tlsDigest(oldCA)}
-	newKey := discoveryKey{issuerURI: issuer, tlsDigest: tlsDigest(newCA)}
+	oldKey := testKey(issuer, oldCA)
+	newKey := testKey(issuer, newCA)
 
 	_, err := discoverSync(t, o, testExtensionSource, issuer, oldCA)
 	r.NoError(err)
@@ -273,10 +273,7 @@ func TestRefreshReleasesRotatedTrustKey(t *testing.T) {
 
 	// The client for the released trust configuration is dropped too, so a rotating CA does
 	// not leak a connection pool per rotation.
-	o.clients.mu.Lock()
-	_, kept := o.clients.clients[oldKey.tlsDigest]
-	o.clients.mu.Unlock()
-	r.False(kept, "the released entry's http client should be released")
+	r.False(o.hasClient(oldKey.tlsDigest), "the released entry's http client should be released")
 }
 
 // TestRefreshRetainsSharedIssuerUnderDifferentCAs is the case a most-recently-used heuristic
@@ -307,9 +304,9 @@ func TestRefreshRetainsSharedIssuerUnderDifferentCAs(t *testing.T) {
 
 	refreshSync(t, o)
 
-	_, cached := o.load(discoveryKey{issuerURI: issuer, tlsDigest: tlsDigest(withCA)})
+	_, cached := o.load(testKey(issuer, withCA))
 	r.True(cached, "the entry the first extension reads must survive")
-	_, cached = o.load(discoveryKey{issuerURI: issuer, tlsDigest: tlsDigest(withExtraRoot)})
+	_, cached = o.load(testKey(issuer, withExtraRoot))
 	r.True(cached, "the entry the second extension reads must survive")
 
 	// Both are still served from cache, so neither extension re-fetches on translation.
@@ -342,10 +339,7 @@ func TestDroppedTargetReleasesEntry(t *testing.T) {
 		_, cached := o.load(key)
 		return !cached
 	}, 5*time.Second, 5*time.Millisecond, "an entry its only reader released must be pruned")
-	o.clients.mu.Lock()
-	_, kept := o.clients.clients[key.tlsDigest]
-	o.clients.mu.Unlock()
-	r.False(kept, "and its http client with it")
+	r.False(o.hasClient(key.tlsDigest), "and its http client with it")
 
 	refreshSync(t, o)
 	r.Equal(int64(1), atomic.LoadInt64(requests), "a released entry is not re-discovered")

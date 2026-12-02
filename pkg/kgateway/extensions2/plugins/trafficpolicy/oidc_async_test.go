@@ -368,7 +368,7 @@ func TestOIDCDiscoveryBoundsConcurrentDiscoveries(t *testing.T) {
 	}
 	require.Eventually(t, func() bool {
 		state := o.stateOf(extSource("tenant", tenantIssuers-1))
-		return state != nil && state.pending
+		return state != nil && errors.Is(state.err, errOIDCDiscoveryPending)
 	}, 5*time.Second, 5*time.Millisecond)
 	r.ErrorContains(o.stateOf(extSource("tenant", tenantIssuers-1)).err,
 		"waiting for a free slot, 2 discoveries already in progress for namespace tenant",
@@ -411,7 +411,7 @@ func TestOIDCDiscoveryGlobalBound(t *testing.T) {
 	}
 	require.Eventually(t, func() bool {
 		state := o.stateOf(extSource("ns-5", 5))
-		return state != nil && state.pending
+		return state != nil && errors.Is(state.err, errOIDCDiscoveryPending)
 	}, 5*time.Second, 5*time.Millisecond)
 	r.ErrorContains(o.stateOf(extSource("ns-5", 5)).err, "waiting for a free slot, 3 discoveries already in progress")
 	o.mu.Lock()
@@ -468,7 +468,7 @@ func TestOIDCDiscoveryDropsPrunedFirstDiscovery(t *testing.T) {
 	r.Same(fresh.flight, current.flight, "a dropped discovery should not release the entry's newer discovery")
 	state := o.stateOf(testExtensionSource)
 	r.NotNil(state)
-	r.True(state.pending, "a dropped discovery should not settle the entry's newer discovery")
+	r.ErrorIs(state.err, errOIDCDiscoveryPending, "a dropped discovery should not settle the entry's newer discovery")
 
 	server.release(2)
 	cfg, err := discoverSync(t, o, testExtensionSource, issuer, nil)
@@ -525,11 +525,7 @@ func TestOIDCRefreshDoesNotWaitOnSlowIssuers(t *testing.T) {
 	peakBefore := host.peakConnections()
 
 	for pass := range 3 {
-		o.mu.Lock()
-		for _, key := range keys {
-			o.entries[key].expiry = time.Time{}
-		}
-		o.mu.Unlock()
+		o.expire(keys...)
 		start := time.Now()
 		o.refreshOnce()
 		r.Less(time.Since(start), 100*time.Millisecond, "a refresh pass should not wait on its discoveries")
@@ -557,12 +553,10 @@ func TestOIDCDiscovererWarmUpIsBoundedAcrossIssuers(t *testing.T) {
 
 	// The tenant's issuers come first.
 	for i := range 6 {
-		targets.UpdateObject(discoveryTarget{
-			ext: extSource("tenant", i).ResourceName(), namespace: "tenant", key: testKey(host.issuer(i), nil),
-		})
+		targets.UpdateObject(testTarget(extSource("tenant", i), host.issuer(i), nil))
 	}
 	victim := extSource("victim", 0).ResourceName()
-	targets.UpdateObject(discoveryTarget{ext: victim, namespace: "victim", key: testKey(healthy.URL, nil)})
+	targets.UpdateObject(testTarget(extSource("victim", 0), healthy.URL, nil))
 
 	start := time.Now()
 	r.True(o.start(t.Context()))

@@ -62,14 +62,25 @@ func testKey(issuerURI string, tlsValidation *ir.UpstreamTLSValidation) discover
 	return discoveryKey{issuerURI: issuerURI, tlsDigest: tlsDigest(tlsValidation)}
 }
 
+// testTarget is the target of ext reading issuerURI, validated with tlsValidation, as
+// newOIDCDiscoveryTargets resolves it.
+func testTarget(ext ir.ObjectSource, issuerURI string, tlsValidation *ir.UpstreamTLSValidation) discoveryTarget {
+	discoveryURL, err := oidcDiscoveryURL(issuerURI)
+	if err != nil {
+		panic(err)
+	}
+	return discoveryTarget{
+		ext:          ext.ResourceName(),
+		namespace:    ext.Namespace,
+		key:          testKey(issuerURI, tlsValidation),
+		discoveryURL: discoveryURL,
+		tls:          tlsValidation,
+	}
+}
+
 // setTarget points ext at issuerURI, validated with tlsValidation, as a translation of it would.
 func (d *testDiscoverer) setTarget(ext ir.ObjectSource, issuerURI string, tlsValidation *ir.UpstreamTLSValidation) {
-	d.targets.UpdateObject(discoveryTarget{
-		ext:       ext.ResourceName(),
-		namespace: ext.Namespace,
-		key:       testKey(issuerURI, tlsValidation),
-		tls:       tlsValidation,
-	})
+	d.targets.UpdateObject(testTarget(ext, issuerURI, tlsValidation))
 }
 
 // refreshOnce runs a refresh pass under the discoverer's context.
@@ -97,11 +108,21 @@ func (d *testDiscoverer) load(key discoveryKey) (discoveryEntry, bool) {
 	return *e, true
 }
 
-// expire makes the entry at key due for a refresh.
-func (d *testDiscoverer) expire(key discoveryKey) {
+// expire makes the entries at keys due for a refresh.
+func (d *testDiscoverer) expire(keys ...discoveryKey) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.entries[key].expiry = time.Time{}
+	for _, key := range keys {
+		d.entries[key].expiry = time.Time{}
+	}
+}
+
+// hasClient reports whether an http client for the trust configuration digest is kept.
+func (d *testDiscoverer) hasClient(digest string) bool {
+	d.clients.mu.Lock()
+	defer d.clients.mu.Unlock()
+	_, ok := d.clients.clients[digest]
+	return ok
 }
 
 // discoverSync points ext at issuerURI and waits for the state it builds from to settle on that
@@ -118,8 +139,18 @@ func discoverSync(
 	key := testKey(issuerURI, tlsValidation)
 	var state *oidcDiscoveryState
 	require.Eventually(t, func() bool {
+		// States are published under d.mu, so a settled entry ext reads has published its state.
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		e := d.entries[key]
+		if e == nil || !e.settled() {
+			return false
+		}
+		if _, reads := e.exts[ext.ResourceName()]; !reads {
+			return false
+		}
 		state = d.stateOf(ext)
-		return state != nil && !state.pending && state.key == key
+		return true
 	}, 10*time.Second, 5*time.Millisecond, "discovery of %s should settle", issuerURI)
 	return state.cfg, state.err
 }
@@ -144,13 +175,20 @@ func waitIdle(t *testing.T, d *testDiscoverer) {
 // waitUpdates waits for the published state updates to stop changing, and returns their count.
 func waitUpdates(t *testing.T, d *testDiscoverer) int64 {
 	t.Helper()
+	return waitStable(t, d.updates.Load)
+}
+
+// waitStable waits until two samples of count taken a settle period apart agree, and returns
+// that count.
+func waitStable(t *testing.T, count func() int64) int64 {
+	t.Helper()
 	var last int64 = -1
 	require.Eventually(t, func() bool {
-		n := d.updates.Load()
+		n := count()
 		settled := n == last
 		last = n
 		return settled
-	}, 5*time.Second, 50*time.Millisecond)
+	}, 5*time.Second, 50*time.Millisecond, "count should stop changing")
 	return last
 }
 
@@ -295,19 +333,7 @@ func TestOIDCConfigDiscovery(t *testing.T) {
 func TestOIDCConfigDiscoveryCache(t *testing.T) {
 	r := require.New(t)
 
-	// Track number of requests
-	requestCount := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		requestCount++
-		config := oidcProviderConfig{
-			TokenEndpoint:         "https://example.com/token",
-			AuthorizationEndpoint: "https://example.com/auth",
-		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(config)
-	}))
-	defer server.Close()
-
+	server, requestCount := newHealthyIssuer(t, "https://example.com/token")
 	issuer := server.URL
 	o := newTestDiscoverer(t)
 
@@ -315,13 +341,13 @@ func TestOIDCConfigDiscoveryCache(t *testing.T) {
 	config1, err := discoverSync(t, o, testExtensionSource, issuer, nil)
 	r.NoError(err)
 	r.NotNil(config1)
-	r.Equal(1, requestCount)
+	r.Equal(int64(1), requestCount.Load())
 
 	// Second call should use cache
 	config2, err := discoverSync(t, o, testExtensionSource, issuer, nil)
 	r.NoError(err)
 	r.NotNil(config2)
-	r.Equal(1, requestCount) // Should still be 1, no new request
+	r.Equal(int64(1), requestCount.Load()) // Should still be 1, no new request
 
 	// Verify configs are the same
 	r.Equal(config1.TokenEndpoint, config2.TokenEndpoint)
@@ -379,10 +405,10 @@ func TestOIDCConfigDiscoveryConcurrentDedup(t *testing.T) {
 
 	const extensions = 10
 	for i := range extensions {
-		o.setTarget(ir.ObjectSource{Namespace: "ns", Name: string(rune('a' + i))}, issuer, nil)
+		o.setTarget(extSource("ns", i), issuer, nil)
 	}
 	for i := range extensions {
-		cfg, err := discoverSync(t, o, ir.ObjectSource{Namespace: "ns", Name: string(rune('a' + i))}, issuer, nil)
+		cfg, err := discoverSync(t, o, extSource("ns", i), issuer, nil)
 		r.NoError(err)
 		r.Equal("https://example.com/token", cfg.TokenEndpoint)
 	}
@@ -733,7 +759,7 @@ func TestProviderBlipBacksOffAndPicksUpChanges(t *testing.T) {
 		o.expire(testKey(issuer, nil))
 		refreshSync(t, o)
 
-		result, ok := o.load(discoveryKey{issuerURI: issuer})
+		result, ok := o.load(testKey(issuer, nil))
 		r.True(ok)
 		r.NotNil(result.cfg, "the last known good config must be retained across every failure")
 		r.NoError(result.err)
@@ -752,13 +778,13 @@ func TestProviderBlipBacksOffAndPicksUpChanges(t *testing.T) {
 	r.NoError(err)
 	r.Equal("https://example.com/token/v2", cfg.TokenEndpoint)
 
-	result, ok := o.load(discoveryKey{issuerURI: issuer})
+	result, ok := o.load(testKey(issuer, nil))
 	r.True(ok)
 	r.Equal(0, result.failures, "a successful refresh resets the backoff")
 }
 
 // TestOIDCConfigDiscoveryRefreshLoopRecovers exercises the same recovery through the running
-// refresh loop rather than by calling rediscover() directly.
+// refresh loop rather than by refreshing explicitly.
 func TestOIDCConfigDiscoveryRefreshLoopRecovers(t *testing.T) {
 	r := require.New(t)
 
@@ -798,17 +824,7 @@ func TestOIDCConfigDiscoveryRefreshLoopRecovers(t *testing.T) {
 func TestOIDCConfigDiscoveryPrunesDeletedIssuers(t *testing.T) {
 	r := require.New(t)
 
-	var requestCount atomic.Int64
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		requestCount.Add(1)
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(oidcProviderConfig{
-			TokenEndpoint:         "https://example.com/token",
-			AuthorizationEndpoint: "https://example.com/auth",
-		})
-	}))
-	defer server.Close()
-
+	server, requestCount := newHealthyIssuer(t, "https://example.com/token")
 	issuer := server.URL
 	key := testKey(issuer, nil)
 	o := newTestDiscoverer(t)
