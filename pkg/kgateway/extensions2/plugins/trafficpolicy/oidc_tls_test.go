@@ -1,7 +1,6 @@
 package trafficpolicy
 
 import (
-	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -112,9 +111,9 @@ func TestOIDCDiscoveryHonorsBackendCA(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := require.New(t)
-			o := newTestDiscoverer(issuer)
+			o := newTestDiscoverer(t)
 
-			cfg, err := o.get(context.Background(), testExtName, issuer, tt.validation)
+			cfg, err := discoverSync(t, o, testExtensionSource, issuer, tt.validation)
 			if tt.expectError {
 				r.Error(err)
 				r.Nil(cfg)
@@ -144,12 +143,12 @@ func TestOIDCDiscoveryAuthenticatesTheIssuerURLHost(t *testing.T) {
 	issuerByName := strings.Replace(server.URL, "127.0.0.1", "localhost", 1)
 	r.NotEqual(issuerByIP, issuerByName, "test server should be addressed by IP")
 
-	cfg, err := newTestDiscoverer(issuerByIP).get(context.Background(), testExtName, issuerByIP,
+	cfg, err := discoverSync(t, newTestDiscoverer(t), testExtensionSource, issuerByIP,
 		&ir.UpstreamTLSValidation{CAPEM: caPEM})
 	r.NoError(err, "the issuer URL's host is covered by the certificate")
 	r.NotNil(cfg)
 
-	_, err = newTestDiscoverer(issuerByName).get(context.Background(), testExtName, issuerByName,
+	_, err = discoverSync(t, newTestDiscoverer(t), testExtensionSource, issuerByName,
 		&ir.UpstreamTLSValidation{CAPEM: caPEM})
 	r.Error(err, "a host the certificate does not carry must fail even with the right CA")
 	r.Contains(err.Error(), "certificate is valid for")
@@ -185,26 +184,28 @@ func TestOIDCDiscoveryCacheKeyedByTrustMaterial(t *testing.T) {
 
 	server, caPEM, requests := newTLSDiscoveryServer(t)
 	issuer := server.URL
-	o := newTestDiscoverer(issuer)
+	o := newTestDiscoverer(t)
+	// A second extension names the same issuer under different trust material.
+	otherSource := ir.ObjectSource{Namespace: "ns", Name: "other-ext"}
 
 	withCA := &ir.UpstreamTLSValidation{CAPEM: caPEM}
 	withExtraRoot := &ir.UpstreamTLSValidation{CAPEM: caPEM + unrelatedCAPEM(t)}
 
-	cfg, err := o.get(context.Background(), testExtName, issuer, withCA)
+	cfg, err := discoverSync(t, o, testExtensionSource, issuer, withCA)
 	r.NoError(err)
 	r.NotNil(cfg)
 	r.Equal(int64(1), atomic.LoadInt64(requests))
 
-	cfg, err = o.get(context.Background(), testExtName, issuer, withExtraRoot)
+	cfg, err = discoverSync(t, o, otherSource, issuer, withExtraRoot)
 	r.NoError(err)
 	r.NotNil(cfg)
 	r.Equal(int64(2), atomic.LoadInt64(requests),
 		"a different trust configuration must discover rather than reuse the cached entry")
 
 	// Both entries are still cached, and each is served from its own slot.
-	_, err = o.get(context.Background(), testExtName, issuer, withCA)
+	_, err = discoverSync(t, o, testExtensionSource, issuer, withCA)
 	r.NoError(err)
-	_, err = o.get(context.Background(), testExtName, issuer, withExtraRoot)
+	_, err = discoverSync(t, o, otherSource, issuer, withExtraRoot)
 	r.NoError(err)
 	r.Equal(int64(2), atomic.LoadInt64(requests), "both entries should be served from cache")
 }
@@ -244,33 +245,28 @@ func TestTLSDigestSeparatesDistinctConfigurations(t *testing.T) {
 }
 
 // TestRefreshReleasesRotatedTrustKey asserts that rotating the CA on the issuer's backend
-// stops the entry discovered under the old CA from being polled: the extension rebinds to the
-// new entry, leaving the old one with no consumer.
+// drops the entry discovered under the old CA: the extension moves to the new entry, leaving
+// the old one with no reader.
 func TestRefreshReleasesRotatedTrustKey(t *testing.T) {
 	r := require.New(t)
 
 	server, caPEM, _ := newTLSDiscoveryServer(t)
 	issuer := server.URL
-	o := newTestDiscoverer(issuer)
+	o := newTestDiscoverer(t)
 
 	oldCA := &ir.UpstreamTLSValidation{CAPEM: caPEM + unrelatedCAPEM(t)}
 	newCA := &ir.UpstreamTLSValidation{CAPEM: caPEM}
 	oldKey := discoveryKey{issuerURI: issuer, tlsDigest: tlsDigest(oldCA)}
 	newKey := discoveryKey{issuerURI: issuer, tlsDigest: tlsDigest(newCA)}
 
-	_, err := o.get(context.Background(), testExtName, issuer, oldCA)
+	_, err := discoverSync(t, o, testExtensionSource, issuer, oldCA)
 	r.NoError(err)
 
 	// The CA rotates: the same extension is translated again under new trust material.
-	_, err = o.get(context.Background(), testExtName, issuer, newCA)
+	_, err = discoverSync(t, o, testExtensionSource, issuer, newCA)
 	r.NoError(err)
 
 	_, cached := o.load(oldKey)
-	r.True(cached, "both entries are cached until a refresh pass runs")
-
-	o.refreshOnce(context.Background())
-
-	_, cached = o.load(oldKey)
 	r.False(cached, "the entry the rotation released should be pruned")
 	_, cached = o.load(newKey)
 	r.True(cached, "the entry the extension is bound to must survive the prune")
@@ -286,8 +282,8 @@ func TestRefreshReleasesRotatedTrustKey(t *testing.T) {
 // TestRefreshRetainsSharedIssuerUnderDifferentCAs is the case a most-recently-used heuristic
 // cannot serve: two live extensions discover from the same issuer but validate it differently,
 // so both entries have a consumer and both must survive every refresh pass. Were either
-// pruned, its next translation would block the krt event loop on a foreground fetch, which is
-// what the cache exists to avoid.
+// pruned, its next translation would report a pending discovery and fetch the issuer again,
+// which is what the cache exists to avoid.
 func TestRefreshRetainsSharedIssuerUnderDifferentCAs(t *testing.T) {
 	r := require.New(t)
 
@@ -295,12 +291,7 @@ func TestRefreshRetainsSharedIssuerUnderDifferentCAs(t *testing.T) {
 	issuer := server.URL
 
 	otherSource := ir.ObjectSource{Namespace: "ns", Name: "other-ext"}
-	otherExtName := otherSource.ResourceName()
-	exts := []ir.GatewayExtension{
-		testExtension(issuer),
-		{ObjectSource: otherSource, OAuth2: testExtension(issuer).OAuth2},
-	}
-	o := newOIDCProviderConfigDiscoverer(func() []ir.GatewayExtension { return exts })
+	o := newTestDiscoverer(t)
 	// Never expire, so this test observes pruning alone rather than re-discovery.
 	o.cacheRefreshInterval = time.Hour
 	o.failureRetryInterval = time.Hour
@@ -308,13 +299,13 @@ func TestRefreshRetainsSharedIssuerUnderDifferentCAs(t *testing.T) {
 	withCA := &ir.UpstreamTLSValidation{CAPEM: caPEM}
 	withExtraRoot := &ir.UpstreamTLSValidation{CAPEM: caPEM + unrelatedCAPEM(t)}
 
-	_, err := o.get(context.Background(), testExtName, issuer, withCA)
+	_, err := discoverSync(t, o, testExtensionSource, issuer, withCA)
 	r.NoError(err)
-	_, err = o.get(context.Background(), otherExtName, issuer, withExtraRoot)
+	_, err = discoverSync(t, o, otherSource, issuer, withExtraRoot)
 	r.NoError(err)
 	r.Equal(int64(2), atomic.LoadInt64(requests))
 
-	o.refreshOnce(context.Background())
+	refreshSync(t, o)
 
 	_, cached := o.load(discoveryKey{issuerURI: issuer, tlsDigest: tlsDigest(withCA)})
 	r.True(cached, "the entry the first extension reads must survive")
@@ -322,152 +313,42 @@ func TestRefreshRetainsSharedIssuerUnderDifferentCAs(t *testing.T) {
 	r.True(cached, "the entry the second extension reads must survive")
 
 	// Both are still served from cache, so neither extension re-fetches on translation.
-	_, err = o.get(context.Background(), testExtName, issuer, withCA)
+	_, err = discoverSync(t, o, testExtensionSource, issuer, withCA)
 	r.NoError(err)
-	_, err = o.get(context.Background(), otherExtName, issuer, withExtraRoot)
+	_, err = discoverSync(t, o, otherSource, issuer, withExtraRoot)
 	r.NoError(err)
 	r.Equal(int64(2), atomic.LoadInt64(requests), "neither entry should have been re-discovered")
 }
 
-// TestRefreshKeepsBindingsMadeDuringLiveSnapshot covers the race between the refresh loop and
-// a transform for a GatewayExtension that has just been created. The live set is resolved off
-// the lock, so the transform can bind the new extension while the snapshot is being taken and
-// the snapshot may not include it. Releasing that binding would prune the entry on the next
-// pass without ever firing the trigger, leaving a discovery failure latched with nothing left
-// to retry it: exactly what the refresh loop exists to prevent.
-func TestRefreshKeepsBindingsMadeDuringLiveSnapshot(t *testing.T) {
-	r := require.New(t)
-
-	server, caPEM, _ := newTLSDiscoveryServer(t)
-	issuer := server.URL
-	withCA := &ir.UpstreamTLSValidation{CAPEM: caPEM}
-	key := discoveryKey{issuerURI: issuer, tlsDigest: tlsDigest(withCA)}
-
-	lateSource := ir.ObjectSource{Namespace: "ns", Name: "late-ext"}
-	lateExtName := lateSource.ResourceName()
-
-	// The live set stands in for a krt List that has not caught up with lateExt yet. While it
-	// is being resolved, lateExt's transform runs and binds. The snapshot still omits it.
-	var o *oidcProviderConfigDiscoverer
-	bindDuringSnapshot := true
-	o = newOIDCProviderConfigDiscoverer(func() []ir.GatewayExtension {
-		if bindDuringSnapshot {
-			_, err := o.get(context.Background(), lateExtName, issuer, withCA)
-			r.NoError(err)
-		}
-		return nil
-	})
-	o.cacheRefreshInterval = time.Hour
-	o.failureRetryInterval = time.Hour
-
-	o.refreshOnce(context.Background())
-
-	o.mu.RLock()
-	_, bound := o.bindings[lateExtName]
-	o.mu.RUnlock()
-	r.True(bound, "a binding made during the live snapshot must survive the pass that took it")
-	_, cached := o.load(key)
-	r.True(cached, "the entry it names must survive with it")
-
-	// On the next pass the binding predates the snapshot, so the live set is authoritative:
-	// an extension that genuinely does not exist is released and its entry pruned.
-	bindDuringSnapshot = false
-	o.refreshOnce(context.Background())
-
-	o.mu.RLock()
-	_, bound = o.bindings[lateExtName]
-	o.mu.RUnlock()
-	r.False(bound, "a binding the live set has had a chance to see is released when not live")
-	_, cached = o.load(key)
-	r.False(cached, "and the entry nothing reads any more is pruned")
-}
-
-// TestUnbindReleasesEntry covers the translation that relies on discovery but gives up before
-// reaching get(): the backend does not resolve, or its BackendTLSPolicy is invalid. The
-// extension is still live, so without an explicit release the refresh loop would keep the
-// entry from the previous translation bound and re-discover it forever, under a CA or for an
-// issuer that nothing reads any more.
-func TestUnbindReleasesEntry(t *testing.T) {
+// TestDroppedTargetReleasesEntry covers an extension that still exists but no longer reads the
+// entry: its backend stopped resolving, or its BackendTLSPolicy became invalid. Without a release
+// the entry would be re-discovered forever, under a CA or for an issuer nothing reads any more.
+func TestDroppedTargetReleasesEntry(t *testing.T) {
 	r := require.New(t)
 
 	server, caPEM, requests := newTLSDiscoveryServer(t)
 	issuer := server.URL
-	o := newTestDiscoverer(issuer)
-	o.cacheRefreshInterval = time.Hour
-	o.failureRetryInterval = time.Hour
+	o := newTestDiscoverer(t)
 
 	withCA := &ir.UpstreamTLSValidation{CAPEM: caPEM}
-	key := discoveryKey{issuerURI: issuer, tlsDigest: tlsDigest(withCA)}
+	key := testKey(issuer, withCA)
 
-	_, err := o.get(context.Background(), testExtName, issuer, withCA)
+	_, err := discoverSync(t, o, testExtensionSource, issuer, withCA)
 	r.NoError(err)
 	r.Equal(int64(1), atomic.LoadInt64(requests))
 
-	// Without a release, a live extension's entry is kept across passes.
-	o.refreshOnce(context.Background())
-	_, cached := o.load(key)
-	r.True(cached, "a bound entry survives the pass")
-
-	// The extension's next translation fails before get(), and says so.
-	o.unbind(testExtName)
-	o.refreshOnce(context.Background())
-
-	_, cached = o.load(key)
-	r.False(cached, "an entry its only reader released must be pruned")
+	o.dropTarget(testExtensionSource)
+	require.Eventually(t, func() bool {
+		_, cached := o.load(key)
+		return !cached
+	}, 5*time.Second, 5*time.Millisecond, "an entry its only reader released must be pruned")
 	o.clients.mu.Lock()
 	_, kept := o.clients.clients[key.tlsDigest]
 	o.clients.mu.Unlock()
 	r.False(kept, "and its http client with it")
+
+	refreshSync(t, o)
 	r.Equal(int64(1), atomic.LoadInt64(requests), "a released entry is not re-discovered")
-}
-
-// TestRefreshRetainsClientForBoundButUncachedKey covers the client memo's invariant against a
-// foreground get() in flight: get() binds its key before it discovers, and builds the client
-// before it inserts into the cache, so at the moment a refresh pass prunes, a key can be bound
-// with a client and no cache entry. Retention has to be computed from the bound keys, not the
-// cached ones, or that client is evicted underneath the fetch using it.
-func TestRefreshRetainsClientForBoundButUncachedKey(t *testing.T) {
-	r := require.New(t)
-
-	server, caPEM, _ := newTLSDiscoveryServer(t)
-	issuer := server.URL
-
-	otherSource := ir.ObjectSource{Namespace: "ns", Name: "other-ext"}
-	otherExtName := otherSource.ResourceName()
-	exts := []ir.GatewayExtension{
-		testExtension(issuer),
-		{ObjectSource: otherSource, OAuth2: testExtension(issuer).OAuth2},
-	}
-	o := newOIDCProviderConfigDiscoverer(func() []ir.GatewayExtension { return exts })
-	o.cacheRefreshInterval = time.Hour
-	o.failureRetryInterval = time.Hour
-
-	oldCA := &ir.UpstreamTLSValidation{CAPEM: caPEM + unrelatedCAPEM(t)}
-	newCA := &ir.UpstreamTLSValidation{CAPEM: caPEM}
-	inFlightCA := &ir.UpstreamTLSValidation{CAPEM: caPEM + unrelatedCAPEM(t)}
-	oldDigest, inFlightDigest := tlsDigest(oldCA), tlsDigest(inFlightCA)
-	r.NotEqual(oldDigest, inFlightDigest)
-
-	// The first extension rotates its CA, leaving the old entry with no reader to be pruned.
-	_, err := o.get(context.Background(), testExtName, issuer, oldCA)
-	r.NoError(err)
-	_, err = o.get(context.Background(), testExtName, issuer, newCA)
-	r.NoError(err)
-
-	// The second extension is mid-fetch: bound, client built, nothing cached yet.
-	o.bind(otherExtName, discoveryKey{issuerURI: issuer, tlsDigest: inFlightDigest})
-	inFlightClient, err := o.clients.get(inFlightDigest, inFlightCA)
-	r.NoError(err)
-
-	o.refreshOnce(context.Background())
-
-	o.clients.mu.Lock()
-	_, oldKept := o.clients.clients[oldDigest]
-	kept, inFlightKept := o.clients.clients[inFlightDigest]
-	o.clients.mu.Unlock()
-	r.False(oldKept, "the pruned entry's client is released")
-	r.True(inFlightKept, "the in-flight key's client must survive the prune")
-	r.Same(inFlightClient, kept, "and be the very client the fetch is using")
 }
 
 // Releasing a client closes its idle connections, so no client may share

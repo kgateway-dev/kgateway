@@ -1,0 +1,677 @@
+package trafficpolicy
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"istio.io/istio/pkg/kube/controllers"
+	"istio.io/istio/pkg/kube/krt"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
+
+	apisettings "github.com/kgateway-dev/kgateway/v2/api/settings"
+	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
+	"github.com/kgateway-dev/kgateway/v2/pkg/apiclient"
+	apifake "github.com/kgateway-dev/kgateway/v2/pkg/apiclient/fake"
+	k8splugin "github.com/kgateway-dev/kgateway/v2/pkg/kgateway/extensions2/plugins/kubernetes"
+	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/wellknown"
+	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/collections"
+	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
+	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/krtutil"
+)
+
+// silentHost is a host that accepts TCP connections and never answers, so a discovery against
+// it waits for a TLS ServerHello until its context expires. It is the cheapest way for whoever
+// writes a GatewayExtension to hold a discovery open, and any number of distinct issuer URIs
+// can name it by varying the path.
+type silentHost struct {
+	addr string
+	mu   sync.Mutex
+	open int
+	peak int
+}
+
+func newSilentHost(t *testing.T) *silentHost {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	h := &silentHost{addr: listener.Addr().String()}
+	var conns []net.Conn
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			h.mu.Lock()
+			h.open++
+			h.peak = max(h.peak, h.open)
+			conns = append(conns, conn)
+			h.mu.Unlock()
+			go func() {
+				// Returns once the client gives up and closes its end.
+				_, _ = conn.Read(make([]byte, 1<<16))
+				h.mu.Lock()
+				h.open--
+				h.mu.Unlock()
+			}()
+		}
+	}()
+	t.Cleanup(func() {
+		listener.Close()
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		for _, conn := range conns {
+			conn.Close()
+		}
+	})
+	return h
+}
+
+func (h *silentHost) issuer(i int) string {
+	return fmt.Sprintf("https://%s/issuer-%d", h.addr, i)
+}
+
+// peakConnections is the most connections the host has held open at once.
+func (h *silentHost) peakConnections() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.peak
+}
+
+func newHealthyIssuer(t *testing.T, tokenEndpoint string) (*httptest.Server, *atomic.Int64) {
+	t.Helper()
+	var requests atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(oidcProviderConfig{
+			TokenEndpoint:         tokenEndpoint,
+			AuthorizationEndpoint: "https://example.com/auth",
+		})
+	}))
+	t.Cleanup(server.Close)
+	return server, &requests
+}
+
+// gatedIssuer is an issuer whose n-th discovery request (from 0) is answered only once
+// release(n) is called.
+type gatedIssuer struct {
+	*httptest.Server
+	mu       sync.Mutex
+	gates    map[int]chan struct{}
+	requests atomic.Int64
+}
+
+func newGatedIssuer(t *testing.T, tokenEndpoint string) *gatedIssuer {
+	t.Helper()
+	g := &gatedIssuer{gates: map[int]chan struct{}{}}
+	g.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		<-g.gate(int(g.requests.Add(1) - 1))
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(oidcProviderConfig{
+			TokenEndpoint:         tokenEndpoint,
+			AuthorizationEndpoint: "https://example.com/auth",
+		})
+	}))
+	t.Cleanup(g.Close)
+	// Runs first: Close waits for the handlers, so release any still held.
+	t.Cleanup(func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		for n, gate := range g.gates {
+			select {
+			case <-gate:
+			default:
+				close(g.gates[n])
+			}
+		}
+	})
+	return g
+}
+
+func (g *gatedIssuer) gate(n int) chan struct{} {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.gates[n] == nil {
+		g.gates[n] = make(chan struct{})
+	}
+	return g.gates[n]
+}
+
+func (g *gatedIssuer) release(n int) {
+	close(g.gate(n))
+}
+
+func extSource(namespace string, i int) ir.ObjectSource {
+	return ir.ObjectSource{Namespace: namespace, Name: fmt.Sprintf("ext-%d", i)}
+}
+
+// oidcHarness is a GatewayExtension collection built from the real collections, with the
+// discoverer wired in as TranslateGatewayExtensionBuilder wires it.
+type oidcHarness struct {
+	client     apiclient.Client
+	discoverer *oidcProviderConfigDiscoverer
+	extensions krt.Collection[TrafficPolicyGatewayExtensionIR]
+}
+
+func oauth2Extension(namespace, name, issuer string) *kgateway.GatewayExtension {
+	return &kgateway.GatewayExtension{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+		Spec: kgateway.GatewayExtensionSpec{
+			OAuth2: &kgateway.OAuth2Provider{
+				IssuerURI:  new(issuer),
+				LogoutPath: "/logout",
+				BackendRef: gwv1.BackendRef{
+					BackendObjectReference: gwv1.BackendObjectReference{
+						Kind: new(gwv1.Kind("Service")),
+						Name: "idp",
+						Port: new(gwv1.PortNumber(80)),
+					},
+				},
+				Credentials: kgateway.OAuth2Credentials{
+					ClientID:        "kgateway",
+					ClientSecretRef: corev1.LocalObjectReference{Name: "idp-client-secret"},
+				},
+			},
+		},
+	}
+}
+
+// oauth2Namespace returns the Service and Secret an extension from oauth2Extension needs in
+// namespace.
+func oauth2Namespace(namespace string) []client.Object {
+	return []client.Object{
+		&corev1.Service{
+			ObjectMeta: metav1.ObjectMeta{Name: "idp", Namespace: namespace},
+			Spec: corev1.ServiceSpec{
+				Ports: []corev1.ServicePort{{Port: 80, TargetPort: intstr.FromInt32(80)}},
+			},
+		},
+		&corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: "idp-client-secret", Namespace: namespace},
+			Data:       map[string][]byte{clientSecretKey: []byte("shhh")},
+		},
+	}
+}
+
+func newOIDCHarness(t *testing.T, configure func(*oidcProviderConfigDiscoverer), objects ...client.Object) *oidcHarness {
+	t.Helper()
+	ctx := t.Context()
+
+	objs := []client.Object{
+		&corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      wellknown.OAuth2HMACSecret.Name,
+				Namespace: wellknown.OAuth2HMACSecret.Namespace,
+			},
+			Data: map[string][]byte{wellknown.OAuth2HMACSecretKey: []byte("hmac")},
+		},
+	}
+	objs = append(objs, objects...)
+	fakeClient := apifake.NewClient(t, objs...)
+
+	settings := apisettings.Settings{}
+	commoncol, err := collections.NewCommonCollections(
+		ctx, krtutil.NewKrtOptions(ctx.Done(), nil), fakeClient, wellknown.DefaultGatewayControllerName, settings,
+	)
+	require.NoError(t, err)
+	commoncol.InitPlugins(ctx, k8splugin.NewPlugin(ctx, commoncol), settings)
+
+	discoverer := newOIDCProviderConfigDiscoverer(newOIDCDiscoveryTargets(commoncol.GatewayExtensions, commoncol.BackendIndex))
+	discoverer.cacheRefreshInterval = time.Hour
+	discoverer.failureRetryInterval = time.Hour
+	if configure != nil {
+		configure(discoverer)
+	}
+	go discoverer.run(ctx)
+
+	extensions := krt.NewCollection(commoncol.GatewayExtensions, gatewayExtensionBuilder(commoncol, discoverer))
+	fakeClient.RunAndWait(ctx.Done())
+	return &oidcHarness{client: fakeClient, discoverer: discoverer, extensions: extensions}
+}
+
+func (h *oidcHarness) get(namespace, name string) *TrafficPolicyGatewayExtensionIR {
+	return h.extensions.GetKey(krt.Named{Name: name, Namespace: namespace}.ResourceName())
+}
+
+func tokenEndpointOf(out *TrafficPolicyGatewayExtensionIR) string {
+	if out == nil || out.OAuth2 == nil {
+		return ""
+	}
+	return out.OAuth2.cfg.GetConfig().GetTokenEndpoint().GetUri()
+}
+
+// TestOIDCStartupPublishesDiscoveredConfig asserts a controller starting with OAuth2 extensions
+// already present publishes their discovered configs in the collection's first state, rather
+// than a pending error a re-translation fixes up moments later, and that a namespace naming
+// silent issuers delays that state by at most one budget.
+func TestOIDCStartupPublishesDiscoveredConfig(t *testing.T) {
+	healthy, _ := newHealthyIssuer(t, "https://idp.example.com/token")
+	host := newSilentHost(t)
+
+	objects := append(oauth2Namespace("platform"), oauth2Extension("platform", "sso", healthy.URL))
+	objects = append(objects, oauth2Namespace("tenant")...)
+	for i := range 5 {
+		objects = append(objects, oauth2Extension("tenant", fmt.Sprintf("idp-%d", i), host.issuer(i)))
+	}
+	const budget = time.Second
+	start := time.Now()
+	h := newOIDCHarness(t, func(o *oidcProviderConfigDiscoverer) { o.firstDiscoveryTimeout = budget }, objects...)
+
+	var mu sync.Mutex
+	var first *TrafficPolicyGatewayExtensionIR
+	h.extensions.Register(func(ev krt.Event[TrafficPolicyGatewayExtensionIR]) {
+		mu.Lock()
+		defer mu.Unlock()
+		if first == nil && ev.New != nil && ev.New.Name == "platform/sso" {
+			first = ev.New
+		}
+	})
+	require.Eventually(t, h.extensions.HasSynced, 10*time.Second, 10*time.Millisecond, "extensions should sync")
+	require.Less(t, time.Since(start), 5*budget, "five silent issuers should cost one budget, not five")
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.NotNil(t, first)
+	require.NoError(t, first.Err, "the first published state should carry the discovered config")
+	require.Equal(t, "https://idp.example.com/token", tokenEndpointOf(first))
+}
+
+// TestOIDCTurnedAwayDiscoveryIsRetried asserts an extension whose discovery found no free slot
+// is discovered, and re-translated, once a slot frees up, with no Kubernetes object changing.
+func TestOIDCTurnedAwayDiscoveryIsRetried(t *testing.T) {
+	healthy, _ := newHealthyIssuer(t, "https://idp.example.com/token")
+	host := newSilentHost(t)
+
+	objects := append(oauth2Namespace("default"),
+		oauth2Extension("default", "silent", host.issuer(0)),
+		oauth2Extension("default", "sso", healthy.URL),
+	)
+	h := newOIDCHarness(t, func(o *oidcProviderConfigDiscoverer) {
+		o.maxInFlightPerNamespace = 1
+		o.firstDiscoveryTimeout = 300 * time.Millisecond
+	}, objects...)
+
+	require.Eventually(t, func() bool {
+		silent := h.get("default", "silent")
+		return tokenEndpointOf(h.get("default", "sso")) == "https://idp.example.com/token" &&
+			silent != nil && silent.Err != nil && !errors.Is(silent.Err, errOIDCDiscoveryPending)
+	}, 10*time.Second, 10*time.Millisecond, "both extensions should settle without any object changing")
+	require.LessOrEqual(t, host.peakConnections(), 1)
+}
+
+// TestOIDCDiscoveryDoesNotBlockTranslation asserts a namespace naming many issuers on a host that
+// never answers holds up neither another namespace's new extension nor its own translation: the
+// GatewayExtension transform only reads discovered configs, so it never waits on the network.
+func TestOIDCDiscoveryDoesNotBlockTranslation(t *testing.T) {
+	r := require.New(t)
+	ctx := t.Context()
+
+	host := newSilentHost(t)
+	healthy, _ := newHealthyIssuer(t, "https://victim.example.com/token")
+	objects := append(oauth2Namespace("tenant"), oauth2Namespace("victim")...)
+	h := newOIDCHarness(t, nil, objects...)
+	require.Eventually(t, h.extensions.HasSynced, 10*time.Second, 10*time.Millisecond)
+
+	tenant := h.client.Kgateway().GatewayKgateway().GatewayExtensions("tenant")
+	for i := range 10 {
+		_, err := tenant.Create(ctx, oauth2Extension("tenant", fmt.Sprintf("idp-%d", i), host.issuer(i)), metav1.CreateOptions{})
+		r.NoError(err)
+	}
+	start := time.Now()
+	_, err := h.client.Kgateway().GatewayKgateway().GatewayExtensions("victim").
+		Create(ctx, oauth2Extension("victim", "sso", healthy.URL), metav1.CreateOptions{})
+	r.NoError(err)
+	require.Eventually(t, func() bool {
+		return tokenEndpointOf(h.get("victim", "sso")) == "https://victim.example.com/token"
+	}, 5*time.Second, 10*time.Millisecond, "the other namespace's extension should not wait behind the silent issuers")
+	r.Less(time.Since(start), 2*time.Second)
+
+	for i := range 10 {
+		out := h.get("tenant", fmt.Sprintf("idp-%d", i))
+		r.NotNil(out, "every tenant extension should have been translated")
+		r.ErrorIs(out.Err, errOIDCDiscoveryPending)
+		r.ErrorContains(out.Err, host.issuer(i)+wellKnownOpenIDConfPath, "the error should name the discovery URL")
+	}
+}
+
+// TestOIDCDiscoveryBoundsConcurrentDiscoveries asserts one namespace naming many silent issuers
+// holds at most its share of discovery slots open, is told why the rest wait, and cannot take the
+// slots another namespace needs; and that the issuers it queued are still discovered as slots
+// free up.
+func TestOIDCDiscoveryBoundsConcurrentDiscoveries(t *testing.T) {
+	r := require.New(t)
+
+	host := newSilentHost(t)
+	healthy, _ := newHealthyIssuer(t, "https://victim.example.com/token")
+	o := newTestDiscoverer(t)
+	o.maxInFlight = 3
+	o.maxInFlightPerNamespace = 2
+	o.firstDiscoveryTimeout = 300 * time.Millisecond
+
+	const tenantIssuers = 6
+	for i := range tenantIssuers {
+		o.setTarget(extSource("tenant", i), host.issuer(i), nil)
+	}
+	require.Eventually(t, func() bool {
+		state := o.stateOf(extSource("tenant", tenantIssuers-1))
+		return state != nil && state.pending
+	}, 5*time.Second, 5*time.Millisecond)
+	r.ErrorContains(o.stateOf(extSource("tenant", tenantIssuers-1)).err,
+		"waiting for a free slot, 2 discoveries already in progress for namespace tenant",
+		"a queued issuer should say which namespace's discoveries it waits behind")
+	o.mu.Lock()
+	r.Equal(2, o.inFlightByNamespace["tenant"])
+	o.mu.Unlock()
+
+	// Another namespace still gets a slot, and completes while the tenant's are all pending.
+	cfg, err := discoverSync(t, o, extSource("victim", 0), healthy.URL, nil)
+	r.NoError(err)
+	r.Equal("https://victim.example.com/token", cfg.TokenEndpoint)
+
+	// Each tenant issuer is eventually discovered, two at a time, with nothing re-translating.
+	for i := range tenantIssuers {
+		_, err := discoverSync(t, o, extSource("tenant", i), host.issuer(i), nil)
+		r.Error(err)
+		r.NotErrorIs(err, errOIDCDiscoveryPending)
+	}
+	waitIdle(t, o)
+	r.LessOrEqual(host.peakConnections(), o.maxInFlightPerNamespace,
+		"the tenant should never hold more connections open than its namespace's slots")
+	o.mu.Lock()
+	r.Empty(o.inFlightByNamespace)
+	r.Empty(o.waiting)
+	o.mu.Unlock()
+}
+
+// TestOIDCDiscoveryGlobalBound asserts the slots across namespaces are bounded too.
+func TestOIDCDiscoveryGlobalBound(t *testing.T) {
+	r := require.New(t)
+
+	host := newSilentHost(t)
+	o := newTestDiscoverer(t)
+	o.maxInFlight = 3
+	o.maxInFlightPerNamespace = 2
+
+	for i := range 6 {
+		o.setTarget(extSource(fmt.Sprintf("ns-%d", i), i), host.issuer(i), nil)
+	}
+	require.Eventually(t, func() bool {
+		state := o.stateOf(extSource("ns-5", 5))
+		return state != nil && state.pending
+	}, 5*time.Second, 5*time.Millisecond)
+	r.ErrorContains(o.stateOf(extSource("ns-5", 5)).err, "waiting for a free slot, 3 discoveries already in progress")
+	o.mu.Lock()
+	r.Equal(3, o.inFlight)
+	o.mu.Unlock()
+}
+
+// TestOIDCDiscoveryDropsPrunedFirstDiscovery asserts a first discovery whose entry nothing reads
+// any more is cancelled, freeing its slot and connection, and that its outcome neither resurrects
+// the entry nor completes a newer discovery of it started after the drop.
+func TestOIDCDiscoveryDropsPrunedFirstDiscovery(t *testing.T) {
+	r := require.New(t)
+
+	server := newGatedIssuer(t, "https://example.com/token")
+	issuer := server.URL
+	key := testKey(issuer, nil)
+	o := newTestDiscoverer(t)
+
+	o.setTarget(testExtensionSource, issuer, nil)
+	require.Eventually(t, func() bool { return server.requests.Load() == 1 }, 5*time.Second, 5*time.Millisecond)
+	first, _ := o.load(key)
+
+	// The extension goes away while its discovery is in flight.
+	o.dropTarget(testExtensionSource)
+	require.Eventually(t, func() bool {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		return o.inFlight == 0 && len(o.entries) == 0
+	}, 5*time.Second, 5*time.Millisecond, "the dropped entry's discovery should be cancelled")
+	r.Nil(o.stateOf(testExtensionSource))
+
+	// Dropped and re-created in one batch this time, so the first discovery is still running,
+	// cancelled, when the second one starts. Its late end must not touch the second one.
+	o.setTarget(testExtensionSource, issuer, nil)
+	require.Eventually(t, func() bool { return server.requests.Load() == 2 }, 5*time.Second, 5*time.Millisecond)
+	stale, _ := o.load(key)
+	target := *o.targets.GetKey(testExtensionSource.ResourceName())
+	o.onTargets(o.ctx, []krt.Event[discoveryTarget]{
+		{Old: &target, Event: controllers.EventDelete},
+		{New: &target, Event: controllers.EventAdd},
+	})
+	fresh, _ := o.load(key)
+	r.NotSame(stale.flight, fresh.flight)
+	r.NotSame(first.flight, fresh.flight)
+	require.Eventually(t, func() bool { return server.requests.Load() == 3 }, 5*time.Second, 5*time.Millisecond)
+	server.release(0)
+	server.release(1)
+	require.Eventually(t, func() bool {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		return o.inFlight == 1
+	}, 5*time.Second, 5*time.Millisecond, "the cancelled discoveries should end")
+	current, _ := o.load(key)
+	r.Same(fresh.flight, current.flight, "a dropped discovery should not release the entry's newer discovery")
+	state := o.stateOf(testExtensionSource)
+	r.NotNil(state)
+	r.True(state.pending, "a dropped discovery should not settle the entry's newer discovery")
+
+	server.release(2)
+	cfg, err := discoverSync(t, o, testExtensionSource, issuer, nil)
+	r.NoError(err)
+	r.Equal("https://example.com/token", cfg.TokenEndpoint)
+}
+
+// TestOIDCDiscoveryDropsPrunedRefresh is the same for a refresh in flight.
+func TestOIDCDiscoveryDropsPrunedRefresh(t *testing.T) {
+	r := require.New(t)
+
+	server := newGatedIssuer(t, "https://example.com/token")
+	issuer := server.URL
+	key := testKey(issuer, nil)
+	o := newTestDiscoverer(t)
+
+	server.release(0)
+	_, err := discoverSync(t, o, testExtensionSource, issuer, nil)
+	r.NoError(err)
+
+	o.expire(key)
+	o.refreshOnce()
+	require.Eventually(t, func() bool { return server.requests.Load() == 2 }, 5*time.Second, 5*time.Millisecond)
+	o.dropTarget(testExtensionSource)
+	server.release(1)
+	waitIdle(t, o)
+
+	_, cached := o.load(key)
+	r.False(cached, "a refresh of a dropped entry should not resurrect it")
+	r.Nil(o.stateOf(testExtensionSource))
+}
+
+// TestOIDCRefreshDoesNotWaitOnSlowIssuers asserts a refresh pass returns without waiting for
+// the discoveries it starts, so one namespace's silent issuers delay neither the next pass nor
+// another namespace's refreshes.
+func TestOIDCRefreshDoesNotWaitOnSlowIssuers(t *testing.T) {
+	r := require.New(t)
+
+	host := newSilentHost(t)
+	healthy, requests := newHealthyIssuer(t, "https://victim.example.com/token")
+	o := newTestDiscoverer(t)
+	o.firstDiscoveryTimeout = 200 * time.Millisecond
+
+	var keys []discoveryKey
+	for i := range 2 {
+		_, err := discoverSync(t, o, extSource("tenant", i), host.issuer(i), nil)
+		r.Error(err)
+		keys = append(keys, testKey(host.issuer(i), nil))
+	}
+	_, err := discoverSync(t, o, extSource("victim", 0), healthy.URL, nil)
+	r.NoError(err)
+	keys = append(keys, testKey(healthy.URL, nil))
+	r.Equal(int64(1), requests.Load())
+	peakBefore := host.peakConnections()
+
+	for pass := range 3 {
+		o.mu.Lock()
+		for _, key := range keys {
+			o.entries[key].expiry = time.Time{}
+		}
+		o.mu.Unlock()
+		start := time.Now()
+		o.refreshOnce()
+		r.Less(time.Since(start), 100*time.Millisecond, "a refresh pass should not wait on its discoveries")
+		require.Eventually(t, func() bool { return requests.Load() == int64(2+pass) }, 5*time.Second, 5*time.Millisecond,
+			"the healthy issuer should be refreshed on every pass while the silent ones are in flight")
+	}
+	r.LessOrEqual(host.peakConnections(), max(peakBefore, 2),
+		"an issuer whose refresh is still in flight should not be refreshed again")
+}
+
+// TestOIDCDiscovererWarmUpIsBoundedAcrossIssuers asserts the warm-up, which holds back the
+// translation of every extension relying on discovery, spends at most one budget for all of the
+// initial issuers together, and that a namespace naming many silent issuers cannot keep another
+// namespace's issuer from being warmed.
+func TestOIDCDiscovererWarmUpIsBoundedAcrossIssuers(t *testing.T) {
+	r := require.New(t)
+
+	host := newSilentHost(t)
+	healthy, _ := newHealthyIssuer(t, "https://victim.example.com/token")
+	targets := krt.NewMutableCollection[discoveryTarget](nil, nil)
+	o := newOIDCProviderConfigDiscoverer(targets.AsCollection())
+	o.firstDiscoveryTimeout = 500 * time.Millisecond
+	o.maxInFlight = 3
+	o.maxInFlightPerNamespace = 2
+
+	// The tenant's issuers come first.
+	for i := range 6 {
+		targets.UpdateObject(discoveryTarget{
+			ext: extSource("tenant", i).ResourceName(), namespace: "tenant", key: testKey(host.issuer(i), nil),
+		})
+	}
+	victim := extSource("victim", 0).ResourceName()
+	targets.UpdateObject(discoveryTarget{ext: victim, namespace: "victim", key: testKey(healthy.URL, nil)})
+
+	start := time.Now()
+	r.True(o.start(t.Context()))
+	r.Less(time.Since(start), 2*o.firstDiscoveryTimeout, "warm-up should spend one budget for all issuers, not one per issuer")
+	r.True(o.states.HasSynced())
+
+	state := o.states.GetKey(victim)
+	r.NotNil(state)
+	r.NoError(state.err, "the other namespace's issuer should be discovered before the first translation")
+	r.Equal("https://victim.example.com/token", state.cfg.TokenEndpoint)
+	r.LessOrEqual(host.peakConnections(), 2)
+}
+
+// TestOIDCPendingIssuerKeepsPreviousDocument asserts re-pointing a working OAuth2 extension at
+// another issuer keeps building it from the previous issuer's discovered document until the new
+// issuer's discovery completes, instead of rejecting every TrafficPolicy that references it
+// meanwhile; the rest of the edit takes effect at once. A new extension naming the pending issuer
+// has no document to keep, and gets the pending error.
+func TestOIDCPendingIssuerKeepsPreviousDocument(t *testing.T) {
+	r := require.New(t)
+	ctx := t.Context()
+
+	oldIssuer, _ := newHealthyIssuer(t, "https://old.example.com/token")
+	newIssuer := newGatedIssuer(t, "https://new.example.com/token")
+	h := newOIDCHarness(t, nil, append(oauth2Namespace("default"), oauth2Extension("default", "sso", oldIssuer.URL))...)
+
+	require.Eventually(t, func() bool {
+		return tokenEndpointOf(h.get("default", "sso")) == "https://old.example.com/token"
+	}, 10*time.Second, 10*time.Millisecond, "extension should serve the old issuer's config")
+
+	gatewayExtensions := h.client.Kgateway().GatewayKgateway().GatewayExtensions("default")
+	current, err := gatewayExtensions.Get(ctx, "sso", metav1.GetOptions{})
+	r.NoError(err)
+	current.Spec.OAuth2.IssuerURI = new(newIssuer.URL)
+	current.Spec.OAuth2.Credentials.ClientID = "kgateway-v2"
+	_, err = gatewayExtensions.Update(ctx, current, metav1.UpdateOptions{})
+	r.NoError(err)
+
+	clientID := func(out *TrafficPolicyGatewayExtensionIR) string {
+		if out == nil || out.OAuth2 == nil {
+			return ""
+		}
+		return out.OAuth2.cfg.GetConfig().GetCredentials().GetClientId()
+	}
+	require.Eventually(t, func() bool { return clientID(h.get("default", "sso")) == "kgateway-v2" },
+		10*time.Second, 10*time.Millisecond, "the rest of the edit should take effect at once")
+	for range 20 {
+		out := h.get("default", "sso")
+		r.NoError(out.Err, "the extension should not be rejected while the new issuer is pending")
+		r.Equal("https://old.example.com/token", tokenEndpointOf(out), "the previous document should stay in use")
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	_, err = gatewayExtensions.Create(ctx, oauth2Extension("default", "fresh", newIssuer.URL), metav1.CreateOptions{})
+	r.NoError(err)
+	require.Eventually(t, func() bool {
+		out := h.get("default", "fresh")
+		return out != nil && out.Err != nil
+	}, 10*time.Second, 10*time.Millisecond)
+	r.ErrorIs(h.get("default", "fresh").Err, errOIDCDiscoveryPending)
+
+	newIssuer.release(0)
+	require.Eventually(t, func() bool {
+		return tokenEndpointOf(h.get("default", "sso")) == "https://new.example.com/token" &&
+			tokenEndpointOf(h.get("default", "fresh")) == "https://new.example.com/token"
+	}, 10*time.Second, 10*time.Millisecond, "the completed discovery should re-translate both extensions")
+}
+
+// TestOIDCExtensionNoLongerDiscoveringReleasesEntry asserts an extension edited to spell out every
+// endpoint stops reading its discovered config, and its entry is dropped rather than polled.
+func TestOIDCExtensionNoLongerDiscoveringReleasesEntry(t *testing.T) {
+	r := require.New(t)
+	ctx := t.Context()
+
+	issuer, _ := newHealthyIssuer(t, "https://idp.example.com/token")
+	h := newOIDCHarness(t, nil, append(oauth2Namespace("default"), oauth2Extension("default", "sso", issuer.URL))...)
+	require.Eventually(t, func() bool {
+		return tokenEndpointOf(h.get("default", "sso")) == "https://idp.example.com/token"
+	}, 10*time.Second, 10*time.Millisecond)
+
+	gatewayExtensions := h.client.Kgateway().GatewayKgateway().GatewayExtensions("default")
+	current, err := gatewayExtensions.Get(ctx, "sso", metav1.GetOptions{})
+	r.NoError(err)
+	explicit := kgateway.HttpsUri("https://explicit.example.com/token")
+	current.Spec.OAuth2.TokenEndpoint = &explicit
+	current.Spec.OAuth2.AuthorizationEndpoint = &explicit
+	current.Spec.OAuth2.EndSessionEndpoint = &explicit
+	_, err = gatewayExtensions.Update(ctx, current, metav1.UpdateOptions{})
+	r.NoError(err)
+
+	require.Eventually(t, func() bool {
+		h.discoverer.mu.Lock()
+		defer h.discoverer.mu.Unlock()
+		return tokenEndpointOf(h.get("default", "sso")) == "https://explicit.example.com/token" &&
+			len(h.discoverer.entries) == 0
+	}, 10*time.Second, 10*time.Millisecond, "the entry nothing reads any more should be dropped")
+}
+
+// TestOIDCInvalidIssuerURIIsReportedNotDiscovered asserts a malformed issuer URI is reported on
+// the extension and never cached: only editing the extension can fix it, so there is nothing to
+// retry.
+func TestOIDCInvalidIssuerURIIsReportedNotDiscovered(t *testing.T) {
+	h := newOIDCHarness(t, nil, append(oauth2Namespace("default"), oauth2Extension("default", "sso", "://invalid-url"))...)
+	require.Eventually(t, func() bool {
+		out := h.get("default", "sso")
+		return out != nil && out.Err != nil
+	}, 10*time.Second, 10*time.Millisecond)
+	require.ErrorContains(t, h.get("default", "sso").Err, "error parsing discovery URL")
+	h.discoverer.mu.Lock()
+	defer h.discoverer.mu.Unlock()
+	require.Empty(t, h.discoverer.entries)
+}

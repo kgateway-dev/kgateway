@@ -16,13 +16,12 @@ import (
 	"time"
 
 	"github.com/avast/retry-go/v4"
-	"golang.org/x/sync/errgroup"
-	"golang.org/x/sync/singleflight"
 	"istio.io/istio/pkg/kube/krt"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/utils/ptr"
 
 	kgwv1a1 "github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
+	"github.com/kgateway-dev/kgateway/v2/pkg/krtcollections"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
 )
 
@@ -47,20 +46,33 @@ const (
 	// oidcDiscoveryHTTPTimeout bounds a single discovery request.
 	oidcDiscoveryHTTPTimeout = 30 * time.Second
 
-	// foregroundDiscoveryTimeout bounds discovery performed from a krt transform, which blocks
-	// the event loop and therefore translation of everything downstream of GatewayExtensions.
-	// It is deliberately tight: the background refresh loop retries, so giving up quickly costs
-	// only a short-lived error on the policy rather than a lost configuration.
-	foregroundDiscoveryTimeout = 10 * time.Second
+	// firstDiscoveryTimeout bounds the first discovery of an issuer, and the wait at startup for
+	// the issuers of the initial state. Until a first discovery completes, an extension with no
+	// previous config to serve carries a pending error, so it is deliberately tight: the
+	// refresh loop retries a failure, so giving up quickly costs only a short-lived error on
+	// the policy rather than a lost configuration.
+	firstDiscoveryTimeout = 10 * time.Second
 
-	// backgroundDiscoveryTimeout bounds discovery performed by the refresh loop. It can afford
-	// to be more generous than the foreground budget because it runs off the event loop.
+	// backgroundDiscoveryTimeout bounds a re-discovery by the refresh loop. It can afford to be
+	// more generous than the first-discovery budget, since the cached outcome keeps being
+	// served meanwhile.
 	backgroundDiscoveryTimeout = 30 * time.Second
 
-	// backgroundDiscoveryConcurrency bounds how many issuers the refresh loop re-discovers at
-	// once, so recovery latency does not scale with the number of unreachable providers.
-	backgroundDiscoveryConcurrency = 4
+	// maxDiscoveriesInFlight bounds the discoveries, first or refresh, running at once.
+	maxDiscoveriesInFlight = 16
+
+	// maxDiscoveriesInFlightPerNamespace bounds the discoveries running at once on behalf of
+	// the GatewayExtensions of one namespace. The issuer URI is arbitrary user input, so
+	// without it whoever can write GatewayExtensions in one namespace decides how many
+	// connections the controller holds open, and can take every slot of
+	// maxDiscoveriesInFlight from the other namespaces.
+	maxDiscoveriesInFlightPerNamespace = 4
 )
+
+// errOIDCDiscoveryPending is the error of an extension whose issuer has no discovered outcome
+// yet: its first discovery is in flight, or is waiting for a discovery slot. It is transient:
+// the outcome is published as soon as the discovery completes.
+var errOIDCDiscoveryPending = errors.New("OpenID provider config discovery pending")
 
 // discoveryKey identifies a cache entry: an issuer plus the trust material used to reach it,
 // so a config discovered under one CA is never served for another.
@@ -68,13 +80,6 @@ type discoveryKey struct {
 	issuerURI string
 	// tlsDigest is the digest of the trust configuration, empty for the system trust store.
 	tlsDigest string
-}
-
-func (k discoveryKey) String() string {
-	if k.tlsDigest == "" {
-		return k.issuerURI
-	}
-	return k.issuerURI + "|" + k.tlsDigest
 }
 
 // tlsDigest identifies a trust configuration for cache keying. The system trust store
@@ -182,13 +187,12 @@ func (c *oidcProviderConfig) equals(other *oidcProviderConfig) bool {
 		c.JWKSURI == other.JWKSURI
 }
 
-// oidcDiscoveryResult is a cached discovery outcome. Failures are cached alongside successes
-// so that a GatewayExtension re-translated for an unrelated reason does not block the krt
-// event loop re-contacting a provider that is already known to be unreachable.
+// oidcDiscoveryResult is a discovery outcome. Failures are kept alongside successes so that a
+// provider already known to be unreachable is retried on the refresh loop's backoff rather than
+// every time something re-translates.
 //
 // err is only ever set for an issuer that has never been discovered successfully: once there is
-// a config to serve, rediscover keeps serving it through failures rather than withdrawing it.
-// So a non-zero failures with a non-nil cfg means "stale, still being retried".
+// a config to serve, a failed refresh keeps serving it rather than withdrawing it.
 type oidcDiscoveryResult struct {
 	cfg *oidcProviderConfig
 	err error
@@ -196,90 +200,183 @@ type oidcDiscoveryResult struct {
 	expiry time.Time
 	// failures counts consecutive failed discoveries, and drives the retry backoff.
 	failures int
-	// tls is the trust material this entry was discovered with, reused by the refresh loop,
-	// which cannot resolve a backend's policies itself.
-	tls *ir.UpstreamTLSValidation
 }
 
-// sameOutcome reports whether two results translate to the same GatewayExtension IR.
-// Errors are compared by message, matching how TrafficPolicyGatewayExtensionIR compares its
+// discoveryTarget is the cache entry a GatewayExtension that relies on discovery reads: its
+// issuer and the trust material its backend's BackendTLSPolicy supplies. It is the input the
+// discoverer works from.
+type discoveryTarget struct {
+	ext       string
+	namespace string
+	key       discoveryKey
+	tls       *ir.UpstreamTLSValidation
+}
+
+func (t discoveryTarget) ResourceName() string {
+	return t.ext
+}
+
+func (t discoveryTarget) Equals(other discoveryTarget) bool {
+	return t.ext == other.ext &&
+		t.namespace == other.namespace &&
+		t.key == other.key &&
+		ptr.Deref(t.tls, ir.UpstreamTLSValidation{}) == ptr.Deref(other.tls, ir.UpstreamTLSValidation{})
+}
+
+// oidcDiscoveryState is the discovered provider config a GatewayExtension builds from, which
+// the discoverer publishes per extension.
+type oidcDiscoveryState struct {
+	ext string
+	// key is the entry cfg and err were discovered from. While the extension's current entry is
+	// pending it can be the entry the extension read before.
+	key discoveryKey
+	cfg *oidcProviderConfig
+	err error
+	// pending marks a state with nothing discovered yet; err says why.
+	pending bool
+}
+
+func (s oidcDiscoveryState) ResourceName() string {
+	return s.ext
+}
+
+// Equals compares errors by message, matching how TrafficPolicyGatewayExtensionIR compares its
 // Err field, so a retry that keeps failing the same way does not churn krt.
-func (r oidcDiscoveryResult) sameOutcome(other oidcDiscoveryResult) bool {
-	if (r.err == nil) != (other.err == nil) {
+func (s oidcDiscoveryState) Equals(other oidcDiscoveryState) bool {
+	if (s.err == nil) != (other.err == nil) || (s.err != nil && s.err.Error() != other.err.Error()) {
 		return false
 	}
-	if r.err != nil {
-		return r.err.Error() == other.err.Error()
-	}
-	return r.cfg.equals(other.cfg)
+	return s.ext == other.ext &&
+		s.key == other.key &&
+		s.cfg.equals(other.cfg) &&
+		s.pending == other.pending
 }
 
+// discoveryEntry is the cached discovery of one key, shared by every extension reading it.
+type discoveryEntry struct {
+	oidcDiscoveryResult
+	// settled is set once the first discovery completed; until then the result is empty.
+	settled bool
+	tls     *ir.UpstreamTLSValidation
+	// exts are the extensions whose target is this entry. The entry lives exactly as long as
+	// this is not empty.
+	exts sets.Set[string]
+	// queued is set while the entry waits for a discovery slot.
+	queued bool
+	// flight is the discovery of this entry in progress, if any. Only that discovery may
+	// store its outcome, and only while the entry still names it, so an entry pruned or
+	// replaced meanwhile is never overwritten or resurrected.
+	flight *discoveryFlight
+}
+
+// discoveryFlight is a discovery in progress. It holds one of maxInFlight slots, charged to
+// namespace, until it ends.
+type discoveryFlight struct {
+	namespace string
+	cancel    context.CancelFunc
+}
+
+// oidcProviderConfigDiscoverer discovers the OpenID provider config of every issuer a
+// GatewayExtension relies on, off the krt queues, and publishes the outcome per extension as
+// a krt collection.
+//
+// The GatewayExtension transform only reads that collection, so translation never waits on the
+// network. Discoveries run on their own goroutines, a bounded number at a time and a smaller
+// bound per namespace: the issuer URI is arbitrary user input, so otherwise whoever can write
+// GatewayExtensions in one namespace would decide how many connections the controller holds
+// open, and could keep every other namespace's discoveries waiting.
 type oidcProviderConfigDiscoverer struct {
-	// trigger re-runs the GatewayExtension transform when a cached discovery result changes.
-	// The OpenID provider is not a Kubernetes resource, so krt has no dependency of its own
-	// to track here: without this trigger a discovery failure stays latched in the
-	// GatewayExtension IR (and the TrafficPolicies referencing it stay rejected) until the
-	// control plane is restarted.
-	trigger *krt.RecomputeTrigger
+	// targets are the entries the GatewayExtensions read, which drive what is discovered.
+	targets krt.Collection[discoveryTarget]
+	// states is what the GatewayExtension transform reads. It syncs once run() has discovered
+	// the entries of the initial state, so a restarted control plane publishes discovered
+	// configs in its first snapshot rather than a pending error per extension.
+	states       krt.StaticCollection[oidcDiscoveryState]
+	statesSynced *onceSyncer
 
-	// liveExtensions returns the GatewayExtensions that currently exist; the refresh loop
-	// uses it with bindings to stop polling entries no extension reads.
-	liveExtensions func() []ir.GatewayExtension
+	cacheRefreshInterval    time.Duration
+	failureRetryInterval    time.Duration
+	firstDiscoveryTimeout   time.Duration
+	maxInFlight             int
+	maxInFlightPerNamespace int
 
-	cacheRefreshInterval time.Duration
-	failureRetryInterval time.Duration
+	// mu guards everything below, and serializes the updates to states.
+	mu      sync.Mutex
+	entries map[discoveryKey]*discoveryEntry
+	// targetOf is the current target of every extension that relies on discovery.
+	targetOf map[string]discoveryTarget
+	// waiting are the entries queued for a slot, oldest first.
+	waiting             []discoveryKey
+	inFlight            int
+	inFlightByNamespace map[string]int
+	// settled is signalled whenever a discovery ends, for warmUp.
+	settled chan struct{}
 
-	// mu guards cache. The cache is authoritative for get(): expiry is acted on only by the
-	// refresh loop, so a translation never blocks on discovery for a key already known.
-	mu    sync.RWMutex
-	cache map[discoveryKey]oidcDiscoveryResult
-
-	// bindings maps a GatewayExtension's identity to the cache entry its last translation
-	// read, so an entry is kept exactly while some live extension reads it.
-	bindings map[string]binding
-	// bindSeq is incremented under mu on every bind. The refresh loop only releases bindings
-	// older than its live snapshot, which is taken off the lock.
-	bindSeq uint64
-
-	// clients holds one http.Client per distinct trust configuration bound or cached.
+	// clients holds one http.Client per distinct trust configuration of a cached entry.
 	clients discoveryClients
-
-	// discoverGroup deduplicates concurrent discover() calls for the same key, preventing
-	// redundant HTTP requests when several extensions share an issuer and trust material.
-	discoverGroup singleflight.Group
 }
 
-// newOIDCProviderConfigDiscoverer returns an oidcProviderConfigDiscoverer that caches OpenID
-// provider configurations. liveExtensions must report the GatewayExtensions that still exist,
-// so the refresh loop can prune entries no extension reads any more. Callers must start run()
-// for cached entries to be refreshed and retried.
-func newOIDCProviderConfigDiscoverer(liveExtensions func() []ir.GatewayExtension, opts ...krt.CollectionOption) *oidcProviderConfigDiscoverer {
+// newOIDCDiscoveryTargets returns the discovery target of every GatewayExtension in extensions
+// that relies on discovery, resolved the way buildOAuth2ProviderConfig resolves them. An
+// extension whose backend, trust material or issuer URI does not resolve has none: its
+// translation reports that error before it reads a discovered config.
+func newOIDCDiscoveryTargets(
+	extensions krt.Collection[ir.GatewayExtension],
+	backends *krtcollections.BackendIndex,
+	opts ...krt.CollectionOption,
+) krt.Collection[discoveryTarget] {
+	return krt.NewCollection(extensions, func(krtctx krt.HandlerContext, ext ir.GatewayExtension) *discoveryTarget {
+		in := ext.OAuth2
+		if !oidcDiscoveryRequired(in) {
+			return nil
+		}
+		if _, err := oidcDiscoveryURL(*in.IssuerURI); err != nil {
+			return nil
+		}
+		backend, err := backends.GetBackendFromRef(krtctx, ext.ObjectSource, in.BackendRef.BackendObjectReference)
+		if err != nil || backend == nil {
+			return nil
+		}
+		tlsValidation, err := upstreamTLSValidationForBackend(backend)
+		if err != nil {
+			return nil
+		}
+		return &discoveryTarget{
+			ext:       ext.ResourceName(),
+			namespace: ext.Namespace,
+			key:       discoveryKey{issuerURI: *in.IssuerURI, tlsDigest: tlsDigest(tlsValidation)},
+			tls:       tlsValidation,
+		}
+	}, opts...)
+}
+
+// newOIDCProviderConfigDiscoverer returns a discoverer for targets. Callers must start run() for
+// anything to be discovered, and for states to sync.
+func newOIDCProviderConfigDiscoverer(targets krt.Collection[discoveryTarget], opts ...krt.CollectionOption) *oidcProviderConfigDiscoverer {
+	synced := newOnceSyncer()
 	return &oidcProviderConfigDiscoverer{
-		// Start synced: get() discovers synchronously on first use, so dependent collections
-		// must not block waiting for the refresh loop to publish an initial state.
-		trigger:              krt.NewRecomputeTrigger(true, opts...),
-		liveExtensions:       liveExtensions,
-		cacheRefreshInterval: defaultOIDCCacheRefreshInterval,
-		failureRetryInterval: defaultOIDCFailureRetryInterval,
-		cache:                map[discoveryKey]oidcDiscoveryResult{},
-		bindings:             map[string]binding{},
+		targets:                 targets,
+		states:                  krt.NewMutableCollection[oidcDiscoveryState](synced, nil, opts...),
+		statesSynced:            synced,
+		cacheRefreshInterval:    defaultOIDCCacheRefreshInterval,
+		failureRetryInterval:    defaultOIDCFailureRetryInterval,
+		firstDiscoveryTimeout:   firstDiscoveryTimeout,
+		maxInFlight:             maxDiscoveriesInFlight,
+		maxInFlightPerNamespace: maxDiscoveriesInFlightPerNamespace,
+		entries:                 map[discoveryKey]*discoveryEntry{},
+		targetOf:                map[string]discoveryTarget{},
+		inFlightByNamespace:     map[string]int{},
+		settled:                 make(chan struct{}, 1),
 	}
-}
-
-// binding is the cache entry a GatewayExtension last read, stamped with the bindSeq at which
-// it was recorded so the refresh loop can tell it from one created after its live snapshot.
-type binding struct {
-	key discoveryKey
-	seq uint64
 }
 
 // oidcDiscoveryRequired reports whether an extension relies on OpenID discovery: it names an
 // issuer and leaves at least one endpoint for the well-known document to supply.
 //
-// This is the single definition of "this extension will call discoverer.get()". It is shared by
-// buildOAuth2ProviderConfig and by the refresh loop's live set so the two cannot drift: a live
-// set wider than this polls issuers nobody reads, and one narrower prunes entries that are still
-// needed, which would re-latch a discovery failure with nothing left to retry it.
+// This is the single definition of "this extension reads a discovered config". It is shared by
+// buildOAuth2ProviderConfig and newOIDCDiscoveryTargets so the two cannot drift: a target set
+// wider than this polls issuers nobody reads, and one narrower leaves an extension pending
+// forever.
 func oidcDiscoveryRequired(in *kgwv1a1.OAuth2Provider) bool {
 	if in == nil || in.IssuerURI == nil {
 		return false
@@ -290,31 +387,25 @@ func oidcDiscoveryRequired(in *kgwv1a1.OAuth2Provider) bool {
 		(in.JWT != nil && in.JWT.JWKSURI == nil)
 }
 
-// oidcDiscoveryConsumers collects the identities of the given extensions that rely on
-// discovery, for the refresh loop's live set.
-func oidcDiscoveryConsumers(exts []ir.GatewayExtension) sets.Set[string] {
-	consumers := sets.New[string]()
-	for _, ext := range exts {
-		if !oidcDiscoveryRequired(ext.OAuth2) {
-			continue
-		}
-		consumers.Insert(ext.ResourceName())
-	}
-	return consumers
+// state returns the discovered config extName builds from, registering the calling transform as
+// depending on it. A nil result means its first discovery has not been scheduled yet.
+func (o *oidcProviderConfigDiscoverer) state(krtctx krt.HandlerContext, extName string) *oidcDiscoveryState {
+	return krt.FetchOne(krtctx, o.states.AsCollection(), krt.FilterKey(extName))
 }
 
-// markDependant registers the calling krt transform as depending on discovery results.
-// It must be called before get(), including when get() goes on to fail, so that the transform
-// is re-run once discovery starts succeeding.
-func (o *oidcProviderConfigDiscoverer) markDependant(krtctx krt.HandlerContext) {
-	o.trigger.MarkDependant(krtctx)
-}
-
-// run periodically re-discovers the provider configuration for every cached issuer that is
-// still referenced by a GatewayExtension, and triggers a krt recomputation whenever an
-// outcome changes. Successful entries are refreshed on cacheRefreshInterval; failed entries
-// are retried on failureRetryInterval, backing off on consecutive failures.
+// run follows the targets, discovers the entries of the initial state and marks states synced,
+// then periodically re-discovers every cached entry. Successful entries are refreshed on
+// cacheRefreshInterval; failed entries are retried on failureRetryInterval, backing off on
+// consecutive failures.
 func (o *oidcProviderConfigDiscoverer) run(ctx context.Context) {
+	if !o.start(ctx) {
+		return
+	}
+	o.refreshLoop(ctx)
+}
+
+// refreshLoop calls refreshOnce periodically until ctx is done.
+func (o *oidcProviderConfigDiscoverer) refreshLoop(ctx context.Context) {
 	// Tick at half the retry interval so an entry expiring just after a tick is not delayed by
 	// a full extra period. time.NewTicker panics on a non-positive interval, so clamp.
 	interval := o.failureRetryInterval / 2
@@ -339,227 +430,347 @@ func (o *oidcProviderConfigDiscoverer) run(ctx context.Context) {
 	}
 }
 
-// refreshOnce prunes the cache entries no extension reads any more, re-discovers the expired
-// ones, and triggers a single recomputation if any outcome changed.
-func (o *oidcProviderConfigDiscoverer) refreshOnce(ctx context.Context) {
-	// Resolve the live set outside the lock: it calls into krt, which must not be done while
-	// holding o.mu. Fence it first, since only bindings older than the snapshot may be released.
-	o.mu.RLock()
-	fence := o.bindSeq
-	o.mu.RUnlock()
-	live := oidcDiscoveryConsumers(o.liveExtensions())
+// start follows the targets until ctx is done, and returns once states has synced, or false if
+// ctx was done first.
+func (o *oidcProviderConfigDiscoverer) start(ctx context.Context) bool {
+	reg := o.targets.RegisterBatch(func(events []krt.Event[discoveryTarget]) {
+		o.onTargets(ctx, events)
+	}, true)
+	go func() {
+		<-ctx.Done()
+		reg.UnregisterHandler()
+	}()
+	if !reg.WaitUntilSynced(ctx.Done()) {
+		return false
+	}
+	o.warmUp(ctx)
+	return ctx.Err() == nil
+}
 
-	var pruned, expired []discoveryKey
-	now := time.Now()
-
-	o.mu.Lock()
-	// Release the bindings of extensions that no longer discover, then keep exactly the
-	// entries the surviving bindings name.
-	for extName, b := range o.bindings {
-		if b.seq <= fence && !live.Has(extName) {
-			delete(o.bindings, extName)
+// warmUp waits for the discoveries of the initial entries, then marks states synced. Until
+// then every GatewayExtension that relies on discovery waits to be translated, so the wait is
+// bounded by one firstDiscoveryTimeout for all entries together: a namespace naming any number
+// of silent issuers delays startup by that much at most. Whatever is still pending when the
+// wait ends completes in the background.
+func (o *oidcProviderConfigDiscoverer) warmUp(ctx context.Context) {
+	defer o.statesSynced.markSynced()
+	timer := time.NewTimer(o.firstDiscoveryTimeout)
+	defer timer.Stop()
+	for {
+		o.mu.Lock()
+		pending := false
+		for _, e := range o.entries {
+			if !e.settled && (e.queued || e.flight != nil) {
+				pending = true
+				break
+			}
 		}
-	}
-	bound := sets.New[discoveryKey]()
-	digests := sets.New[string]()
-	for _, b := range o.bindings {
-		bound.Insert(b.key)
-		digests.Insert(b.key.tlsDigest)
-	}
-	// Entries are only ever added by get(), so a config no extension has ever asked for is
-	// never discovered here.
-	for key, result := range o.cache {
-		switch {
-		case !bound.Has(key):
-			pruned = append(pruned, key)
-		case now.After(result.expiry):
-			expired = append(expired, key)
+		o.mu.Unlock()
+		if !pending {
+			return
 		}
-	}
-	for _, key := range pruned {
-		delete(o.cache, key)
-	}
-	if len(pruned) > 0 {
-		// Keep clients for bound keys, not just cached ones: get() binds before it discovers,
-		// so a key mid-fetch is bound but not cached yet.
-		o.clients.retain(digests)
-	}
-	o.mu.Unlock()
-
-	if len(expired) == 0 {
-		return
-	}
-
-	// Re-discover concurrently, with a bound, so that recovery latency for one issuer does not
-	// scale with the number of other unreachable issuers.
-	changed := make([]bool, len(expired))
-	var g errgroup.Group
-	g.SetLimit(backgroundDiscoveryConcurrency)
-	for i, key := range expired {
-		g.Go(func() error {
-			changed[i] = o.rediscover(ctx, key)
-			return nil
-		})
-	}
-	_ = g.Wait() // rediscover never returns an error; failures are recorded in the cache
-
-	// Trigger once for the whole pass, outside o.mu: the trigger synchronously drives the
-	// dependent transform, which calls back into load().
-	if slices.Contains(changed, true) {
-		logger.Debug("openid provider config changed, triggering recomputation")
-		o.trigger.TriggerRecomputation()
+		select {
+		case <-o.settled:
+		case <-timer.C:
+			return
+		case <-ctx.Done():
+			return
+		}
 	}
 }
 
-// rediscover re-runs discovery for key and replaces the cached entry, reporting whether the
-// new outcome differs from the cached one.
-func (o *oidcProviderConfigDiscoverer) rediscover(parent context.Context, key discoveryKey) bool {
-	// Never let shutdown look like a provider failure. A refresh pass can be cancelled part
-	// way through, and overwriting a healthy cached config with "context canceled" would
-	// report a change, trigger a recomputation, and set Err on every OAuth2 extension on the
-	// way out.
-	if parent.Err() != nil {
-		return false
-	}
+// onTargets moves each changed extension to its new entry, creating and queueing an entry
+// nobody read before and dropping one nobody reads any more, then starts what it can and
+// publishes the extensions' states.
+func (o *oidcProviderConfigDiscoverer) onTargets(ctx context.Context, events []krt.Event[discoveryTarget]) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(parent, backgroundDiscoveryTimeout)
+	var changed []string
+	for _, ev := range events {
+		if ev.New == nil {
+			o.removeTargetLocked(ev.Old.ext)
+			continue
+		}
+		t := *ev.New
+		prev, had := o.targetOf[t.ext]
+		o.targetOf[t.ext] = t
+		if had && prev.key == t.key {
+			continue
+		}
+		if had {
+			o.detachLocked(prev)
+		}
+		e := o.entries[t.key]
+		if e == nil {
+			e = &discoveryEntry{tls: t.tls, exts: sets.New[string]()}
+			o.entries[t.key] = e
+			o.enqueueLocked(t.key, e)
+		}
+		e.exts.Insert(t.ext)
+		changed = append(changed, t.ext)
+	}
+	o.dispatchLocked(ctx)
+	for _, ext := range changed {
+		if t, ok := o.targetOf[ext]; ok {
+			o.publishLocked(ext, t.key, o.entries[t.key])
+		}
+	}
+}
+
+func (o *oidcProviderConfigDiscoverer) removeTargetLocked(ext string) {
+	if prev, ok := o.targetOf[ext]; ok {
+		o.detachLocked(prev)
+		delete(o.targetOf, ext)
+	}
+	o.states.DeleteObject(ext)
+}
+
+// detachLocked removes t's extension from its entry, and drops the entry, cancelling any
+// discovery of it, if nothing else reads it.
+func (o *oidcProviderConfigDiscoverer) detachLocked(t discoveryTarget) {
+	e := o.entries[t.key]
+	if e == nil {
+		return
+	}
+	e.exts.Delete(t.ext)
+	if e.exts.Len() > 0 {
+		return
+	}
+	if e.flight != nil {
+		e.flight.cancel()
+	}
+	delete(o.entries, t.key)
+	// Drop the clients no entry uses any more, so that a rotating CA does not leak a
+	// connection pool per rotation.
+	digests := sets.New[string]()
+	for key := range o.entries {
+		digests.Insert(key.tlsDigest)
+	}
+	o.clients.retain(digests)
+}
+
+// publishLocked publishes the state ext builds from now that it reads e. Until e has a first
+// outcome, an extension keeps the config it was last discovered with, from the issuer it named
+// before: re-pointing a working extension at another issuer must not reject every TrafficPolicy
+// using it for the length of a round trip to the new provider. An extension with no such
+// config gets a pending error saying what it waits for.
+func (o *oidcProviderConfigDiscoverer) publishLocked(ext string, key discoveryKey, e *discoveryEntry) {
+	if e.settled {
+		o.states.ConditionalUpdateObject(oidcDiscoveryState{ext: ext, key: key, cfg: e.cfg, err: e.err})
+		return
+	}
+	if cur := o.states.GetKey(ext); cur != nil && cur.cfg != nil {
+		return
+	}
+	o.states.ConditionalUpdateObject(oidcDiscoveryState{ext: ext, key: key, err: o.pendingErrLocked(key, e), pending: true})
+}
+
+func (o *oidcProviderConfigDiscoverer) pendingErrLocked(key discoveryKey, e *discoveryEntry) error {
+	discoveryURL, _ := oidcDiscoveryURL(key.issuerURI)
+	if e.flight != nil {
+		return fmt.Errorf("%w for %s", errOIDCDiscoveryPending, redactURL(discoveryURL))
+	}
+	reason := fmt.Sprintf("%d discoveries already in progress", o.inFlight)
+	if o.inFlight < o.maxInFlight {
+		reason = fmt.Sprintf("%d discoveries already in progress for namespace %s",
+			o.maxInFlightPerNamespace, slices.Min(o.namespacesLocked(e)))
+	}
+	return fmt.Errorf("%w for %s: waiting for a free slot, %s", errOIDCDiscoveryPending, redactURL(discoveryURL), reason)
+}
+
+func (o *oidcProviderConfigDiscoverer) enqueueLocked(key discoveryKey, e *discoveryEntry) {
+	if e.queued || e.flight != nil {
+		return
+	}
+	e.queued = true
+	o.waiting = append(o.waiting, key)
+}
+
+// namespacesLocked returns the namespaces of the extensions reading e, sorted. A discovery of e
+// can be charged to any of them.
+func (o *oidcProviderConfigDiscoverer) namespacesLocked(e *discoveryEntry) []string {
+	namespaces := sets.New[string]()
+	for ext := range e.exts {
+		namespaces.Insert(o.targetOf[ext].namespace)
+	}
+	return sets.List(namespaces)
+}
+
+// dispatchLocked starts every queued entry, oldest first, that can get a slot charged to one
+// of its namespaces. ctx is the discoverer's: nothing starts once it is done.
+func (o *oidcProviderConfigDiscoverer) dispatchLocked(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	remaining := o.waiting[:0]
+	for _, key := range o.waiting {
+		e := o.entries[key]
+		if e == nil || !e.queued {
+			// Dropped, or re-queued later in the list.
+			continue
+		}
+		ns := ""
+		if o.inFlight < o.maxInFlight {
+			for _, candidate := range o.namespacesLocked(e) {
+				if o.inFlightByNamespace[candidate] < o.maxInFlightPerNamespace {
+					ns = candidate
+					break
+				}
+			}
+		}
+		if ns == "" {
+			remaining = append(remaining, key)
+			continue
+		}
+		o.startLocked(ctx, key, e, ns)
+	}
+	o.waiting = remaining
+}
+
+func (o *oidcProviderConfigDiscoverer) startLocked(parent context.Context, key discoveryKey, e *discoveryEntry, namespace string) {
+	ctx, cancel := context.WithCancel(parent)
+	flight := &discoveryFlight{namespace: namespace, cancel: cancel}
+	e.queued = false
+	e.flight = flight
+	o.inFlight++
+	o.inFlightByNamespace[namespace]++
+
+	// A refresh can afford a longer budget than a first discovery: the cached outcome keeps
+	// being served meanwhile.
+	timeout := o.firstDiscoveryTimeout
+	if e.settled {
+		timeout = backgroundDiscoveryTimeout
+	}
+	go o.runFlight(parent, ctx, key, e.tls, flight, timeout)
+
+	if !e.settled {
+		// Its waiting extensions now wait for the discovery rather than for a slot.
+		for ext := range e.exts {
+			o.publishLocked(ext, key, e)
+		}
+	}
+}
+
+// runFlight runs one discovery of key under ctx, which is cancelled when the entry is dropped,
+// and records its outcome, then releases its slot and starts what it can under parent, the
+// discoverer's context.
+func (o *oidcProviderConfigDiscoverer) runFlight(
+	parent context.Context,
+	ctx context.Context,
+	key discoveryKey,
+	tlsValidation *ir.UpstreamTLSValidation,
+	flight *discoveryFlight,
+	timeout time.Duration,
+) {
+	defer flight.cancel()
+	discoveryCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-
+	var cfg *oidcProviderConfig
 	discoveryURL, err := oidcDiscoveryURL(key.issuerURI)
-	if err != nil {
-		// Not reachable in practice: the entry could only have been cached by a get() that
-		// parsed the same URI successfully.
-		logger.Warn("error refreshing OpenID provider config", "issuer_uri", redactURL(key.issuerURI), "error", err)
-		return false
-	}
-
-	// Reuse the trust material this entry was discovered with; the refresh loop cannot
-	// resolve the backend's policies itself.
-	cached, ok := o.load(key)
-	if !ok {
-		// Pruned while a concurrent pass was running. Don't resurrect it.
-		return false
-	}
-
-	cfg, err := o.discover(ctx, discoveryURL, key.tlsDigest, cached.tls)
-	// Check the parent, not ctx: a genuinely slow provider hits our own
-	// backgroundDiscoveryTimeout and should be cached as the failure it is, whereas a
-	// cancelled parent means we are shutting down and learned nothing about the provider.
-	if err != nil && parent.Err() != nil {
-		return false
+	if err == nil {
+		cfg, err = o.discover(discoveryCtx, discoveryURL, key.tlsDigest, tlsValidation)
 	}
 
 	o.mu.Lock()
-	prev, ok := o.cache[key]
-	if !ok {
-		// The entry was pruned while we were discovering, because its GatewayExtension went
-		// away. Don't resurrect it.
-		o.mu.Unlock()
-		return false
+	defer o.mu.Unlock()
+	o.inFlight--
+	if o.inFlightByNamespace[flight.namespace]--; o.inFlightByNamespace[flight.namespace] <= 0 {
+		delete(o.inFlightByNamespace, flight.namespace)
 	}
-	next := o.newResult(cfg, err, prev.failures)
-	// Carry forward what identifies the entry rather than its outcome.
-	next.tls = prev.tls
+	e := o.entries[key]
+	switch {
+	case e == nil || e.flight != flight:
+		// The entry was dropped while we were discovering, because nothing reads it any more.
+		// Don't resurrect it.
+	case ctx.Err() != nil:
+		// Shutting down. Never let that look like a provider failure: caching "context
+		// canceled" would set Err on every OAuth2 extension on the way out.
+		e.flight = nil
+	default:
+		e.flight = nil
+		o.recordLocked(key, e, cfg, err)
+	}
+	o.dispatchLocked(parent)
+	select {
+	case o.settled <- struct{}{}:
+	default:
+	}
+}
+
+// recordLocked stores a discovery outcome for e and publishes it to every extension reading it.
+func (o *oidcProviderConfigDiscoverer) recordLocked(key discoveryKey, e *discoveryEntry, cfg *oidcProviderConfig, err error) {
+	next := o.newResult(cfg, err, e.failures)
 	// A refresh failure must not withdraw a configuration that was already discovered
 	// successfully. The provider document rarely changes, the proxies are running with the one
-	// we have, and caching the error instead would set Err on the GatewayExtension, which
+	// we have, and serving the error instead would set Err on the GatewayExtension, which
 	// rejects every TrafficPolicy referencing it: a provider blip alone would take down
 	// authentication on routes that were working. Serve the last known good config and let the
 	// backed-off retry that newResult stamped on next.expiry pick up any change once the
 	// provider is reachable again.
-	servingLastKnownGood := err != nil && prev.err == nil
+	servingLastKnownGood := err != nil && e.settled && e.err == nil
 	if servingLastKnownGood {
-		next.cfg, next.err = prev.cfg, nil
+		next.cfg, next.err = e.cfg, nil
 	}
-	o.cache[key] = next
-	o.mu.Unlock()
-
 	if err != nil {
-		logger.Warn("error refreshing OpenID provider config", "issuer_uri", redactURL(key.issuerURI),
+		logger.Warn("error discovering OpenID provider config", "issuer_uri", redactURL(key.issuerURI),
 			"serving_last_known_good", servingLastKnownGood, "consecutive_failures", next.failures,
 			"error", err)
 	}
-	return !prev.sameOutcome(next)
+	e.oidcDiscoveryResult = next
+	e.settled = true
+	for ext := range e.exts {
+		o.publishLocked(ext, key, e)
+	}
 }
 
-// get returns the OpenID provider config for issuerURI, discovering it if it is not already
-// cached. Both successes and failures are cached; run() owns re-discovering them and
-// triggering a recomputation when the outcome changes, so callers must have registered with
-// markDependant to observe that change.
-//
-// extName must be the identity liveExtensions reports. tlsValidation is the trust material to
-// validate the issuer with, nil for the system trust store; it is part of the cache key.
-func (o *oidcProviderConfigDiscoverer) get(
-	ctx context.Context,
-	extName string,
-	issuerURI string,
-	tlsValidation *ir.UpstreamTLSValidation,
-) (*oidcProviderConfig, error) {
-	key := discoveryKey{issuerURI: issuerURI, tlsDigest: tlsDigest(tlsValidation)}
-
-	// Bind before discovering, or the next refresh pass could prune the new entry.
-	o.bind(extName, key)
-
-	if result, ok := o.load(key); ok {
-		return result.cfg, result.err
-	}
-
-	// A malformed issuer URI is deliberately not cached. It can only be corrected by editing
-	// the GatewayExtension, which is a tracked krt input that re-runs this transform on its
-	// own, so there is nothing for the refresh loop to usefully retry: caching it would just
-	// log a warning every pass, forever.
-	discoveryURL, err := oidcDiscoveryURL(issuerURI)
-	if err != nil {
-		return nil, err
-	}
-
-	// Bound the time spent blocking the krt event loop; run() retries in the background.
-	ctx, cancel := context.WithTimeout(ctx, foregroundDiscoveryTimeout)
-	defer cancel()
-
-	// Use singleflight to deduplicate concurrent discovery calls for the same key; several
-	// transforms may call get() for the same issuer at once.
-	v, _, _ := o.discoverGroup.Do(key.String(), func() (any, error) {
-		// Re-check the cache inside the singleflight function, as another caller
-		// may have populated it between our initial load and entering the group.
-		if result, ok := o.load(key); ok {
-			return result, nil
+// refreshOnce queues every cached entry that has expired. It does not wait for the
+// re-discoveries: each publishes its own outcome, so one namespace's slow or silent issuers
+// delay neither the next pass nor the other namespaces' refreshes.
+func (o *oidcProviderConfigDiscoverer) refreshOnce(ctx context.Context) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	now := time.Now()
+	for key, e := range o.entries {
+		if e.settled && now.After(e.expiry) {
+			o.enqueueLocked(key, e)
 		}
-		cfg, err := o.discover(ctx, discoveryURL, key.tlsDigest, tlsValidation)
-		result := o.newResult(cfg, err, 0)
-		result.tls = tlsValidation
-		o.mu.Lock()
-		o.cache[key] = result
-		o.mu.Unlock()
-		return result, nil
-	})
-	// The discovery error is carried inside the result rather than returned from the
-	// singleflight function, so that every waiter observes the same cached outcome.
-	result := v.(oidcDiscoveryResult)
-	return result.cfg, result.err
+	}
+	o.dispatchLocked(ctx)
 }
 
-// bind records that extName now reads the entry at key, replacing whatever it read before.
-func (o *oidcProviderConfigDiscoverer) bind(extName string, key discoveryKey) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	o.bindSeq++
-	o.bindings[extName] = binding{key: key, seq: o.bindSeq}
+// onceSyncer is a krt.Syncer that is synced once markSynced is called.
+type onceSyncer struct {
+	once   sync.Once
+	synced chan struct{}
 }
 
-// unbind records that extName currently reads no entry, for a translation that gives up
-// before reaching get(), so its previous entry is not kept alive.
-func (o *oidcProviderConfigDiscoverer) unbind(extName string) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	delete(o.bindings, extName)
+var _ krt.Syncer = (*onceSyncer)(nil)
+
+func newOnceSyncer() *onceSyncer {
+	return &onceSyncer{synced: make(chan struct{})}
 }
 
-func (o *oidcProviderConfigDiscoverer) load(key discoveryKey) (oidcDiscoveryResult, bool) {
-	o.mu.RLock()
-	defer o.mu.RUnlock()
-	result, ok := o.cache[key]
-	return result, ok
+func (s *onceSyncer) markSynced() {
+	s.once.Do(func() { close(s.synced) })
+}
+
+func (s *onceSyncer) HasSynced() bool {
+	select {
+	case <-s.synced:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *onceSyncer) WaitUntilSynced(stop <-chan struct{}) bool {
+	select {
+	case <-s.synced:
+		return true
+	case <-stop:
+		return false
+	}
 }
 
 // newResult stamps a discovery outcome with the expiry after which run() may retry it.

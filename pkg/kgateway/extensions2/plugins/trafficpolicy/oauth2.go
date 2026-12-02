@@ -1,7 +1,6 @@
 package trafficpolicy
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -153,7 +152,6 @@ func upstreamTLSValidationForBackend(backend *ir.BackendObjectIR) (*ir.UpstreamT
 }
 
 func buildOAuth2ProviderConfig(
-	ctx context.Context,
 	krtctx krt.HandlerContext,
 	ext *ir.GatewayExtension,
 	backends *krtcollections.BackendIndex,
@@ -170,35 +168,33 @@ func buildOAuth2ProviderConfig(
 		jwksURI = ptr.Deref(in.JWT.JWKSURI, "").String()
 	}
 
-	// Resolve the backend before discovering, so discovery can trust the CA of its
-	// BackendTLSPolicy.
+	// Resolve the backend first: discovery trusts the CA of its BackendTLSPolicy.
 	backend, err := backends.GetBackendFromRef(krtctx, ext.ObjectSource, in.BackendRef.BackendObjectReference)
 	if err != nil || backend == nil {
-		// Release the entry the previous translation bound; the backend is a tracked krt
-		// input, so its appearance re-runs this transform and binds afresh.
-		discoverer.unbind(ext.ResourceName())
 		return nil, fmt.Errorf("error resolving oauth2 backend %v: %w", in.BackendRef.BackendObjectReference, err)
 	}
 
-	// Only discover if we need to, i.e. when the issuer is set and at least one endpoint is
+	// Only use discovery if we need to, i.e. when the issuer is set and at least one endpoint is
 	// left for the well-known document to supply.
 	if oidcDiscoveryRequired(in) {
-		// Register a dependency on the discovery cache before fetching, so this extension
-		// is re-translated when the discovered config changes. This is what un-latches a
-		// discovery failure: the provider is not a Kubernetes resource, so without it a
-		// provider that was down at startup would keep this extension (and every
-		// TrafficPolicy referencing it) rejected until the control plane restarted.
-		discoverer.markDependant(krtctx)
-		tlsValidation, err := upstreamTLSValidationForBackend(backend)
-		if err != nil {
-			// Same as above: the policy is a tracked input, so fixing it rebinds.
-			discoverer.unbind(ext.ResourceName())
+		// These are the cases newOIDCDiscoveryTargets skips, so report them here.
+		if _, err := upstreamTLSValidationForBackend(backend); err != nil {
 			return nil, err
 		}
-		openidCfg, err := discoverer.get(ctx, ext.ResourceName(), *in.IssuerURI, tlsValidation)
+		discoveryURL, err := oidcDiscoveryURL(*in.IssuerURI)
 		if err != nil {
 			return nil, err
 		}
+		// Discovery runs off this queue; this only reads its outcome, and re-translates the
+		// extension whenever that changes, including when a provider that was down recovers.
+		state := discoverer.state(krtctx, ext.ResourceName())
+		if state == nil {
+			return nil, fmt.Errorf("%w for %s", errOIDCDiscoveryPending, redactURL(discoveryURL))
+		}
+		if state.err != nil {
+			return nil, state.err
+		}
+		openidCfg := state.cfg
 		if tokenEndpoint == "" {
 			tokenEndpoint = openidCfg.TokenEndpoint
 		}

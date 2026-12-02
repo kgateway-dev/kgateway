@@ -28,12 +28,9 @@ import (
 // TestGatewayExtensionRecoversFromOIDCDiscoveryFailure is the regression test for
 // https://github.com/kgateway-dev/kgateway/issues/14497. It drives the real krt collection
 // built from TranslateGatewayExtensionBuilder, so it covers the mechanism the fix depends on
-// end to end: the transform registering as a dependant of the discovery trigger (including on
-// the error path), the background loop re-discovering, and the resulting recomputation clearing
+// end to end: the transform reading the extension's discovered state, the background loop
+// re-discovering, and the published state re-translating the extension and clearing
 // TrafficPolicyGatewayExtensionIR.Err.
-//
-// Unlike the discoverer-level tests, this fails if markDependant is dropped from
-// buildOAuth2ProviderConfig or moved after the get() error return.
 func TestGatewayExtensionRecoversFromOIDCDiscoveryFailure(t *testing.T) {
 	ctx := t.Context()
 
@@ -109,12 +106,12 @@ func TestGatewayExtensionRecoversFromOIDCDiscoveryFailure(t *testing.T) {
 
 	// Build the discoverer exactly as TranslateGatewayExtensionBuilder does, but with short
 	// intervals so the test does not wait out the production 30s retry floor.
-	discoverer := newOIDCProviderConfigDiscoverer(commoncol.GatewayExtensions.List)
+	discoverer := newOIDCProviderConfigDiscoverer(newOIDCDiscoveryTargets(commoncol.GatewayExtensions, commoncol.BackendIndex))
 	discoverer.cacheRefreshInterval = 200 * time.Millisecond
 	discoverer.failureRetryInterval = 20 * time.Millisecond
 	go discoverer.run(ctx)
 
-	extensions := krt.NewCollection(commoncol.GatewayExtensions, gatewayExtensionBuilder(ctx, commoncol, discoverer))
+	extensions := krt.NewCollection(commoncol.GatewayExtensions, gatewayExtensionBuilder(commoncol, discoverer))
 
 	fakeClient.RunAndWait(ctx.Done())
 	require.Eventually(t, func() bool {
@@ -136,7 +133,7 @@ func TestGatewayExtensionRecoversFromOIDCDiscoveryFailure(t *testing.T) {
 	require.Nil(t, getIR().OAuth2, "no OAuth2 config should be produced while discovery fails")
 
 	// The provider comes back. Nothing about the Kubernetes objects changes, so only the
-	// discovery recompute trigger can drive the extension out of its failed state.
+	// published discovery state can drive the extension out of its failed state.
 	healthy.Store(true)
 
 	require.Eventually(t, func() bool {
@@ -169,12 +166,12 @@ func TestOIDCDiscovererRunStopsOnContextCancel(t *testing.T) {
 	defer server.Close()
 
 	issuer := server.URL
-	o := newTestDiscoverer(issuer)
+	o := newTestDiscoverer(t)
 	// Expire immediately so every pass re-discovers, making a still-running loop obvious.
 	o.cacheRefreshInterval = 0
 	o.failureRetryInterval = 5 * time.Millisecond
 
-	_, err := o.get(t.Context(), testExtName, issuer, nil)
+	_, err := discoverSync(t, o, testExtensionSource, issuer, nil)
 	r.NoError(err)
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -182,7 +179,7 @@ func TestOIDCDiscovererRunStopsOnContextCancel(t *testing.T) {
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
-		o.run(ctx)
+		o.refreshLoop(ctx)
 	}()
 
 	// Wait until the loop is demonstrably polling.
@@ -289,12 +286,12 @@ func TestProviderBlipDoesNotBreakHealthyExtension(t *testing.T) {
 	require.NoError(t, err)
 	commoncol.InitPlugins(ctx, k8splugin.NewPlugin(ctx, commoncol), settings)
 
-	discoverer := newOIDCProviderConfigDiscoverer(commoncol.GatewayExtensions.List)
+	discoverer := newOIDCProviderConfigDiscoverer(newOIDCDiscoveryTargets(commoncol.GatewayExtensions, commoncol.BackendIndex))
 	discoverer.cacheRefreshInterval = 100 * time.Millisecond
 	discoverer.failureRetryInterval = 100 * time.Millisecond
 	go discoverer.run(ctx)
 
-	extensions := krt.NewCollection(commoncol.GatewayExtensions, gatewayExtensionBuilder(ctx, commoncol, discoverer))
+	extensions := krt.NewCollection(commoncol.GatewayExtensions, gatewayExtensionBuilder(commoncol, discoverer))
 
 	fakeClient.RunAndWait(ctx.Done())
 	require.Eventually(t, func() bool {
