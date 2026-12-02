@@ -1,4 +1,4 @@
-package downward
+package locality
 
 import (
 	"testing"
@@ -7,7 +7,7 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-func TestDownward(t *testing.T) {
+func TestLocality(t *testing.T) {
 	RegisterFailHandler(Fail)
-	RunSpecs(t, "Downward Suite")
+	RunSpecs(t, "Locality Suite")
 }

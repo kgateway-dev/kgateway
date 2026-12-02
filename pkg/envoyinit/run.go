@@ -10,7 +10,7 @@ import (
 	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	envoytlsv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/tls/v3"
 
-	"github.com/kgateway-dev/kgateway/v2/internal/envoyinit/pkg/downward"
+	"github.com/kgateway-dev/kgateway/v2/internal/envoyinit/pkg/locality"
 	"github.com/kgateway-dev/kgateway/v2/internal/envoyinit/pkg/utils"
 	"github.com/kgateway-dev/kgateway/v2/pkg/utils/protoutils"
 )
@@ -39,7 +39,7 @@ func RunEnvoy(envoyExecutable, inputPath, outputPath string) {
 		// as proof the binary loads and runs; update that test if this changes.
 		log.Fatalf("initializer failed: %v", err)
 	}
-	bootstrapConfig, err = downward.AddToBootstrap(bootstrapConfig)
+	bootstrapConfig, err = locality.AddToBootstrap(bootstrapConfig)
 	if err != nil {
 		log.Fatalf("initializer failed: %v", err)
 	}

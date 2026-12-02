@@ -1,4 +1,4 @@
-package downward
+package locality
 
 import (
 	envoybootstrapv3 "github.com/envoyproxy/go-control-plane/envoy/config/bootstrap/v3"
@@ -13,7 +13,7 @@ import (
 	"github.com/kgateway-dev/kgateway/v2/pkg/utils/protoutils"
 )
 
-var _ = Describe("Downward", func() {
+var _ = Describe("Locality", func() {
 	// Clear the locality env vars so values set in the shell running the tests are not read.
 	BeforeEach(func() {
 		GinkgoT().Setenv(envRegion, "")

@@ -1,4 +1,4 @@
-package downward
+package locality
 
 import (
 	"cmp"
