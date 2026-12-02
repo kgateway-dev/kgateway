@@ -502,6 +502,12 @@ func TestOIDCDiscoveryDropsPrunedRefresh(t *testing.T) {
 	o.refreshOnce()
 	require.Eventually(t, func() bool { return server.requests.Load() == 2 }, 5*time.Second, 5*time.Millisecond)
 	o.dropTarget(testExtensionSource)
+	// The drop reaches the discoverer asynchronously. Answer the refresh only once the entry is
+	// gone, so the refresh is in flight when it is dropped.
+	require.Eventually(t, func() bool {
+		_, cached := o.load(key)
+		return !cached
+	}, 5*time.Second, 5*time.Millisecond, "the dropped entry should be removed")
 	server.release(1)
 	waitIdle(t, o)
 
@@ -529,7 +535,8 @@ func TestOIDCRefreshDoesNotWaitOnSlowIssuers(t *testing.T) {
 	}
 	_, err := discoverSync(t, o, extSource("victim", 0), healthy.URL, nil)
 	r.NoError(err)
-	keys = append(keys, testKey(healthy.URL, nil))
+	healthyKey := testKey(healthy.URL, nil)
+	keys = append(keys, healthyKey)
 	r.Equal(int64(1), requests.Load())
 	peakBefore := host.peakConnections()
 
@@ -540,6 +547,11 @@ func TestOIDCRefreshDoesNotWaitOnSlowIssuers(t *testing.T) {
 		r.Less(time.Since(start), 100*time.Millisecond, "a refresh pass should not wait on its discoveries")
 		require.Eventually(t, func() bool { return requests.Load() == int64(2+pass) }, 5*time.Second, 5*time.Millisecond,
 			"the healthy issuer should be refreshed on every pass while the silent ones are in flight")
+		// The request arrives before its discovery ends; a pass started meanwhile would skip it.
+		require.Eventually(t, func() bool {
+			e, _ := o.load(healthyKey)
+			return e.flight == nil
+		}, 5*time.Second, 5*time.Millisecond, "the healthy issuer's refresh should complete")
 	}
 	r.LessOrEqual(host.peakConnections(), max(peakBefore, 2),
 		"an issuer whose refresh is still in flight should not be refreshed again")
