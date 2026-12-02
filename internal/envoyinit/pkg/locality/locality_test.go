@@ -230,6 +230,26 @@ node:
 			Expect(locality).To(HaveKeyWithValue("sub_zone", "rack-a"))
 			Expect(locality).To(HaveKeyWithValue("custom_field", "keep-me"))
 		})
+
+		It("should replace a subZone key instead of adding sub_zone", func() {
+			GinkgoT().Setenv(envSubzone, "rack-b")
+
+			output, err := merge(`
+node:
+  locality:
+    subZone: rack-a
+`)
+			Expect(err).NotTo(HaveOccurred())
+
+			locality := decodeNodeLocality(output)
+			Expect(locality).To(HaveKeyWithValue("subZone", "rack-b"))
+			Expect(locality).NotTo(HaveKey("sub_zone"), "the subzone should be set under one key only")
+
+			// Check that the output parses as a Bootstrap. It would not with both keys set.
+			bootstrap := &envoybootstrapv3.Bootstrap{}
+			Expect(protoutils.UnmarshalYaml(output, bootstrap)).To(Succeed())
+			Expect(bootstrap.GetNode().GetLocality().GetSubZone()).To(Equal("rack-b"))
+		})
 	})
 })
 

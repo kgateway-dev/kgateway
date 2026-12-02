@@ -62,7 +62,14 @@ func mergeIntoBootstrap(bootstrapYaml []byte, locality *envoycorev3.Locality) ([
 		localityMap["zone"] = locality.Zone
 	}
 	if locality.SubZone != "" {
-		localityMap["sub_zone"] = locality.SubZone
+		// A bootstrap can name this field sub_zone or subZone. A locality that has both
+		// fails to parse as a Bootstrap, so write to subZone when the bootstrap already
+		// uses it.
+		key := "sub_zone"
+		if _, ok := localityMap["subZone"]; ok {
+			key = "subZone"
+		}
+		localityMap[key] = locality.SubZone
 	}
 	node["locality"] = localityMap
 

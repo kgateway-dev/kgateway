@@ -41,7 +41,7 @@ func RunEnvoy(envoyExecutable, inputPath, outputPath string) {
 	}
 	bootstrapConfig, err = locality.AddToBootstrap(bootstrapConfig)
 	if err != nil {
-		log.Fatalf("initializer failed: %v", err)
+		log.Fatalf("initializer failed: could not add the node locality to the bootstrap %s: %v", inputPath, err)
 	}
 
 	caPath, err := getOSRootFilePath()
