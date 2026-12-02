@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"sync"
@@ -19,7 +20,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	kgwv1a1 "github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
-	"github.com/kgateway-dev/kgateway/v2/pkg/krtcollections"
+	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/collections"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
 )
 
@@ -127,7 +128,7 @@ func (c *discoveryClients) get(digest string, v *ir.UpstreamTLSValidation) (*htt
 	if err != nil {
 		return nil, err
 	}
-	// Every client owns its transport, so that retain closing its idle connections cannot
+	// Every client owns its transport, so that drop closing its idle connections cannot
 	// affect anything else sharing http.DefaultTransport.
 	transport := newDiscoveryTransport()
 	transport.TLSClientConfig = tlsCfg
@@ -140,13 +141,43 @@ func (c *discoveryClients) get(digest string, v *ir.UpstreamTLSValidation) (*htt
 }
 
 // newDiscoveryTransport returns a copy of http.DefaultTransport, keeping its proxy and timeout
-// defaults, or a transport with the same proxy behavior if DefaultTransport has been replaced.
+// defaults, or a transport with the same proxy behavior if DefaultTransport has been replaced,
+// whose connections live no longer than the request they were dialed for.
+//
+// http.Transport detaches a dial from its request's cancellation, so that a later request can
+// use the connection, and a TLS handshake with a host that never answers then outlives the
+// discovery that gave up on it by up to TLSHandshakeTimeout. The issuer is user input, so that
+// would let whoever writes GatewayExtensions hold more connections open than they have
+// discovery slots. Dials here follow the context of the request that caused them, passed along
+// as a value since values survive the detach, and the connection is closed when it ends.
+// Keep-alives are off so that no connection is shared between discoveries: discovery is too
+// infrequent to gain from reuse.
 func newDiscoveryTransport() *http.Transport {
-	if t, ok := http.DefaultTransport.(*http.Transport); ok {
-		return t.Clone()
+	var t *http.Transport
+	if def, ok := http.DefaultTransport.(*http.Transport); ok {
+		t = def.Clone()
+	} else {
+		t = &http.Transport{Proxy: http.ProxyFromEnvironment}
 	}
-	return &http.Transport{Proxy: http.ProxyFromEnvironment}
+	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+	t.DialContext = func(dialCtx context.Context, network, addr string) (net.Conn, error) {
+		ctx := dialCtx //nolint:contextcheck // deliberately the request's context, not the detached dial's; see above.
+		if requestCtx, ok := dialCtx.Value(discoveryRequestContextKey{}).(context.Context); ok {
+			ctx = requestCtx
+		}
+		conn, err := dialer.DialContext(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		context.AfterFunc(ctx, func() { conn.Close() })
+		return conn, nil
+	}
+	t.DisableKeepAlives = true
+	return t
 }
+
+// discoveryRequestContextKey carries a discovery request's own context to the transport's dial.
+type discoveryRequestContextKey struct{}
 
 // drop closes and forgets the client for digest, once no cached entry uses that trust
 // configuration, so that a rotating CA does not leak a connection pool per rotation.
@@ -198,8 +229,8 @@ type oidcDiscoveryResult struct {
 }
 
 // discoveryTarget is what a GatewayExtension that relies on discovery reads: the cache entry for
-// its issuer and the trust material its backend's BackendTLSPolicy supplies, or the error that
-// kept those from resolving. It is the input the discoverer works from.
+// its issuer and the trust material its backend's BackendTLSPolicy supplies. It is the input the
+// discoverer works from.
 type discoveryTarget struct {
 	ext          string
 	namespace    string
@@ -207,7 +238,28 @@ type discoveryTarget struct {
 	discoveryURL string
 	// +noKrtEquals covered by key.tlsDigest
 	tls *ir.UpstreamTLSValidation
-	err error
+}
+
+// resolveDiscoveryTarget resolves the target of ext, whose issuer backend is backend. Both
+// newOIDCDiscoveryTargets and buildOAuth2ProviderConfig resolve through it, so they agree on the
+// key of every extension.
+func resolveDiscoveryTarget(ext ir.GatewayExtension, backend *ir.BackendObjectIR) (discoveryTarget, error) {
+	tlsValidation, err := upstreamTLSValidationForBackend(backend)
+	if err != nil {
+		return discoveryTarget{}, err
+	}
+	issuerURI := *ext.OAuth2.IssuerURI
+	discoveryURL, err := oidcDiscoveryURL(issuerURI)
+	if err != nil {
+		return discoveryTarget{}, err
+	}
+	return discoveryTarget{
+		ext:          ext.ResourceName(),
+		namespace:    ext.Namespace,
+		key:          discoveryKey{issuerURI: issuerURI, tlsDigest: tlsDigest(tlsValidation)},
+		discoveryURL: discoveryURL,
+		tls:          tlsValidation,
+	}, nil
 }
 
 func (t discoveryTarget) ResourceName() string {
@@ -218,15 +270,15 @@ func (t discoveryTarget) Equals(other discoveryTarget) bool {
 	return t.ext == other.ext &&
 		t.namespace == other.namespace &&
 		t.key == other.key &&
-		t.discoveryURL == other.discoveryURL &&
-		errorMessagesEqual(t.err, other.err)
+		t.discoveryURL == other.discoveryURL
 }
 
-// oidcDiscoveryState is the discovered provider config a GatewayExtension builds from, which
-// the discoverer publishes per extension. While the extension's issuer is pending, cfg can come
-// from the issuer it named before.
+// oidcDiscoveryState is the outcome of the discovery an extension reads, which the discoverer
+// publishes per extension. key says which entry it is the outcome of: a translation must only
+// build from a state whose key is the one it resolves itself.
 type oidcDiscoveryState struct {
 	ext string
+	key discoveryKey
 	cfg *oidcProviderConfig
 	err error
 }
@@ -238,7 +290,7 @@ func (s oidcDiscoveryState) ResourceName() string {
 // Equals compares errors by message, matching how TrafficPolicyGatewayExtensionIR compares its
 // Err field, so a retry that keeps failing the same way does not churn krt.
 func (s oidcDiscoveryState) Equals(other oidcDiscoveryState) bool {
-	return s.ext == other.ext && s.cfg.equals(other.cfg) && errorMessagesEqual(s.err, other.err)
+	return s.ext == other.ext && s.key == other.key && s.cfg.equals(other.cfg) && errorMessagesEqual(s.err, other.err)
 }
 
 func errorMessagesEqual(a, b error) bool {
@@ -273,7 +325,7 @@ type discoveryEntry struct {
 }
 
 // settled reports whether the entry's first discovery has completed. discover never returns a
-// nil config without an error.
+// nil config without an error: it reports a null document as one.
 func (e *discoveryEntry) settled() bool {
 	return e.cfg != nil || e.err != nil
 }
@@ -324,34 +376,29 @@ type oidcProviderConfigDiscoverer struct {
 	clients discoveryClients
 }
 
-// newOIDCDiscoveryTargets returns the discovery target of every GatewayExtension in extensions
-// that relies on discovery. It resolves them the way buildOAuth2ProviderConfig resolves the
-// rest of the extension, and carries the first resolution error for the translation to report.
+// newOIDCDiscoveryTargets returns the discovery target of every GatewayExtension that relies on
+// discovery and resolves. One that does not resolve has none: its translation reports why.
+//
+// The plugins are built before CommonCollections.InitPlugins sets BackendIndex, so it is read
+// when a target is resolved, not here.
 func newOIDCDiscoveryTargets(
-	extensions krt.Collection[ir.GatewayExtension],
-	backends *krtcollections.BackendIndex,
+	commoncol *collections.CommonCollections,
 	opts ...krt.CollectionOption,
 ) krt.Collection[discoveryTarget] {
-	return krt.NewCollection(extensions, func(krtctx krt.HandlerContext, ext ir.GatewayExtension) *discoveryTarget {
+	return krt.NewCollection(commoncol.GatewayExtensions, func(krtctx krt.HandlerContext, ext ir.GatewayExtension) *discoveryTarget {
 		if !oidcDiscoveryRequired(ext.OAuth2) {
 			return nil
 		}
-		t := &discoveryTarget{ext: ext.ResourceName(), namespace: ext.Namespace}
-		backend, err := resolveOAuth2Backend(krtctx, backends, ext)
+		backend, err := resolveOAuth2Backend(krtctx, commoncol.BackendIndex, ext)
 		if err != nil {
-			t.err = err
-			return t
+			return nil
 		}
-		if t.tls, err = upstreamTLSValidationForBackend(backend); err != nil {
-			t.err = err
-			return t
+		t, err := resolveDiscoveryTarget(ext, backend)
+		if err != nil {
+			// The extension's translation reports it.
+			return nil
 		}
-		if t.discoveryURL, err = oidcDiscoveryURL(*ext.OAuth2.IssuerURI); err != nil {
-			t.err = err
-			return t
-		}
-		t.key = discoveryKey{issuerURI: *ext.OAuth2.IssuerURI, tlsDigest: tlsDigest(t.tls)}
-		return t
+		return &t
 	}, opts...)
 }
 
@@ -391,8 +438,8 @@ func oidcDiscoveryRequired(in *kgwv1a1.OAuth2Provider) bool {
 		(in.JWT != nil && in.JWT.JWKSURI == nil)
 }
 
-// state returns the discovered config extName builds from, registering the calling transform as
-// depending on it. A nil result means the discoverer has not seen the extension yet.
+// state returns the published discovery state of extName, registering the calling transform as
+// depending on it. A nil result means the discoverer has no target for the extension.
 func (o *oidcProviderConfigDiscoverer) state(krtctx krt.HandlerContext, extName string) *oidcDiscoveryState {
 	return krt.FetchOne(krtctx, o.states.AsCollection(), krt.FilterKey(extName))
 }
@@ -492,32 +539,29 @@ func (o *oidcProviderConfigDiscoverer) onTargets(ctx context.Context, events []k
 	var attached []discoveryTarget
 	for _, ev := range events {
 		prev, next := ev.Old, ev.New
-		if prev != nil && next != nil && prev.err == nil && next.err == nil && prev.key == next.key {
+		if prev != nil && next != nil && prev.key == next.key {
 			continue
 		}
-		if prev != nil && prev.err == nil {
+		if prev != nil {
 			o.detachLocked(prev.ext, prev.key)
 		}
-		switch {
-		case next == nil:
+		if next == nil {
 			o.states.DeleteObject(prev.ext)
-		case next.err != nil:
-			o.states.ConditionalUpdateObject(oidcDiscoveryState{ext: next.ext, err: next.err})
-		default:
-			e := o.entries[next.key]
-			if e == nil {
-				e = &discoveryEntry{discoveryURL: next.discoveryURL, tls: next.tls, exts: map[string]string{}}
-				o.entries[next.key] = e
-				o.enqueueLocked(next.key, e)
-			}
-			e.exts[next.ext] = next.namespace
-			attached = append(attached, *next)
+			continue
 		}
+		e := o.entries[next.key]
+		if e == nil {
+			e = &discoveryEntry{discoveryURL: next.discoveryURL, tls: next.tls, exts: map[string]string{}}
+			o.entries[next.key] = e
+			o.enqueueLocked(next.key, e)
+		}
+		e.exts[next.ext] = next.namespace
+		attached = append(attached, *next)
 	}
 	o.dispatchLocked(ctx)
 	for _, t := range attached {
 		if e := o.entries[t.key]; e != nil {
-			o.publishLocked(t.ext, e)
+			o.publishLocked(t.ext, t.key, e)
 		}
 	}
 }
@@ -547,20 +591,14 @@ func (o *oidcProviderConfigDiscoverer) detachLocked(ext string, key discoveryKey
 	o.clients.drop(key.tlsDigest)
 }
 
-// publishLocked publishes the state ext builds from now that it reads e. Until e has a first
-// outcome, an extension keeps the config it was last discovered with, from the issuer it named
-// before: re-pointing a working extension at another issuer must not reject every TrafficPolicy
-// using it for the length of a round trip to the new provider. An extension with no such
-// config gets a pending error saying what it waits for.
-func (o *oidcProviderConfigDiscoverer) publishLocked(ext string, e *discoveryEntry) {
+// publishLocked publishes the state of ext, which reads e at key: its outcome, or until there is
+// one, a pending error saying what it waits for.
+func (o *oidcProviderConfigDiscoverer) publishLocked(ext string, key discoveryKey, e *discoveryEntry) {
 	if e.settled() {
-		o.states.ConditionalUpdateObject(oidcDiscoveryState{ext: ext, cfg: e.cfg, err: e.err})
+		o.states.ConditionalUpdateObject(oidcDiscoveryState{ext: ext, key: key, cfg: e.cfg, err: e.err})
 		return
 	}
-	if cur := o.states.GetKey(ext); cur != nil && cur.cfg != nil {
-		return
-	}
-	o.states.ConditionalUpdateObject(oidcDiscoveryState{ext: ext, err: o.pendingErrLocked(e)})
+	o.states.ConditionalUpdateObject(oidcDiscoveryState{ext: ext, key: key, err: o.pendingErrLocked(e)})
 }
 
 func (o *oidcProviderConfigDiscoverer) pendingErrLocked(e *discoveryEntry) error {
@@ -624,6 +662,16 @@ func (o *oidcProviderConfigDiscoverer) dispatchLocked(ctx context.Context) {
 }
 
 func (o *oidcProviderConfigDiscoverer) startLocked(parent context.Context, key discoveryKey, e *discoveryEntry, namespace string) {
+	// Take the client while the entry holds it, so that dropping the entry releases it: a
+	// discovery running past the drop must not create it again.
+	client, err := o.clients.get(key.tlsDigest, e.tls)
+	if err != nil {
+		// A CA bundle that does not parse is a user error on the attached policy, so it is
+		// cached and reported like an unreachable provider rather than retried in a loop.
+		e.queued = false
+		o.recordLocked(key, e, nil, err)
+		return
+	}
 	// A refresh can afford a longer budget than a first discovery: the cached outcome keeps
 	// being served meanwhile.
 	timeout := o.firstDiscoveryTimeout
@@ -636,12 +684,12 @@ func (o *oidcProviderConfigDiscoverer) startLocked(parent context.Context, key d
 	e.flight = flight
 	o.inFlight++
 	o.inFlightByNamespace[namespace]++
-	go o.runFlight(parent, ctx, key, e.discoveryURL, e.tls, flight)
+	go o.runFlight(parent, ctx, key, client, e.discoveryURL, flight)
 
 	if !e.settled() {
 		// Its waiting extensions now wait for the discovery rather than for a slot.
 		for ext := range e.exts {
-			o.publishLocked(ext, e)
+			o.publishLocked(ext, key, e)
 		}
 	}
 }
@@ -652,12 +700,12 @@ func (o *oidcProviderConfigDiscoverer) startLocked(parent context.Context, key d
 func (o *oidcProviderConfigDiscoverer) runFlight(
 	parent, ctx context.Context,
 	key discoveryKey,
+	client *http.Client,
 	discoveryURL string,
-	tlsValidation *ir.UpstreamTLSValidation,
 	flight *discoveryFlight,
 ) {
 	defer flight.cancel()
-	cfg, err := o.discover(ctx, discoveryURL, key.tlsDigest, tlsValidation)
+	cfg, err := o.discover(ctx, client, discoveryURL)
 
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -702,7 +750,7 @@ func (o *oidcProviderConfigDiscoverer) recordLocked(key discoveryKey, e *discove
 	}
 	e.oidcDiscoveryResult = next
 	for ext := range e.exts {
-		o.publishLocked(ext, e)
+		o.publishLocked(ext, key, e)
 	}
 }
 
@@ -796,28 +844,20 @@ func redactURL(rawURL string) string {
 	return u.Redacted()
 }
 
-// discover fetches the provider configuration, validating the issuer with tlsValidation.
-// digest identifies that trust configuration, and is what the memoized client is keyed by.
+// discover fetches the provider configuration at discoveryURL with client.
 func (o *oidcProviderConfigDiscoverer) discover(
 	ctx context.Context,
+	client *http.Client,
 	discoveryURL string,
-	digest string,
-	tlsValidation *ir.UpstreamTLSValidation,
 ) (*oidcProviderConfig, error) {
-	// A CA bundle that does not parse is a user error on the attached policy, so let it be
-	// cached and reported like an unreachable provider rather than retried in a loop.
-	client, err := o.clients.get(digest, tlsValidation)
-	if err != nil {
-		return nil, err
-	}
-
 	// Name the URL in the errors built below: they end up in the status of every TrafficPolicy
 	// that references the GatewayExtension. Errors from client.Do already name it, with the
 	// password masked.
 	redactedURL := redactURL(discoveryURL)
 	cfg := &oidcProviderConfig{}
-	err = retry.Do(func() error {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, discoveryURL, nil)
+	err := retry.Do(func() error {
+		requestCtx := context.WithValue(ctx, discoveryRequestContextKey{}, ctx)
+		req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, discoveryURL, nil)
 		if err != nil {
 			return fmt.Errorf("failed to create request: %w", err)
 		}
@@ -839,6 +879,10 @@ func (o *oidcProviderConfigDiscoverer) discover(
 		case http.StatusOK:
 			if err := json.NewDecoder(resp.Body).Decode(&cfg); err != nil {
 				return retry.Unrecoverable(fmt.Errorf("error decoding OpenID provider config at %s: %w", redactedURL, err))
+			}
+			// A JSON null decodes without error, into a nil config.
+			if cfg == nil {
+				return retry.Unrecoverable(fmt.Errorf("empty OpenID provider config at %s", redactedURL))
 			}
 
 		default:

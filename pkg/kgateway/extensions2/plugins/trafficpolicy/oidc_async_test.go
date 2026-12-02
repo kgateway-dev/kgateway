@@ -61,8 +61,14 @@ func newSilentHost(t *testing.T) *silentHost {
 			conns = append(conns, conn)
 			h.mu.Unlock()
 			go func() {
-				// Returns once the client gives up and closes its end.
-				_, _ = conn.Read(make([]byte, 1<<16))
+				// Drain until the client gives up and closes its end: the first read returns
+				// as soon as its ClientHello arrives, while it still holds the connection.
+				buf := make([]byte, 1<<16)
+				for {
+					if _, err := conn.Read(buf); err != nil {
+						break
+					}
+				}
 				h.mu.Lock()
 				h.open--
 				h.mu.Unlock()
@@ -228,15 +234,17 @@ func newOIDCHarness(t *testing.T, configure func(*oidcProviderConfigDiscoverer),
 		ctx, krtutil.NewKrtOptions(ctx.Done(), nil), fakeClient, wellknown.DefaultGatewayControllerName, settings,
 	)
 	require.NoError(t, err)
-	commoncol.InitPlugins(ctx, k8splugin.NewPlugin(ctx, commoncol), settings)
 
-	discoverer := newOIDCProviderConfigDiscoverer(newOIDCDiscoveryTargets(commoncol.GatewayExtensions, commoncol.BackendIndex))
+	// Built and started before InitPlugins, as the plugin is in production: BackendIndex is
+	// only set by InitPlugins.
+	discoverer := newOIDCProviderConfigDiscoverer(newOIDCDiscoveryTargets(commoncol))
 	discoverer.cacheRefreshInterval = time.Hour
 	discoverer.failureRetryInterval = time.Hour
 	if configure != nil {
 		configure(discoverer)
 	}
 	go discoverer.run(ctx)
+	commoncol.InitPlugins(ctx, k8splugin.NewPlugin(ctx, commoncol), settings)
 
 	extensions := krt.NewCollection(commoncol.GatewayExtensions, gatewayExtensionBuilder(commoncol, discoverer))
 	fakeClient.RunAndWait(ctx.Done())
@@ -442,6 +450,7 @@ func TestOIDCDiscoveryDropsPrunedFirstDiscovery(t *testing.T) {
 		return o.inFlight == 0 && len(o.entries) == 0
 	}, 5*time.Second, 5*time.Millisecond, "the dropped entry's discovery should be cancelled")
 	r.Nil(o.stateOf(testExtensionSource))
+	r.False(o.hasClient(key.tlsDigest), "a cancelled discovery should not keep its entry's client alive")
 
 	// Dropped and re-created in one batch this time, so the first discovery is still running,
 	// cancelled, when the second one starts. Its late end must not touch the second one.
@@ -570,12 +579,12 @@ func TestOIDCDiscovererWarmUpIsBoundedAcrossIssuers(t *testing.T) {
 	r.LessOrEqual(host.peakConnections(), 2)
 }
 
-// TestOIDCPendingIssuerKeepsPreviousDocument asserts re-pointing a working OAuth2 extension at
-// another issuer keeps building it from the previous issuer's discovered document until the new
-// issuer's discovery completes, instead of rejecting every TrafficPolicy that references it
-// meanwhile; the rest of the edit takes effect at once. A new extension naming the pending issuer
-// has no document to keep, and gets the pending error.
-func TestOIDCPendingIssuerKeepsPreviousDocument(t *testing.T) {
+// TestOIDCPendingIssuerKeepsPreviousConfig asserts re-pointing a working OAuth2 extension at
+// another provider keeps its whole previous config in force until the new issuer's discovery
+// completes, instead of rejecting every TrafficPolicy that references it meanwhile, and that no
+// translation ever pairs one provider's discovered endpoints with the other's settings. A new
+// extension naming the pending issuer has nothing to keep, and gets the pending error.
+func TestOIDCPendingIssuerKeepsPreviousConfig(t *testing.T) {
 	r := require.New(t)
 	ctx := t.Context()
 
@@ -583,10 +592,28 @@ func TestOIDCPendingIssuerKeepsPreviousDocument(t *testing.T) {
 	newIssuer := newGatedIssuer(t, "https://new.example.com/token")
 	h := newOIDCHarness(t, nil, append(oauth2Namespace("default"), oauth2Extension("default", "sso", oldIssuer.URL))...)
 
+	clientID := func(out *TrafficPolicyGatewayExtensionIR) string {
+		if out == nil || out.OAuth2 == nil {
+			return ""
+		}
+		return out.OAuth2.cfg.GetConfig().GetCredentials().GetClientId()
+	}
 	require.Eventually(t, func() bool {
 		return tokenEndpointOf(h.get("default", "sso")) == "https://old.example.com/token"
 	}, 10*time.Second, 10*time.Millisecond, "extension should serve the old issuer's config")
 
+	// Record every config the extension is translated to from here on.
+	var mu sync.Mutex
+	var seen []*TrafficPolicyGatewayExtensionIR
+	h.extensions.Register(func(ev krt.Event[TrafficPolicyGatewayExtensionIR]) {
+		if ev.New != nil && ev.New.Name == "default/sso" {
+			mu.Lock()
+			defer mu.Unlock()
+			seen = append(seen, ev.New)
+		}
+	})
+
+	// Migrate to another provider: issuer and client ID change together.
 	gatewayExtensions := h.client.Kgateway().GatewayKgateway().GatewayExtensions("default")
 	current, err := gatewayExtensions.Get(ctx, "sso", metav1.GetOptions{})
 	r.NoError(err)
@@ -595,18 +622,21 @@ func TestOIDCPendingIssuerKeepsPreviousDocument(t *testing.T) {
 	_, err = gatewayExtensions.Update(ctx, current, metav1.UpdateOptions{})
 	r.NoError(err)
 
-	clientID := func(out *TrafficPolicyGatewayExtensionIR) string {
-		if out == nil || out.OAuth2 == nil {
-			return ""
-		}
-		return out.OAuth2.cfg.GetConfig().GetCredentials().GetClientId()
-	}
-	require.Eventually(t, func() bool { return clientID(h.get("default", "sso")) == "kgateway-v2" },
-		10*time.Second, 10*time.Millisecond, "the rest of the edit should take effect at once")
+	// Once the new issuer is pending, the previous config is still the one in force.
+	extName := ir.ObjectSource{
+		Group: wellknown.GatewayExtensionGVK.Group, Kind: wellknown.GatewayExtensionGVK.Kind,
+		Namespace: "default", Name: "sso",
+	}.ResourceName()
+	newKey := testKey(newIssuer.URL, nil)
+	require.Eventually(t, func() bool {
+		state := h.discoverer.states.GetKey(extName)
+		return state != nil && state.key == newKey && errors.Is(state.err, errOIDCDiscoveryPending)
+	}, 10*time.Second, 10*time.Millisecond, "the new issuer should be pending")
 	for range 20 {
 		out := h.get("default", "sso")
 		r.NoError(out.Err, "the extension should not be rejected while the new issuer is pending")
-		r.Equal("https://old.example.com/token", tokenEndpointOf(out), "the previous document should stay in use")
+		r.Equal("https://old.example.com/token", tokenEndpointOf(out), "the previous config should stay in force")
+		r.Equal("kgateway", clientID(out), "the previous config should stay in force whole")
 		time.Sleep(10 * time.Millisecond)
 	}
 
@@ -620,9 +650,18 @@ func TestOIDCPendingIssuerKeepsPreviousDocument(t *testing.T) {
 
 	newIssuer.release(0)
 	require.Eventually(t, func() bool {
-		return tokenEndpointOf(h.get("default", "sso")) == "https://new.example.com/token" &&
+		out := h.get("default", "sso")
+		return tokenEndpointOf(out) == "https://new.example.com/token" && clientID(out) == "kgateway-v2" &&
 			tokenEndpointOf(h.get("default", "fresh")) == "https://new.example.com/token"
 	}, 10*time.Second, 10*time.Millisecond, "the completed discovery should re-translate both extensions")
+
+	mu.Lock()
+	defer mu.Unlock()
+	for _, out := range seen {
+		pair := tokenEndpointOf(out) + " " + clientID(out)
+		r.Contains([]string{"https://old.example.com/token kgateway", "https://new.example.com/token kgateway-v2"}, pair,
+			"a translation should never mix one provider's endpoints with the other's settings")
+	}
 }
 
 // TestOIDCExtensionNoLongerDiscoveringReleasesEntry asserts an extension edited to spell out every

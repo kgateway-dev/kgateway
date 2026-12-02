@@ -934,3 +934,37 @@ func TestOIDCDiscoveryRequired(t *testing.T) {
 		})
 	}
 }
+
+// TestOIDCConfigDiscoveryNullDocument asserts a provider answering with a JSON null is reported
+// as a failure, and retried like one: otherwise the entry would never settle, and the extension
+// would stay pending without ever being retried.
+func TestOIDCConfigDiscoveryNullDocument(t *testing.T) {
+	r := require.New(t)
+
+	var valid atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if !valid.Load() {
+			w.Write([]byte("null"))
+			return
+		}
+		json.NewEncoder(w).Encode(oidcProviderConfig{
+			TokenEndpoint:         "https://example.com/token",
+			AuthorizationEndpoint: "https://example.com/auth",
+		})
+	}))
+	defer server.Close()
+
+	issuer := server.URL
+	o := newTestDiscoverer(t)
+
+	_, err := discoverSync(t, o, testExtensionSource, issuer, nil)
+	r.ErrorContains(err, "empty OpenID provider config at "+issuer+wellKnownOpenIDConfPath)
+
+	valid.Store(true)
+	o.expire(testKey(issuer, nil))
+	refreshSync(t, o)
+	cfg, err := discoverSync(t, o, testExtensionSource, issuer, nil)
+	r.NoError(err, "the extension should recover once the provider serves a document")
+	r.Equal("https://example.com/token", cfg.TokenEndpoint)
+}
