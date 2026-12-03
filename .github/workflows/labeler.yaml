@@ -1,4 +1,14 @@
 # This workflow parses the PR description to extract the change type and changelog for release notes.
+#
+# It uses pull_request_target because most PRs come from forks: on a fork PR,
+# pull_request gets a read-only GITHUB_TOKEN and no secrets, so it could not
+# write labels. That is safe here only because no step checks out or runs PR
+# code; the labeler reads the PR body from the event payload. Keep it that way.
+#
+# GitHub blocks pull_request_target on public repositories unless an Actions
+# event policy allows it (Settings > Actions > Policies). Without that policy
+# every run ends in "startup_failure" with no jobs. The policy must allow both
+# pull_request_target and merge_group for this file. See README.md.
 name: Labeler
 on:
   pull_request_target:
@@ -24,8 +34,6 @@ jobs:
           echo "Skipping check in merge queue"
           exit 0
 
-      - if: github.event_name != 'merge_group'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Sync /kind labels & enforce changelog fields
         if: github.event_name != 'merge_group'
         uses: kgateway-dev/pr-kind-labeler@7df01fd3b367aa68271aad255db94693e8f63f68 # main (2026-06-24)
