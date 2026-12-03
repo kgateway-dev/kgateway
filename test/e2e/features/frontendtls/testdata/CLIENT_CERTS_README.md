@@ -37,10 +37,14 @@ These certificates are signed by the CA certificates in `certs/ca1/ca-cert-confi
 
 ## Certificate Generation
 
+The CA certificates and the client certificates they sign use a 100-year validity (`-days 36500`) so the
+fixtures do not expire under CI. Re-signing the port 8443 or 9443 client certificate changes its SHA256
+fingerprint, so update the `verify-certificate-hash` values in `gw.yaml` and the hashes listed below.
+
 ### Step 1: Generate CA Certificate and Key
 ```bash
 openssl genrsa -out ca-key.pem 2048
-openssl req -new -x509 -days 365 -key ca-key.pem -out ca-cert.pem \
+openssl req -new -x509 -days 36500 -key ca-key.pem -out ca-cert.pem \
   -subj "/CN=Test CA/O=Test Org"
 ```
 
@@ -49,7 +53,7 @@ openssl req -new -x509 -days 365 -key ca-key.pem -out ca-cert.pem \
 openssl genrsa -out client-8443.key 2048
 openssl req -new -key client-8443.key -out client-8443.csr \
   -subj "/C=US/ST=California/L=San Francisco/O=Client Inc./CN=client.example.com"
-openssl x509 -req -days 3650 -in client-8443.csr -CA ca-cert.pem -CAkey ca-key.pem \
+openssl x509 -req -days 36500 -in client-8443.csr -CA ca-cert.pem -CAkey ca-key.pem \
   -CAcreateserial -out client-8443.crt
 ```
 
@@ -58,7 +62,7 @@ openssl x509 -req -days 3650 -in client-8443.csr -CA ca-cert.pem -CAkey ca-key.p
 openssl genrsa -out client-9443.key 2048
 openssl req -new -key client-9443.key -out client-9443.csr \
   -subj "/C=US/ST=California/L=San Francisco/O=Client Inc./CN=client-alt.example.com"
-openssl x509 -req -days 3650 -in client-9443.csr -CA ca-cert.pem -CAkey ca-key.pem \
+openssl x509 -req -days 36500 -in client-9443.csr -CA ca-cert.pem -CAkey ca-key.pem \
   -CAcreateserial -out client-9443.crt
 ```
 
@@ -67,7 +71,7 @@ openssl x509 -req -days 3650 -in client-9443.csr -CA ca-cert.pem -CAkey ca-key.p
 openssl genrsa -out client-frontend.key 2048
 openssl req -new -key client-frontend.key -out client-frontend.csr \
   -subj "/CN=client.example.com/O=Test Org"
-openssl x509 -req -days 3650 -in client-frontend.csr -CA ca-cert.pem -CAkey ca-key.pem \
+openssl x509 -req -days 36500 -in client-frontend.csr -CA ca-cert.pem -CAkey ca-key.pem \
   -CAcreateserial -out client-frontend.crt
 # Base64 encode and update certs/ca1/client-cert-secret.yaml:
 base64 -i client-frontend.crt | tr -d '\n'
@@ -78,7 +82,7 @@ base64 -i client-frontend.key | tr -d '\n'
 ```bash
 # Generate second CA certificate and key
 openssl genrsa -out ca2-key.pem 2048
-openssl req -new -x509 -days 365 -key ca2-key.pem -out ca2-cert.pem \
+openssl req -new -x509 -days 36500 -key ca2-key.pem -out ca2-cert.pem \
   -subj "/CN=Test CA 2/O=Test Org"
 # Base64 encode and update certs/ca2/ca-cert-2-configmap.yaml:
 base64 -i ca2-cert.pem | tr -d '\n'
@@ -90,7 +94,7 @@ base64 -i ca2-cert.pem | tr -d '\n'
 openssl genrsa -out client2-key.pem 2048
 openssl req -new -key client2-key.pem -out client2.csr \
   -subj "/CN=client2.example.com/O=Test Org"
-openssl x509 -req -days 3650 -in client2.csr -CA ca2-cert.pem -CAkey ca2-key.pem \
+openssl x509 -req -days 36500 -in client2.csr -CA ca2-cert.pem -CAkey ca2-key.pem \
   -CAcreateserial -out client2-cert.pem
 # Base64 encode and update certs/ca2/client-cert-2-secret.yaml:
 base64 -i client2-cert.pem | tr -d '\n'
@@ -112,8 +116,8 @@ openssl x509 -in client-9443.crt -noout -fingerprint -sha256 | cut -d= -f2 | \
 ```
 
 **Calculated hashes:**
-- **Port 8443 cert**: `59:CF:81:16:72:71:C7:17:23:4E:CE:4F:F9:B9:68:B5:B0:40:2A:00:BB:14:64:E0:42:B9:AD:DA:61:C7:03:F0`
-- **Port 9443 cert**: `E8:44:3B:AA:87:7C:DD:71:31:59:02:77:A4:2F:20:C6:B6:F5:7B:02:29:07:E0:F7:8C:21:DE:41:5B:28:CF:BB`
+- **Port 8443 cert**: `E4:A2:A4:F3:A5:3B:30:74:61:59:28:11:F1:E2:6A:3F:49:7B:8A:F7:BC:F8:0C:26:09:18:D8:8F:8B:D5:50:E8`
+- **Port 9443 cert**: `F3:9B:35:25:7B:C2:94:AF:E1:00:F8:3D:5C:2E:42:98:C9:0A:80:76:A4:1C:2B:C9:DC:B8:C1:FD:AC:89:55:E2`
 
 ## Usage in Tests
 
