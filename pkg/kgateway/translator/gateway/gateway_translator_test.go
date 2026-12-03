@@ -17,6 +17,9 @@ import (
 	envoytlsv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/tls/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"istio.io/istio/pkg/kube/kclient"
+	"istio.io/istio/pkg/kube/krt"
+	corev1 "k8s.io/api/core/v1"
 	apiserverschema "k8s.io/apiextensions-apiserver/pkg/apiserver/schema"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -29,7 +32,11 @@ import (
 	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/request_id/uuid/v3"
 
 	apisettings "github.com/kgateway-dev/kgateway/v2/api/settings"
+	"github.com/kgateway-dev/kgateway/v2/pkg/apiclient"
 	backendplugin "github.com/kgateway-dev/kgateway/v2/pkg/kgateway/extensions2/plugins/backend"
+	"github.com/kgateway-dev/kgateway/v2/pkg/krtcollections"
+	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/collections"
+	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
 	"github.com/kgateway-dev/kgateway/v2/pkg/utils/fsutils"
 	"github.com/kgateway-dev/kgateway/v2/pkg/version"
 	"github.com/kgateway-dev/kgateway/v2/test/testutils"
@@ -4415,6 +4422,48 @@ func requireGatewayClientCertificateCommonName(t *testing.T, cluster *envoyclust
 	certificate, err := x509.ParseCertificate(block.Bytes)
 	require.NoError(t, err)
 	return certificate.Subject.CommonName
+}
+
+// The listener buffer limit shows that the hook's Gateway transform read the fixture Service.
+func TestCommonCollectionsOptions(t *testing.T) {
+	const (
+		bufferLimit           = uint32(4096)
+		globalPolicyNamespace = "policies"
+	)
+
+	options := func(ctx context.Context, client apiclient.Client, settings apisettings.Settings) []collections.Option {
+		require.Equal(t, globalPolicyNamespace, settings.GlobalPolicyNamespace)
+		services := krt.WrapClient(
+			kclient.NewFiltered[*corev1.Service](client, kclient.Filter{ObjectFilter: client.ObjectFilter()}),
+			krt.WithStop(ctx.Done()),
+		)
+		return []collections.Option{collections.WithGatewayForEnvoyTransformationFunc(
+			func(config *krtcollections.GatewayIndexConfig) func(krt.HandlerContext, *gwv1.Gateway) *ir.Gateway {
+				transform := krtcollections.GatewaysForEnvoyTransformationFunc(config)
+				return func(kctx krt.HandlerContext, gw *gwv1.Gateway) *ir.Gateway {
+					gwIR := transform(kctx, gw)
+					if gwIR != nil && krt.FetchOne(kctx, services, krt.FilterKey("default/example-svc")) != nil {
+						gwIR.PerConnectionBufferLimitBytes = new(bufferLimit)
+					}
+					return gwIR
+				}
+			},
+		)}
+	}
+
+	results, err := translatortest.TestCase{
+		InputFiles: []string{filepath.Join(fsutils.MustGetThisDir(), "testutils/inputs/http-routing/basic.yaml")},
+	}.Run(t, t.Context(), translatortest.NewScheme(nil), translatortest.ExtraConfig{CommonCollectionsOptionsFn: options},
+		func(s *apisettings.Settings) { s.GlobalPolicyNamespace = globalPolicyNamespace })
+	require.NoError(t, err)
+
+	gwNN := types.NamespacedName{Namespace: "default", Name: "example-gateway"}
+	require.Contains(t, results, gwNN)
+	listeners := results[gwNN].Proxy.Listeners
+	require.NotEmpty(t, listeners)
+	for _, listener := range listeners {
+		require.Equal(t, bufferLimit, listener.GetPerConnectionBufferLimitBytes().GetValue(), listener.GetName())
+	}
 }
 
 func TestValidation(t *testing.T) {
