@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -342,27 +343,7 @@ func buildOAuth2ProviderConfig(
 		cfg.Config.Credentials.CookieDomain = *in.Cookies.Domain
 	}
 
-	if in.Cookies != nil && in.Cookies.SameSite != nil {
-		config := &envoyoauth2v3.CookieConfig{}
-		switch *in.Cookies.SameSite {
-		case kgwv1a1.OAuth2CookieSameSiteLax:
-			config.SameSite = envoyoauth2v3.CookieConfig_LAX
-		case kgwv1a1.OAuth2CookieSameSiteStrict:
-			config.SameSite = envoyoauth2v3.CookieConfig_STRICT
-		case kgwv1a1.OAuth2CookieSameSiteNone:
-			config.SameSite = envoyoauth2v3.CookieConfig_NONE
-		}
-
-		cfg.Config.CookieConfigs = &envoyoauth2v3.CookieConfigs{
-			BearerTokenCookieConfig:  config,
-			IdTokenCookieConfig:      config,
-			OauthHmacCookieConfig:    config,
-			OauthExpiresCookieConfig: config,
-			RefreshTokenCookieConfig: config,
-			OauthNonceCookieConfig:   config,
-			CodeVerifierCookieConfig: config,
-		}
-	}
+	cfg.Config.CookieConfigs = buildOAuth2CookieConfigs(in.Cookies, redirectPath)
 
 	if in.Cookies != nil {
 		cfg.Config.DisableAccessTokenSetCookie = ptr.Deref(in.Cookies.DisableAccessTokenSetCookie, false)
@@ -512,6 +493,62 @@ func oauthClientSecretName(name, namespace string) string {
 
 func oauthHMACSecretName(name, namespace string) string {
 	return fmt.Sprintf("oauth2/hmac_secret/%s/%s", namespace, name)
+}
+
+// cookiePathPattern mirrors the validation Envoy applies to CookieConfig.path. It is
+// stricter than a URL path ("," and ";" are rejected), so a path that does not match
+// is left unset instead of failing xDS validation for the whole listener.
+var cookiePathPattern = regexp.MustCompile(`^$|^/[^\x00-\x1f\x7f ",;<>\\]*$`)
+
+// buildOAuth2CookieConfigs scopes the per-flow nonce (CSRF) and PKCE code verifier cookies
+// to the redirect path. Envoy only reads them on the callback, and it deletes only the pair
+// of the flow that completes, so cookies of abandoned flows would otherwise be sent on every
+// request until they expire and can overflow request header limits.
+func buildOAuth2CookieConfigs(cookies *kgwv1a1.OAuth2CookieConfig, redirectPath string) *envoyoauth2v3.CookieConfigs {
+	sameSite := envoyoauth2v3.CookieConfig_DISABLED
+	if cookies != nil && cookies.SameSite != nil {
+		switch *cookies.SameSite {
+		case kgwv1a1.OAuth2CookieSameSiteLax:
+			sameSite = envoyoauth2v3.CookieConfig_LAX
+		case kgwv1a1.OAuth2CookieSameSiteStrict:
+			sameSite = envoyoauth2v3.CookieConfig_STRICT
+		case kgwv1a1.OAuth2CookieSameSiteNone:
+			sameSite = envoyoauth2v3.CookieConfig_NONE
+		}
+	}
+
+	flowCookiePath := oauth2FlowCookiePath(redirectPath)
+	if sameSite == envoyoauth2v3.CookieConfig_DISABLED && flowCookiePath == "" {
+		return nil
+	}
+
+	cfg := &envoyoauth2v3.CookieConfigs{
+		OauthNonceCookieConfig:   newOAuth2CookieConfig(sameSite, flowCookiePath),
+		CodeVerifierCookieConfig: newOAuth2CookieConfig(sameSite, flowCookiePath),
+	}
+	if sameSite != envoyoauth2v3.CookieConfig_DISABLED {
+		cfg.BearerTokenCookieConfig = newOAuth2CookieConfig(sameSite, "")
+		cfg.IdTokenCookieConfig = newOAuth2CookieConfig(sameSite, "")
+		cfg.OauthHmacCookieConfig = newOAuth2CookieConfig(sameSite, "")
+		cfg.OauthExpiresCookieConfig = newOAuth2CookieConfig(sameSite, "")
+		cfg.RefreshTokenCookieConfig = newOAuth2CookieConfig(sameSite, "")
+	}
+	return cfg
+}
+
+func newOAuth2CookieConfig(sameSite envoyoauth2v3.CookieConfig_SameSite, path string) *envoyoauth2v3.CookieConfig {
+	return &envoyoauth2v3.CookieConfig{SameSite: sameSite, Path: path}
+}
+
+// oauth2FlowCookiePath returns the cookie path for the nonce and code verifier cookies,
+// or "" (Envoy's default "/") when the redirect path cannot be used as a cookie path.
+func oauth2FlowCookiePath(redirectPath string) string {
+	path, _, _ := strings.Cut(redirectPath, "?")
+	path, _, _ = strings.Cut(path, "#")
+	if strings.Contains(path, "%") || !cookiePathPattern.MatchString(path) {
+		return ""
+	}
+	return path
 }
 
 func parseRedirectPath(redirectURI string) (string, error) {
