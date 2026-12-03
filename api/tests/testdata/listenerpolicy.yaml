@@ -130,3 +130,69 @@ spec:
           retryPolicy:
             retryBackOff:
               baseInterval: 0s
+---
+# ListenerPolicy: valid tracing operation and upstreamOperation format strings
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: listener-policy-tracing-operation-valid
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: test-gateway
+  default:
+    httpSettings:
+      tracing:
+        provider:
+          openTelemetry:
+            grpcService:
+              backendRef:
+                name: otel-collector
+                port: 4317
+        operation: "%REQ(:METHOD)% %REQ(:AUTHORITY)%"
+        upstreamOperation: "upstream %UPSTREAM_CLUSTER%"
+---
+# ListenerPolicy: invalid tracing operation - empty string
+_err: spec.default.httpSettings.tracing.operation in body should be at least 1 chars long
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: listener-policy-tracing-operation-empty
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: test-gateway
+  default:
+    httpSettings:
+      tracing:
+        provider:
+          openTelemetry:
+            grpcService:
+              backendRef:
+                name: otel-collector
+                port: 4317
+        operation: ""
+---
+# ListenerPolicy: invalid tracing upstreamOperation - empty string
+_err: spec.default.httpSettings.tracing.upstreamOperation in body should be at least 1 chars long
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: listener-policy-tracing-upstream-operation-empty
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: test-gateway
+  default:
+    httpSettings:
+      tracing:
+        provider:
+          openTelemetry:
+            grpcService:
+              backendRef:
+                name: otel-collector
+                port: 4317
+        upstreamOperation: ""

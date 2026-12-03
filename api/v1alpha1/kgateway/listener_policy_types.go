@@ -972,6 +972,27 @@ type Tracing struct {
 	// Link to envoy docs for more info
 	// +optional
 	SpawnUpstreamSpan *bool `json:"spawnUpstreamSpan,omitempty"`
+
+	// Operation is the operation name of the downstream span.
+	// It is an Envoy format string, so command operators such as
+	// `%REQ(:AUTHORITY)%` may be used; unknown operators are replaced with an empty string.
+	// When set, this takes precedence over the route decorator and the
+	// `x-envoy-decorator-operation` header.
+	// Ref: https://www.envoyproxy.io/docs/envoy/latest/configuration/observability/access_log/usage#command-operators
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=2048
+	Operation *string `json:"operation,omitempty"`
+
+	// UpstreamOperation is the operation name of the upstream span.
+	// It is an Envoy format string, so command operators such as
+	// `%REQ(:AUTHORITY)%` may be used; unknown operators are replaced with an empty string.
+	// It only takes effect when spawnUpstreamSpan is true.
+	// Ref: https://www.envoyproxy.io/docs/envoy/latest/configuration/observability/access_log/usage#command-operators
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=2048
+	UpstreamOperation *string `json:"upstreamOperation,omitempty"`
 }
 
 // Describes attributes for the active span.
