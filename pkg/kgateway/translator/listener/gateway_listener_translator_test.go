@@ -1219,6 +1219,146 @@ var _ = Describe("Translator TCPRoute Listener", func() {
 					haveChain("default.other-tcp-route", "other.example.com"),
 				))
 			})
+
+			It("should accept the oldest route and reject conflicting routes with the same SNI domains", func() {
+				By("Creating routes that all resolve to the listener's hostname, with different CreationTimestamps")
+				olderRoute := tcpRoute("older-tcp-route")
+				olderRoute.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Hour))
+				olderRoute.Spec = gwv1a2.TCPRouteSpec{
+					CommonRouteSpec: gwv1.CommonRouteSpec{ParentRefs: parentRefs},
+					Rules:           []gwv1a2.TCPRouteRule{{BackendRefs: backendRefs}},
+				}
+
+				newerRoute := tcpRoute("newer-tcp-route")
+				newerRoute.CreationTimestamp = metav1.Now()
+				newerRoute.Spec = *olderRoute.Spec.DeepCopy()
+
+				newerTLSRoute := tlsRoute("newer-tls-route")
+				newerTLSRoute.CreationTimestamp = metav1.Now()
+				newerTLSRoute.Spec = gwv1a2.TLSRouteSpec{
+					CommonRouteSpec: gwv1.CommonRouteSpec{ParentRefs: parentRefs},
+					Rules:           []gwv1a2.TLSRouteRule{{BackendRefs: backendRefs}},
+				}
+
+				// newer first, to prove ordering is by timestamp not slice order.
+				routes := []*query.RouteInfo{
+					{Object: tlsToIr(newerTLSRoute), ParentRef: parentRefs[0], HostnameOverrides: []string{"example.com"}},
+					{Object: tcpToIr(newerRoute), ParentRef: parentRefs[0]},
+					{Object: tcpToIr(olderRoute), ParentRef: parentRefs[0]},
+				}
+
+				rm := reports.NewReportMap()
+				statusReporter = reports.NewReporter(&rm)
+				ml.AppendTlsListener(lisToIr(gwListener), routes, statusReporter.Gateway(gateway).Listener(&gwListener))
+				translatedListener := ml.Listeners[0].TranslateListener(krt.TestingDummyContext{}, ctx, queries, statusReporter)
+
+				By("Validating that the routes share one filter chain, which the oldest route wins")
+				Expect(translatedListener.TcpFilterChain).To(HaveLen(1))
+				Expect(translatedListener.TcpFilterChain[0].FilterChainName).To(ContainSubstring(olderRoute.Name))
+				Expect(translatedListener.TcpFilterChain[0].FilterChainCommon.Matcher.SniDomains).To(Equal([]string{"example.com"}))
+
+				findProgrammed := func(conds []metav1.Condition) *metav1.Condition {
+					for i := range conds {
+						if conds[i].Type == conditions.KgatewayConditionProgrammed {
+							return &conds[i]
+						}
+					}
+					return nil
+				}
+
+				By("Validating that the older TCPRoute is Programmed and the newer routes are rejected")
+				olderStatus := rm.BuildRouteStatus(ctx, olderRoute, wellknown.DefaultGatewayControllerName)
+				Expect(olderStatus).NotTo(BeNil())
+				Expect(olderStatus.Parents).To(HaveLen(1))
+				olderProgrammed := findProgrammed(olderStatus.Parents[0].Conditions)
+				Expect(olderProgrammed).NotTo(BeNil(), "Expected Programmed condition on older route")
+				Expect(olderProgrammed.Status).To(Equal(metav1.ConditionTrue))
+
+				newerStatus := rm.BuildRouteStatus(ctx, newerRoute, wellknown.DefaultGatewayControllerName)
+				Expect(newerStatus).NotTo(BeNil())
+				Expect(newerStatus.Parents).To(HaveLen(1))
+				newerProgrammed := findProgrammed(newerStatus.Parents[0].Conditions)
+				Expect(newerProgrammed).NotTo(BeNil(), "Expected Programmed condition on newer TCPRoute")
+				Expect(newerProgrammed.Status).To(Equal(metav1.ConditionFalse))
+				Expect(newerProgrammed.Reason).To(Equal("Conflicted"))
+
+				newerTLSStatus := rm.BuildRouteStatus(ctx, newerTLSRoute, wellknown.DefaultGatewayControllerName)
+				Expect(newerTLSStatus).NotTo(BeNil())
+				Expect(newerTLSStatus.Parents).To(HaveLen(1))
+				newerTLSProgrammed := findProgrammed(newerTLSStatus.Parents[0].Conditions)
+				Expect(newerTLSProgrammed).NotTo(BeNil(), "Expected Programmed condition on newer TLSRoute")
+				Expect(newerTLSProgrammed.Status).To(Equal(metav1.ConditionFalse))
+				Expect(newerTLSProgrammed.Reason).To(Equal("Conflicted"))
+			})
+
+			It("should keep only the oldest of two TCPRoutes on a TLS listener with a hostname", func() {
+				olderRoute := tcpRoute("older-tcp-route")
+				olderRoute.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Hour))
+				olderRoute.Spec = gwv1a2.TCPRouteSpec{
+					CommonRouteSpec: gwv1.CommonRouteSpec{ParentRefs: parentRefs},
+					Rules:           []gwv1a2.TCPRouteRule{{BackendRefs: backendRefs}},
+				}
+				newerRoute := tcpRoute("newer-tcp-route")
+				newerRoute.CreationTimestamp = metav1.Now()
+				newerRoute.Spec = *olderRoute.Spec.DeepCopy()
+
+				rm := reports.NewReportMap()
+				statusReporter = reports.NewReporter(&rm)
+				ml.AppendTlsListener(lisToIr(gwListener), []*query.RouteInfo{
+					{Object: tcpToIr(newerRoute), ParentRef: parentRefs[0]},
+					{Object: tcpToIr(olderRoute), ParentRef: parentRefs[0]},
+				}, statusReporter.Gateway(gateway).Listener(&gwListener))
+				translatedListener := ml.Listeners[0].TranslateListener(krt.TestingDummyContext{}, ctx, queries, statusReporter)
+
+				Expect(translatedListener.TcpFilterChain).To(HaveLen(1), "identical matchers would make Envoy reject the listener")
+				Expect(translatedListener.TcpFilterChain[0].FilterChainName).To(ContainSubstring(olderRoute.Name))
+				Expect(translatedListener.TcpFilterChain[0].Matcher.SniDomains).To(Equal([]string{"example.com"}))
+
+				newerStatus := rm.BuildRouteStatus(ctx, newerRoute, wellknown.DefaultGatewayControllerName)
+				Expect(newerStatus).NotTo(BeNil())
+				Expect(newerStatus.Parents).To(HaveLen(1))
+				Expect(newerStatus.Parents[0].Conditions).To(ContainElement(SatisfyAll(
+					HaveField("Type", conditions.KgatewayConditionProgrammed),
+					HaveField("Status", metav1.ConditionFalse),
+					HaveField("Reason", "Conflicted"),
+				)))
+			})
+
+			It("should keep an older TLSRoute without hostnames over a TCPRoute on the same TLS listener", func() {
+				olderTLSRoute := tlsRoute("older-tls-route")
+				olderTLSRoute.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Hour))
+				olderTLSRoute.Spec = gwv1a2.TLSRouteSpec{
+					CommonRouteSpec: gwv1.CommonRouteSpec{ParentRefs: parentRefs},
+					Rules:           []gwv1a2.TLSRouteRule{{BackendRefs: backendRefs}},
+				}
+				newerRoute := tcpRoute("newer-tcp-route")
+				newerRoute.CreationTimestamp = metav1.Now()
+				newerRoute.Spec = gwv1a2.TCPRouteSpec{
+					CommonRouteSpec: gwv1.CommonRouteSpec{ParentRefs: parentRefs},
+					Rules:           []gwv1a2.TCPRouteRule{{BackendRefs: backendRefs}},
+				}
+
+				rm := reports.NewReportMap()
+				statusReporter = reports.NewReporter(&rm)
+				ml.AppendTlsListener(lisToIr(gwListener), []*query.RouteInfo{
+					{Object: tcpToIr(newerRoute), ParentRef: parentRefs[0]},
+					{Object: tlsToIr(olderTLSRoute), ParentRef: parentRefs[0]},
+				}, statusReporter.Gateway(gateway).Listener(&gwListener))
+				translatedListener := ml.Listeners[0].TranslateListener(krt.TestingDummyContext{}, ctx, queries, statusReporter)
+
+				Expect(translatedListener.TcpFilterChain).To(HaveLen(1), "identical matchers would make Envoy reject the listener")
+				Expect(translatedListener.TcpFilterChain[0].FilterChainName).To(ContainSubstring(olderTLSRoute.Name))
+				Expect(translatedListener.TcpFilterChain[0].Matcher.SniDomains).To(Equal([]string{"example.com"}))
+
+				newerStatus := rm.BuildRouteStatus(ctx, newerRoute, wellknown.DefaultGatewayControllerName)
+				Expect(newerStatus).NotTo(BeNil())
+				Expect(newerStatus.Parents).To(HaveLen(1))
+				Expect(newerStatus.Parents[0].Conditions).To(ContainElement(SatisfyAll(
+					HaveField("Type", conditions.KgatewayConditionProgrammed),
+					HaveField("Status", metav1.ConditionFalse),
+					HaveField("Reason", "Conflicted"),
+				)))
+			})
 		})
 	})
 })

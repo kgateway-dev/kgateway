@@ -368,12 +368,13 @@ func (ml *MergedListener) TranslateListener(
 	}
 
 	// Translate TCP listeners (if any exist)
-	var matchedTcpListeners []ir.TcpIR
+	var translatedTcpChains []translatedTcpFilterChain
 	for _, tfc := range ml.TcpFilterChains {
 		if tcpListener := tfc.translateTcpFilterChain(kctx, ctx, queries, ml.name, reporter, &ml.gateway); tcpListener != nil {
-			matchedTcpListeners = append(matchedTcpListeners, *tcpListener)
+			translatedTcpChains = append(translatedTcpChains, translatedTcpFilterChain{chain: tfc, ir: *tcpListener})
 		}
 	}
+	matchedTcpListeners := dropConflictingTcpFilterChains(translatedTcpChains, reporter)
 
 	// Only report errors if ALL TCP filter chains failed (port is not programmed)
 	if len(ml.TcpFilterChains) > 0 && len(matchedTcpListeners) == 0 {
@@ -615,6 +616,57 @@ func (tc *tcpFilterChain) translateTcpFilterChain(
 	default:
 		return nil
 	}
+}
+
+// compareRoutePrecedence orders routes by creation timestamp, then namespace/name, so the oldest
+// route has precedence.
+func compareRoutePrecedence(a, b *query.RouteInfo) int {
+	ao, bo := a.Object.GetSourceObject(), b.Object.GetSourceObject()
+	if c := ao.GetCreationTimestamp().Compare(bo.GetCreationTimestamp().Time); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(ao.GetNamespace(), bo.GetNamespace()); c != 0 {
+		return c
+	}
+	return cmp.Compare(ao.GetName(), bo.GetName())
+}
+
+type translatedTcpFilterChain struct {
+	chain tcpFilterChain
+	ir    ir.TcpIR
+}
+
+// dropConflictingTcpFilterChains keeps, among the translated TCP filter chains of a port that match
+// the same SNI domains, only the chain whose route has precedence, and reports the routes of the
+// other chains as Conflicted. Envoy rejects a listener whose filter chains have identical matchers,
+// which happens when a TLSRoute without hostnames and a TCPRoute share a TLS listener.
+func dropConflictingTcpFilterChains(chains []translatedTcpFilterChain, reporter reports.Reporter) []ir.TcpIR {
+	oldest := func(c translatedTcpFilterChain) *query.RouteInfo {
+		return slices.MinFunc(c.chain.parents.routesWithHosts, compareRoutePrecedence)
+	}
+	winners := make(map[string]int, len(chains))
+	for i, c := range chains {
+		key := sniDomainsKey(c.ir.Matcher.SniDomains)
+		if w, ok := winners[key]; !ok || compareRoutePrecedence(oldest(c), oldest(chains[w])) < 0 {
+			winners[key] = i
+		}
+	}
+
+	var kept []ir.TcpIR
+	for i, c := range chains {
+		if winners[sniDomainsKey(c.ir.Matcher.SniDomains)] != i {
+			for _, ri := range c.chain.parents.routesWithHosts {
+				rejectConflictingRoute(ri, reporter)
+			}
+			continue
+		}
+		kept = append(kept, c.ir)
+	}
+	return kept
+}
+
+func sniDomainsKey(sniDomains []string) string {
+	return strings.Join(slices.Compact(slices.Sorted(slices.Values(sniDomains))), ",")
 }
 
 // rejectConflictingRoute sets Accepted=False on the specific listener
