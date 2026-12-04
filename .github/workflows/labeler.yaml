@@ -1,7 +1,7 @@
 # This workflow checks that the PR description has a filled-in "# Description"
 # section, a valid /kind and a usable release-note block. The last two are the
-# fields hack/generate-release-notes.sh reads when a release is cut. It fails the
-# PR when any of them is missing or invalid.
+# fields hack/utils/releasenotes reads when a release is cut. It fails the PR
+# when any of them is missing or invalid.
 #
 # It runs on pull_request, not pull_request_target, so it gets a read-only token
 # and never needs an Actions event policy. It does not write labels: the release
@@ -37,8 +37,16 @@ jobs:
         with:
           persist-credentials: false
 
+      # hack/utils/releasenotes imports only the standard library, so it needs Go
+      # but no module cache.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        if: github.event_name != 'merge_group'
+        with:
+          go-version-file: go.mod
+          cache: false
+
       - name: Check Description, /kind and release note
         if: github.event_name != 'merge_group'
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
-        run: ./hack/check-pr-body.sh
+        run: go run ./hack/utils/releasenotes check

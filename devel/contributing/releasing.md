@@ -151,7 +151,7 @@ if anything was miscategorized.
 The Release workflow runs `make release-notes` automatically and the publish job wraps the output with
 the welcome header and installation/quickstart footer (from `hack/release-notes/`) before creating the
 GitHub release, so no manual step is required when cutting a release. Under the hood it invokes
-[`hack/generate-release-notes.sh`](../../hack/generate-release-notes.sh), which:
+[`hack/utils/releasenotes`](../../hack/utils/releasenotes), which:
 
 - Finds all PR numbers from commit messages between the previous tag and the new release
 - Fetches PR details via the GitHub API
@@ -161,13 +161,13 @@ GitHub release, so no manual step is required when cutting a release. Under the 
   design, flake or test are left out, and a note with no kind at all goes under "Other Changes".
 
 To preview release notes locally — for example to sanity-check what an upcoming release will include —
-you can invoke the script directly:
+you can run it directly:
 
 ```bash
-GITHUB_TOKEN=<your_token> ./hack/generate-release-notes.sh -p v2.0.3 -c v2.1.0
+GITHUB_TOKEN=<your_token> go run ./hack/utils/releasenotes generate -p v2.0.3 -c v2.1.0
 ```
 
-This writes `_output/RELEASE_NOTES.md`. Run `./hack/generate-release-notes.sh --help` for all options.
+This writes `_output/RELEASE_NOTES.md`. Run `go run ./hack/utils/releasenotes generate -h` for all options.
 
 ## Verification
 
