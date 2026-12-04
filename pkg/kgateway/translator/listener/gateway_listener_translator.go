@@ -266,32 +266,21 @@ func (ml *MergedListeners) AppendTlsListener(
 	if len(routeInfos) == 0 {
 		appendFilterChain(nil, listenerSNIDomains(listener))
 	} else {
-		// The same route can be attached through more than one parentRef; group
-		// its entries, first entry first.
+		// The same route can be attached through more than one parentRef. It
+		// gets one filter chain, which holds all its attachments so each
+		// parentRef is reported. resolvePortSNIDomains resolves the SNI domains
+		// of all the filter chains of the port.
+		var order []routeKey
 		attachments := make(map[routeKey][]*query.RouteInfo, len(routeInfos))
 		for _, ri := range routeInfos {
 			key := keyOfRoute(ri)
+			if _, ok := attachments[key]; !ok {
+				order = append(order, key)
+			}
 			attachments[key] = append(attachments[key], ri)
 		}
-		var conflicted []conflictedRoute
-		for i, owned := range resolveTLSRouteSNIDomains(listener, routeInfos) {
-			if len(owned.lost) > 0 {
-				conflicted = append(conflicted, conflictedRoute{
-					routeInfo: routeInfos[i],
-					message:   sniConflictMessage(owned, routeInfos),
-					partial:   owned.ok,
-				})
-			}
-			// A duplicate shares the filter chain of its first entry, so it is
-			// added to that chain's routes to have its parentRef reported.
-			if owned.ok && !owned.duplicate {
-				appendFilterChain(attachments[keyOfRoute(routeInfos[i])], owned.sniDomains)
-			}
-		}
-		// Every lost SNI domain has a winning route, so there is at least one
-		// filter chain to report the conflicts from.
-		if len(conflicted) > 0 && len(filterChains) > 0 {
-			filterChains[0].conflictedRoutes = conflicted
+		for _, key := range order {
+			appendFilterChain(attachments[key], tlsRouteSNIDomains(listener, attachments[key][0]))
 		}
 	}
 
@@ -331,14 +320,10 @@ func tlsRouteSNIDomains(listener ir.Listener, routeInfo *query.RouteInfo) []stri
 type ownedSNIDomains struct {
 	// sniDomains are the SNI domains the route owns; nil matches any SNI.
 	sniDomains []string
-	// ok is false when every SNI domain of the route is owned by another route.
+	// ok is false when the route owns no SNI domain.
 	ok bool
 	// lost are the SNI domains of the route that are owned by other routes.
 	lost []lostSNIDomain
-	// duplicate is true when an earlier entry is the same route attached to the
-	// listener through another parentRef. Only the earlier entry is resolved;
-	// a duplicate copies its result, so every parentRef reports a conflict.
-	duplicate bool
 }
 
 type lostSNIDomain struct {
@@ -367,31 +352,56 @@ func sniConflictMessage(owned ownedSNIDomains, routeInfos []*query.RouteInfo) st
 	return "Not programmed, all SNI domains are owned by other routes: " + strings.Join(lost, ", ")
 }
 
-// resolveTLSRouteSNIDomains assigns each SNI domain of a TLS listener to a
-// single route, since Envoy rejects filter chains with identical matches. The
-// result is indexed like routeInfos.
+// resolvePortSNIDomains assigns each SNI domain of a port to a single TCP
+// filter chain. The TLS listeners of a port share one Envoy listener, and Envoy
+// rejects it when two of its filter chains share any SNI domain.
 //
-// Routes whose hostnames intersect with the listener hostname to the same SNI
-// domain are ordered by the specificity of their own hostnames, then by
-// creation timestamp (oldest first), then by namespace/name.
-func resolveTLSRouteSNIDomains(listener ir.Listener, routeInfos []*query.RouteInfo) []ownedSNIDomains {
+// A shared SNI domain goes to the filter chain of the most specific Gateway
+// listener hostname, as that listener serves the domain under listener
+// isolation. Within a listener, it goes to the route with the most specific own
+// hostname, then the oldest route, then by namespace/name.
+//
+// A filter chain that cannot be translated takes no domains; it is rejected
+// during translation. A filter chain keeps the SNI domains it owns and is dropped
+// when it owns none.
+// The routes that lost SNI domains are returned as conflicts, one per parentRef.
+// A domain lost to the same route on another listener is not a conflict, as the
+// route still serves it; a filter chain dropped that way hands its parentRefs to
+// the filter chain that serves the route.
+func resolvePortSNIDomains(chains []tcpFilterChain, canServe func(tcpFilterChain) bool) ([]tcpFilterChain, []conflictedRoute) {
 	type candidate struct {
-		idx           int
-		routeHostname string
+		idx              int
+		listenerHostname string
+		routeHostname    string
+	}
+	routes := make([]*query.RouteInfo, len(chains))
+	for i, c := range chains {
+		if len(c.parents.routesWithHosts) > 0 {
+			routes[i] = c.parents.programmedRoute()
+		}
+	}
+	// A filter chain that cannot be translated, because its route is invalid or
+	// its listener's TLS config is, is rejected during translation; it must not
+	// take SNI domains from filter chains that can serve them.
+	resolvable := make([]bool, len(chains))
+	for i, c := range chains {
+		resolvable[i] = routes[i] != nil && producesTcpFilterChain(routes[i]) && canServe(c)
 	}
 	precedes := func(a, b candidate) bool {
+		if c := routeutils.CompareHostnameSpecificity(a.listenerHostname, b.listenerHostname); c != 0 {
+			return c < 0
+		}
 		if c := routeutils.CompareHostnameSpecificity(a.routeHostname, b.routeHostname); c != 0 {
 			return c < 0
 		}
-		aObj, bObj := routeInfos[a.idx].Object.GetSourceObject(), routeInfos[b.idx].Object.GetSourceObject()
+		aObj, bObj := routes[a.idx].Object.GetSourceObject(), routes[b.idx].Object.GetSourceObject()
 		if c := aObj.GetCreationTimestamp().Compare(bObj.GetCreationTimestamp().Time); c != 0 {
 			return c < 0
 		}
 		return types.NamespacedName{Namespace: aObj.GetNamespace(), Name: aObj.GetName()}.String() <
 			types.NamespacedName{Namespace: bObj.GetNamespace(), Name: bObj.GetName()}.String()
 	}
-
-	// A route without SNI domains matches any SNI; track it under "".
+	// A filter chain without SNI domains matches any SNI; track it under "".
 	domainsOrCatchAll := func(domains []string) []string {
 		if len(domains) == 0 {
 			return []string{""}
@@ -399,67 +409,136 @@ func resolveTLSRouteSNIDomains(listener ir.Listener, routeInfos []*query.RouteIn
 		return domains
 	}
 
-	// The same route can reach the listener through more than one parentRef
-	// (for example one by sectionName and one by port). It must not conflict
-	// with itself, so only its first entry is resolved.
-	first := map[routeKey]int{}
-	duplicateOf := make([]int, len(routeInfos))
-	duplicate := make([]bool, len(routeInfos))
-	for i, routeInfo := range routeInfos {
-		key := keyOfRoute(routeInfo)
-		if j, ok := first[key]; ok {
-			duplicate[i], duplicateOf[i] = true, j
-			continue
-		}
-		first[key] = i
-	}
-
-	domains := make([][]string, len(routeInfos))
 	winners := map[string]candidate{}
-	for i, routeInfo := range routeInfos {
-		if duplicate[i] {
+	for i, c := range chains {
+		if !resolvable[i] {
 			continue
 		}
-		domains[i] = tlsRouteSNIDomains(listener, routeInfo)
-		if !producesTcpFilterChain(routeInfo) {
-			// Rejected later; it must not take SNI domains from valid routes.
-			continue
-		}
-		routeHostnames := specHostnames(routeInfo)
-		for _, domain := range domainsOrCatchAll(domains[i]) {
-			c := candidate{idx: i, routeHostname: routeutils.MostSpecificRouteHostname(routeHostnames, domain)}
-			if w, ok := winners[domain]; !ok || precedes(c, w) {
-				winners[domain] = c
+		listenerHostname := string(ptr.Deref(c.parents.listener.Hostname, ""))
+		routeHostnames := specHostnames(routes[i])
+		for _, domain := range domainsOrCatchAll(c.sniDomains) {
+			cand := candidate{idx: i, listenerHostname: listenerHostname, routeHostname: routeutils.MostSpecificRouteHostname(routeHostnames, domain)}
+			if w, ok := winners[domain]; !ok || precedes(cand, w) {
+				winners[domain] = cand
 			}
 		}
 	}
 
-	out := make([]ownedSNIDomains, len(routeInfos))
-	for i, routeInfo := range routeInfos {
-		switch {
-		case duplicate[i]:
-			continue
-		case !producesTcpFilterChain(routeInfo):
-			out[i] = ownedSNIDomains{sniDomains: domains[i], ok: true}
-			continue
+	// A route's parentRef can reach several listeners of the port, for example a
+	// parentRef by port, so its SNI domains are combined across filter chains
+	// before its conflict is reported.
+	type attachmentKey struct {
+		route     routeKey
+		parentRef string
+	}
+	type attachment struct {
+		routeInfo *query.RouteInfo
+		owned     ownedSNIDomains
+	}
+	var order []attachmentKey
+	attachments := map[attachmentKey]*attachment{}
+	record := func(ri *query.RouteInfo, served bool, servedDomains []string, lost []lostSNIDomain) {
+		key := attachmentKey{route: keyOfRoute(ri), parentRef: parentRefKey(ri.ParentRef)}
+		a, ok := attachments[key]
+		if !ok {
+			a = &attachment{routeInfo: ri}
+			attachments[key] = a
+			order = append(order, key)
 		}
-		for _, domain := range domainsOrCatchAll(domains[i]) {
-			if w := winners[domain].idx; w != i {
-				out[i].lost = append(out[i].lost, lostSNIDomain{domain: domain, winner: w})
-			} else if domain != "" {
-				out[i].sniDomains = append(out[i].sniDomains, domain)
+		a.owned.ok = a.owned.ok || served
+		for _, domain := range servedDomains {
+			if !slices.Contains(a.owned.sniDomains, domain) {
+				a.owned.sniDomains = append(a.owned.sniDomains, domain)
 			}
 		}
-		out[i].ok = len(out[i].lost) == 0 || len(out[i].sniDomains) > 0
-	}
-	// Duplicates come after their first entry, which is resolved by now.
-	for i := range routeInfos {
-		if duplicate[i] {
-			out[i] = out[duplicateOf[i]]
-			out[i].duplicate = true
+		for _, l := range lost {
+			if !slices.ContainsFunc(a.owned.lost, func(o lostSNIDomain) bool { return o.domain == l.domain }) {
+				a.owned.lost = append(a.owned.lost, l)
+			}
 		}
 	}
-	return out
+
+	out := slices.Clone(chains)
+	keep := make([]bool, len(chains))
+	for i, c := range chains {
+		if !resolvable[i] {
+			keep[i] = true
+			continue
+		}
+		var owned []string
+		var lost []lostSNIDomain
+		// served also counts the domains the same route serves from another
+		// listener, as the route's parentRefs are reported as served for them.
+		var served []string
+		ownsAny, servesAny := false, false
+		servedBy := -1
+		for _, domain := range domainsOrCatchAll(c.sniDomains) {
+			switch w := winners[domain].idx; {
+			case w == i:
+				ownsAny = true
+				if domain != "" {
+					owned = append(owned, domain)
+				}
+			case keyOfRoute(routes[w]) == keyOfRoute(routes[i]):
+				servedBy = w
+			default:
+				lost = append(lost, lostSNIDomain{domain: domain, winner: w})
+				continue
+			}
+			servesAny = true
+			if domain != "" {
+				served = append(served, domain)
+			}
+		}
+		programmed := keyOfRoute(routes[i])
+		for _, ri := range c.parents.routesWithHosts {
+			if keyOfRoute(ri) == programmed {
+				record(ri, servesAny, served, lost)
+			} else if !ownsAny {
+				// The other routes of a kept filter chain are rejected during
+				// translation in favor of its programmed route; those of a
+				// dropped filter chain lose with it.
+				record(ri, false, nil, lost)
+			}
+		}
+		switch {
+		case ownsAny:
+			out[i].sniDomains = owned
+			keep[i] = true
+		case servedBy >= 0:
+			// The same route serves domains of the filter chain from another
+			// listener. Its parentRefs move to that filter chain, so they are
+			// accepted and their backends validated there.
+			out[servedBy].parents.routesWithHosts = slices.Concat(out[servedBy].parents.routesWithHosts, c.parents.routesWithHosts)
+		}
+	}
+
+	var conflicts []conflictedRoute
+	for _, key := range order {
+		a := attachments[key]
+		if len(a.owned.lost) == 0 {
+			continue
+		}
+		conflicts = append(conflicts, conflictedRoute{
+			routeInfo: a.routeInfo,
+			message:   sniConflictMessage(a.owned, routes),
+			partial:   a.owned.ok,
+		})
+	}
+	kept := make([]tcpFilterChain, 0, len(out))
+	for i, c := range out {
+		if keep[i] {
+			kept = append(kept, c)
+		}
+	}
+	return kept, conflicts
+}
+
+// parentRefKey identifies a parentRef by value; its optional fields are pointers.
+func parentRefKey(p gwv1.ParentReference) string {
+	return fmt.Sprintf("%s/%s/%s/%s/%s/%d",
+		ptr.Deref(p.Group, ""), ptr.Deref(p.Kind, ""), ptr.Deref(p.Namespace, ""), p.Name,
+		ptr.Deref(p.SectionName, ""), ptr.Deref(p.Port, 0))
 }
 
 // routeKey identifies a route regardless of the parentRef it is attached through.
@@ -548,9 +627,19 @@ func (ml *MergedListener) TranslateListener(
 	}
 
 	// Translate TCP listeners (if any exist)
+	tlsConfigs := &listenerTLSConfigs{kctx: kctx, ctx: ctx, queries: queries, gateway: &ml.gateway}
+	tcpFilterChains, conflicts := resolvePortSNIDomains(ml.TcpFilterChains, tlsConfigs.canServe)
+	for _, c := range conflicts {
+		rejectConflictingRoute(c.routeInfo, c.message, reporter)
+		if !c.partial {
+			// The route is never translated, so validate its backends here to
+			// report ResolvedRefs.
+			reportBackendErrors(c.routeInfo, reporter)
+		}
+	}
 	var matchedTcpListeners []ir.TcpIR
-	for _, tfc := range ml.TcpFilterChains {
-		if tcpListener := tfc.translateTcpFilterChain(kctx, ctx, queries, ml.name, reporter, &ml.gateway); tcpListener != nil {
+	for _, tfc := range tcpFilterChains {
+		if tcpListener := tfc.translateTcpFilterChain(ml.name, reporter, tlsConfigs); tcpListener != nil {
 			matchedTcpListeners = append(matchedTcpListeners, *tcpListener)
 		}
 	}
@@ -596,9 +685,6 @@ type tcpFilterChain struct {
 	tls              *gwv1.ListenerTLSConfig
 	sniDomains       []string
 	listenerReporter reports.ListenerReporter
-	// conflictedRoutes are routes on the same Gateway listener that lost some
-	// or all of their SNI domains to other routes.
-	conflictedRoutes []conflictedRoute
 }
 
 type conflictedRoute struct {
@@ -617,21 +703,10 @@ type tcpFilterChainParent struct {
 }
 
 func (tc *tcpFilterChain) translateTcpFilterChain(
-	kctx krt.HandlerContext, ctx context.Context,
-	queries query.GatewayQueries,
 	parentName string,
 	reporter reports.Reporter,
-	gateway *ir.Gateway,
+	tlsConfigs *listenerTLSConfigs,
 ) *ir.TcpIR {
-	for _, c := range tc.conflictedRoutes {
-		rejectConflictingRoute(c.routeInfo, c.message, reporter)
-		if !c.partial {
-			// The route is never translated, so validate its backends here to
-			// report ResolvedRefs.
-			reportBackendErrors(c.routeInfo, reporter)
-		}
-	}
-
 	parent := tc.parents
 	if len(parent.routesWithHosts) == 0 {
 		return nil
@@ -644,9 +719,7 @@ func (tc *tcpFilterChain) translateTcpFilterChain(
 	// Note: after #13694, AppendTlsListener creates one filter chain per
 	// TLSRoute, so for TLSRoutes len > 1 only means the same route is attached
 	// through more than one parentRef.
-	r := slices.MinFunc(parent.routesWithHosts, func(a, b *query.RouteInfo) int {
-		return a.Object.GetSourceObject().GetCreationTimestamp().Compare(b.Object.GetSourceObject().GetCreationTimestamp().Time)
-	})
+	r := parent.programmedRoute()
 	if len(parent.routesWithHosts) > 1 {
 		winner := keyOfRoute(r)
 		for _, other := range parent.routesWithHosts {
@@ -708,14 +781,11 @@ func (tc *tcpFilterChain) translateTcpFilterChain(
 			return nil
 		}
 
-		tlsConfig, err := translateTLSConfig(kctx, ctx, tc.parents.listener, tc.tls, queries, gateway)
-		if err != nil {
-			// An error and a non-nil tlsConfig means that the listener is partially valid,
-			// and we should continue to translate the listener after writing the error to status
-			reportTLSConfigError(err, tc.listenerReporter, tlsConfig != nil)
-			if tlsConfig == nil {
-				return nil
-			}
+		// An error and a non-nil tlsConfig means that the listener is partially
+		// valid. The error is reported when the TLS config is translated.
+		tlsConfig, err := tlsConfigs.get(tc)
+		if err != nil && tlsConfig == nil {
+			return nil
 		}
 
 		if tlsConfig != nil && len(tlsConfig.AlpnProtocols) == 0 {
@@ -783,15 +853,11 @@ func (tc *tcpFilterChain) translateTcpFilterChain(
 			return nil
 		}
 
-		// Translate TLS config for TLS termination (same as TCPRoute)
-		tlsConfig, err := translateTLSConfig(kctx, ctx, tc.parents.listener, tc.tls, queries, gateway)
-		if err != nil {
-			// An error and a non-nil tlsConfig means that the listener is partially valid,
-			// and we should continue to translate the listener after writing the error to status
-			reportTLSConfigError(err, tc.listenerReporter, tlsConfig != nil)
-			if tlsConfig == nil {
-				return nil
-			}
+		// An error and a non-nil tlsConfig means that the listener is partially
+		// valid. The error is reported when the TLS config is translated.
+		tlsConfig, err := tlsConfigs.get(tc)
+		if err != nil && tlsConfig == nil {
+			return nil
 		}
 
 		if tlsConfig != nil && len(tlsConfig.AlpnProtocols) == 0 {
@@ -814,6 +880,59 @@ func (tc *tcpFilterChain) translateTcpFilterChain(
 	default:
 		return nil
 	}
+}
+
+// listenerTLSConfigs translates the TLS config of each Gateway listener of a
+// port once, and reports its errors on the listener.
+type listenerTLSConfigs struct {
+	kctx       krt.HandlerContext
+	ctx        context.Context
+	queries    query.GatewayQueries
+	gateway    *ir.Gateway
+	byListener map[string]listenerTLSConfig
+}
+
+type listenerTLSConfig struct {
+	config *ir.TLSConfig
+	err    error
+}
+
+// get returns the TLS config of the filter chain's listener. A non-nil config
+// with an error means the listener is partially valid. Each call returns its own
+// copy of the config, as filter chains set their ALPN protocols on it.
+func (l *listenerTLSConfigs) get(tc *tcpFilterChain) (*ir.TLSConfig, error) {
+	name := tc.parents.gatewayListenerName
+	r, ok := l.byListener[name]
+	if !ok {
+		r.config, r.err = translateTLSConfig(l.kctx, l.ctx, tc.parents.listener, tc.tls, l.queries, l.gateway)
+		if r.err != nil {
+			reportTLSConfigError(r.err, tc.listenerReporter, r.config != nil)
+		}
+		if l.byListener == nil {
+			l.byListener = map[string]listenerTLSConfig{}
+		}
+		l.byListener[name] = r
+	}
+	if r.config == nil {
+		return nil, r.err
+	}
+	config := *r.config
+	return &config, r.err
+}
+
+// canServe reports whether the filter chain's listener has a TLS config the
+// filter chain can be translated with.
+func (l *listenerTLSConfigs) canServe(tc tcpFilterChain) bool {
+	config, err := l.get(&tc)
+	return err == nil || config != nil
+}
+
+// programmedRoute returns the route the filter chain is translated from: the
+// oldest of its routes by CreationTimestamp. routesWithHosts must not be empty.
+func (p tcpFilterChainParent) programmedRoute() *query.RouteInfo {
+	return slices.MinFunc(p.routesWithHosts, func(a, b *query.RouteInfo) int {
+		return a.Object.GetSourceObject().GetCreationTimestamp().Compare(b.Object.GetSourceObject().GetCreationTimestamp().Time)
+	})
 }
 
 // acceptAttachedParentRefs sets the condition on each parentRef through which
