@@ -53,7 +53,7 @@ jobs:
           rebuild=false
           if [[ "${{ github.event_name }}" == "merge_group" ]]; then
             rebuild=true
-          elif ! git diff --quiet "${{ github.event.pull_request.base.sha }}...HEAD" -- cmd/envoyinit/ internal/envoy_modules/ Makefile; then
+          elif ! git diff --quiet "${{ github.event.pull_request.base.sha }}...HEAD" -- cmd/envoyinit/ internal/envoyinit/ pkg/envoyinit/ internal/envoy_modules/ Makefile; then
             rebuild=true
           fi
 
