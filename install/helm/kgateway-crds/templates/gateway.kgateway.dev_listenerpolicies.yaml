@@ -3628,7 +3628,7 @@ spec:
                               UpstreamOperation is the operation name of the upstream span.
                               It is an Envoy format string, so command operators such as
                               `%REQ(:AUTHORITY)%` may be used; unknown operators are replaced with an empty string.
-                              It only takes effect when spawnUpstreamSpan is true.
+                              It requires spawnUpstreamSpan to be true (enforced by validation).
                               Ref: https://www.envoyproxy.io/docs/envoy/latest/configuration/observability/access_log/usage#command-operators
                             maxLength: 2048
                             minLength: 1
@@ -3641,6 +3641,11 @@ spec:
                         required:
                         - provider
                         type: object
+                        x-kubernetes-validations:
+                        - message: upstreamOperation requires spawnUpstreamSpan to
+                            be true
+                          rule: '!has(self.upstreamOperation) || (has(self.spawnUpstreamSpan)
+                            && self.spawnUpstreamSpan)'
                       upgradeConfig:
                         description: |-
                           UpgradeConfig contains configuration for HTTP upgrades like WebSocket.
@@ -8755,7 +8760,7 @@ spec:
                                     UpstreamOperation is the operation name of the upstream span.
                                     It is an Envoy format string, so command operators such as
                                     `%REQ(:AUTHORITY)%` may be used; unknown operators are replaced with an empty string.
-                                    It only takes effect when spawnUpstreamSpan is true.
+                                    It requires spawnUpstreamSpan to be true (enforced by validation).
                                     Ref: https://www.envoyproxy.io/docs/envoy/latest/configuration/observability/access_log/usage#command-operators
                                   maxLength: 2048
                                   minLength: 1
@@ -8768,6 +8773,11 @@ spec:
                               required:
                               - provider
                               type: object
+                              x-kubernetes-validations:
+                              - message: upstreamOperation requires spawnUpstreamSpan
+                                  to be true
+                                rule: '!has(self.upstreamOperation) || (has(self.spawnUpstreamSpan)
+                                  && self.spawnUpstreamSpan)'
                             upgradeConfig:
                               description: |-
                                 UpgradeConfig contains configuration for HTTP upgrades like WebSocket.

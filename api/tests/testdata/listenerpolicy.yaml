@@ -150,6 +150,7 @@ spec:
               backendRef:
                 name: otel-collector
                 port: 4317
+        spawnUpstreamSpan: true
         operation: "%REQ(:METHOD)% %REQ(:AUTHORITY)%"
         upstreamOperation: "upstream %UPSTREAM_CLUSTER%"
 ---
@@ -195,4 +196,72 @@ spec:
               backendRef:
                 name: otel-collector
                 port: 4317
+        spawnUpstreamSpan: true
         upstreamOperation: ""
+---
+# ListenerPolicy: invalid tracing upstreamOperation - spawnUpstreamSpan unset
+_err: upstreamOperation requires spawnUpstreamSpan to be true
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: listener-policy-tracing-upstream-operation-no-spawn
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: test-gateway
+  default:
+    httpSettings:
+      tracing:
+        provider:
+          openTelemetry:
+            grpcService:
+              backendRef:
+                name: otel-collector
+                port: 4317
+        upstreamOperation: "upstream %UPSTREAM_CLUSTER%"
+---
+# ListenerPolicy: invalid tracing upstreamOperation - spawnUpstreamSpan false
+_err: upstreamOperation requires spawnUpstreamSpan to be true
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: listener-policy-tracing-upstream-operation-spawn-false
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: test-gateway
+  default:
+    httpSettings:
+      tracing:
+        provider:
+          openTelemetry:
+            grpcService:
+              backendRef:
+                name: otel-collector
+                port: 4317
+        spawnUpstreamSpan: false
+        upstreamOperation: "upstream %UPSTREAM_CLUSTER%"
+---
+# ListenerPolicy: valid tracing spawnUpstreamSpan with only operation set
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: listener-policy-tracing-spawn-operation-only
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: test-gateway
+  default:
+    httpSettings:
+      tracing:
+        provider:
+          openTelemetry:
+            grpcService:
+              backendRef:
+                name: otel-collector
+                port: 4317
+        spawnUpstreamSpan: true
+        operation: "%REQ(:METHOD)% %REQ(:AUTHORITY)%"

@@ -932,6 +932,7 @@ type GrpcStatusFilter struct {
 
 // Tracing represents the top-level Envoy's tracer.
 // Ref: https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/filters/network/http_connection_manager/v3/http_connection_manager.proto#extensions-filters-network-http-connection-manager-v3-httpconnectionmanager-tracing
+// +kubebuilder:validation:XValidation:message="upstreamOperation requires spawnUpstreamSpan to be true",rule="!has(self.upstreamOperation) || (has(self.spawnUpstreamSpan) && self.spawnUpstreamSpan)"
 type Tracing struct {
 	// Provider defines the upstream to which envoy sends traces
 	// +required
@@ -987,7 +988,7 @@ type Tracing struct {
 	// UpstreamOperation is the operation name of the upstream span.
 	// It is an Envoy format string, so command operators such as
 	// `%REQ(:AUTHORITY)%` may be used; unknown operators are replaced with an empty string.
-	// It only takes effect when spawnUpstreamSpan is true.
+	// It requires spawnUpstreamSpan to be true (enforced by validation).
 	// Ref: https://www.envoyproxy.io/docs/envoy/latest/configuration/observability/access_log/usage#command-operators
 	// +optional
 	// +kubebuilder:validation:MinLength=1
