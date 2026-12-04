@@ -571,6 +571,7 @@ func (ml *MergedListener) TranslateListener(
 			reportBackendErrors(c.routeInfo, reporter)
 		}
 	}
+	validateUntranslatedListenersTLS(kctx, ctx, queries, &ml.gateway, ml.TcpFilterChains, tcpFilterChains)
 	var matchedTcpListeners []ir.TcpIR
 	for _, tfc := range tcpFilterChains {
 		if tcpListener := tfc.translateTcpFilterChain(kctx, ctx, queries, ml.name, reporter, &ml.gateway); tcpListener != nil {
@@ -822,6 +823,32 @@ func (tc *tcpFilterChain) translateTcpFilterChain(
 		}
 	default:
 		return nil
+	}
+}
+
+// validateUntranslatedListenersTLS validates the TLS config of the Gateway
+// listeners whose filter chains all lost their SNI domains to other listeners of
+// the port. Those filter chains are not translated, and translation is where the
+// TLS config of a TCP or TLS listener is otherwise validated.
+func validateUntranslatedListenersTLS(
+	kctx krt.HandlerContext,
+	ctx context.Context,
+	queries query.GatewayQueries,
+	gateway *ir.Gateway,
+	chains, resolved []tcpFilterChain,
+) {
+	validated := make(map[string]bool, len(resolved))
+	for _, c := range resolved {
+		validated[c.parents.gatewayListenerName] = true
+	}
+	for _, c := range chains {
+		if len(c.parents.routesWithHosts) == 0 || validated[c.parents.gatewayListenerName] {
+			continue
+		}
+		validated[c.parents.gatewayListenerName] = true
+		if tlsConfig, err := translateTLSConfig(kctx, ctx, c.parents.listener, c.tls, queries, gateway); err != nil {
+			reportTLSConfigError(err, c.listenerReporter, tlsConfig != nil)
+		}
 	}
 }
 

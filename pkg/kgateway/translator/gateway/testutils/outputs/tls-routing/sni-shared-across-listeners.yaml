@@ -23,7 +23,7 @@ Listeners:
     - name: envoy.filters.network.tcp_proxy
       typedConfig:
         '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
-        cluster: kube_default_example-svc_80
+        cluster: blackhole-cluster
         statPrefix: tls_8443_default_shared-route
     name: listener~8443-default.shared-route-rule-0
     transportSocket:
@@ -223,9 +223,9 @@ Statuses:
           status: "True"
           type: Accepted
         - lastTransitionTime: null
-          message: Successfully resolved all references
-          reason: ResolvedRefs
-          status: "True"
+          message: Service default/missing-svc not found
+          reason: BackendNotFound
+          status: "False"
           type: ResolvedRefs
         - lastTransitionTime: null
           message: Successfully programmed Route
@@ -245,9 +245,9 @@ Statuses:
           status: "True"
           type: Accepted
         - lastTransitionTime: null
-          message: Successfully resolved all references
-          reason: ResolvedRefs
-          status: "True"
+          message: Service default/missing-svc not found
+          reason: BackendNotFound
+          status: "False"
           type: ResolvedRefs
         - lastTransitionTime: null
           message: Successfully programmed Route

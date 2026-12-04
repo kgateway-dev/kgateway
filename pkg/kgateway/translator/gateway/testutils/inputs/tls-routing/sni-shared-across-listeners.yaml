@@ -6,7 +6,8 @@
 #
 # The shared-route TLSRoute is attached to both the *.example.com and the
 # d.example.com listeners and resolves to d.example.com on both. It gets one
-# filter chain, from the more specific listener, and is not conflicted.
+# filter chain, from the more specific listener, and is not conflicted. Its
+# backend is missing, which is reported on both of its parentRefs.
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata:
@@ -88,7 +89,7 @@ spec:
   - d.example.com
   rules:
   - backendRefs:
-    - name: example-svc
+    - name: missing-svc
       port: 80
 ---
 apiVersion: v1
