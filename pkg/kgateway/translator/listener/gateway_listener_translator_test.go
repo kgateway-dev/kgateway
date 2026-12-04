@@ -228,7 +228,7 @@ func TestTCPListener(t *testing.T) {
 			CommonRouteSpec: gwv1.CommonRouteSpec{
 				ParentRefs: []gwv1.ParentReference{
 					{
-						Name:      gwv1.ObjectName("test-f.gateway"),
+						Name:      gwv1.ObjectName("test-gateway"),
 						Namespace: new(gwv1.Namespace("default")),
 						Kind:      new(gwv1.Kind(wellknown.GatewayKind)),
 					},
@@ -290,7 +290,7 @@ func TestTCPListener(t *testing.T) {
 			CommonRouteSpec: gwv1.CommonRouteSpec{
 				ParentRefs: []gwv1.ParentReference{
 					{
-						Name:      gwv1.ObjectName("test-f.gateway"),
+						Name:      gwv1.ObjectName("test-gateway"),
 						Namespace: new(gwv1.Namespace("default")),
 						Kind:      new(gwv1.Kind(wellknown.GatewayKind)),
 					},
@@ -346,7 +346,7 @@ func TestTCPListener(t *testing.T) {
 			CommonRouteSpec: gwv1.CommonRouteSpec{
 				ParentRefs: []gwv1.ParentReference{
 					{
-						Name:      gwv1.ObjectName("test-f.gateway"),
+						Name:      gwv1.ObjectName("test-gateway"),
 						Namespace: new(gwv1.Namespace("default")),
 						Kind:      new(gwv1.Kind(wellknown.GatewayKind)),
 					},
@@ -410,7 +410,7 @@ func TestTCPListener(t *testing.T) {
 			CommonRouteSpec: gwv1.CommonRouteSpec{
 				ParentRefs: []gwv1.ParentReference{
 					{
-						Name:      gwv1.ObjectName("test-f.gateway"),
+						Name:      gwv1.ObjectName("test-gateway"),
 						Namespace: new(gwv1.Namespace("default")),
 						Kind:      new(gwv1.Kind(wellknown.GatewayKind)),
 					},
@@ -468,7 +468,7 @@ func TestTCPListener(t *testing.T) {
 			CommonRouteSpec: gwv1.CommonRouteSpec{
 				ParentRefs: []gwv1.ParentReference{
 					{
-						Name:      gwv1.ObjectName("test-f.gateway"),
+						Name:      gwv1.ObjectName("test-gateway"),
 						Namespace: new(gwv1.Namespace("default")),
 						Kind:      new(gwv1.Kind(wellknown.GatewayKind)),
 					},
@@ -545,7 +545,7 @@ func TestTCPListener(t *testing.T) {
 			CommonRouteSpec: gwv1.CommonRouteSpec{
 				ParentRefs: []gwv1.ParentReference{
 					{
-						Name:      gwv1.ObjectName("test-f.gateway"),
+						Name:      gwv1.ObjectName("test-gateway"),
 						Namespace: new(gwv1.Namespace("default")),
 						Kind:      new(gwv1.Kind(wellknown.GatewayKind)),
 					},
@@ -606,7 +606,7 @@ func TestTCPListener(t *testing.T) {
 			CommonRouteSpec: gwv1.CommonRouteSpec{
 				ParentRefs: []gwv1.ParentReference{
 					{
-						Name:      gwv1.ObjectName("test-f.gateway"),
+						Name:      gwv1.ObjectName("test-gateway"),
 						Namespace: new(gwv1.Namespace("default")),
 						Kind:      new(gwv1.Kind(wellknown.GatewayKind)),
 					},
@@ -680,7 +680,7 @@ func TestTCPListener(t *testing.T) {
 		// Creating two TCPRoutes with different CreationTimestamps, both attached to the same listener
 		parentRefs := []gwv1.ParentReference{
 			{
-				Name:      gwv1.ObjectName("test-f.gateway"),
+				Name:      gwv1.ObjectName("test-gateway"),
 				Namespace: new(gwv1.Namespace("default")),
 				Kind:      new(gwv1.Kind(wellknown.GatewayKind)),
 			},
@@ -764,7 +764,7 @@ func TestTLSListener(t *testing.T) {
 			CommonRouteSpec: gwv1.CommonRouteSpec{
 				ParentRefs: []gwv1.ParentReference{
 					{
-						Name:      gwv1.ObjectName("test-f.gateway"),
+						Name:      gwv1.ObjectName("test-gateway"),
 						Namespace: new(gwv1.Namespace("default")),
 						Kind:      new(gwv1.Kind(wellknown.GatewayKind)),
 					},
@@ -827,7 +827,7 @@ func TestTLSListener(t *testing.T) {
 			CommonRouteSpec: gwv1.CommonRouteSpec{
 				ParentRefs: []gwv1.ParentReference{
 					{
-						Name:      gwv1.ObjectName("test-f.gateway"),
+						Name:      gwv1.ObjectName("test-gateway"),
 						Namespace: new(gwv1.Namespace("default")),
 						Kind:      new(gwv1.Kind(wellknown.GatewayKind)),
 					},
@@ -892,7 +892,7 @@ func TestTLSListener(t *testing.T) {
 			CommonRouteSpec: gwv1.CommonRouteSpec{
 				ParentRefs: []gwv1.ParentReference{
 					{
-						Name:      gwv1.ObjectName("test-f.gateway"),
+						Name:      gwv1.ObjectName("test-gateway"),
 						Namespace: new(gwv1.Namespace("default")),
 						Kind:      new(gwv1.Kind(wellknown.GatewayKind)),
 					},
@@ -951,7 +951,7 @@ func TestTLSListener(t *testing.T) {
 		exactRoute.Spec = gwv1a2.TLSRouteSpec{
 			CommonRouteSpec: gwv1.CommonRouteSpec{
 				ParentRefs: []gwv1.ParentReference{{
-					Name:      gwv1.ObjectName("test-f.gateway"),
+					Name:      gwv1.ObjectName("test-gateway"),
 					Namespace: new(gwv1.Namespace("default")),
 					Kind:      new(gwv1.Kind(wellknown.GatewayKind)),
 				}},
@@ -972,7 +972,7 @@ func TestTLSListener(t *testing.T) {
 		wildcardRoute.Spec = gwv1a2.TLSRouteSpec{
 			CommonRouteSpec: gwv1.CommonRouteSpec{
 				ParentRefs: []gwv1.ParentReference{{
-					Name:      gwv1.ObjectName("test-f.gateway"),
+					Name:      gwv1.ObjectName("test-gateway"),
 					Namespace: new(gwv1.Namespace("default")),
 					Kind:      new(gwv1.Kind(wellknown.GatewayKind)),
 				}},
@@ -1030,7 +1030,7 @@ func TestTerminatedTLSListenerWithTCPRoute(t *testing.T) {
 			CommonRouteSpec: gwv1.CommonRouteSpec{
 				ParentRefs: []gwv1.ParentReference{
 					{
-						Name:      gwv1.ObjectName("test-f.gateway"),
+						Name:      gwv1.ObjectName("test-gateway"),
 						Namespace: new(gwv1.Namespace("default")),
 						Kind:      new(gwv1.Kind(wellknown.GatewayKind)),
 					},
