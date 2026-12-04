@@ -9,7 +9,7 @@ Certificates are organized into subdirectories:
 - **`certs/ca1/`** - CA certificate 1 and its related client certificates:
   - `ca-cert-configmap.yaml` - CA certificate 1 (ConfigMap)
   - `client-cert-secret.yaml` - Client certificate for FrontendTLSConfig tests (signed by CA 1)
-  - `client-certs-8443-9443-secret.yaml` - Client certificates for ports 8443 and 9443 (signed by CA 1)
+  - `client-certs-8443-9443-secret.yaml` - Client certificate and key pairs for ports 8443 and 9443 (signed by CA 1)
 
 - **`certs/ca2/`** - CA certificate 2 and its related client certificates:
   - `ca-cert-2-configmap.yaml` - CA certificate 2 (ConfigMap)
@@ -20,7 +20,7 @@ Certificates are organized into subdirectories:
   - `client-matching-san-secret.yaml` - Client certificate with matching SAN (Secret)
   - `client-non-matching-san-secret.yaml` - Client certificate with non-matching SAN (Secret)
 
-**Note**: Tests only use the Kubernetes secrets (YAML manifests) which contain base64-encoded certificates. Raw certificate files (`.crt`, `.key`, `.pem`) are not present in this repository - they are artifacts from certificate generation that can be regenerated using the commands in the Certificate Generation section below.
+The E2E tests mount the client pairs for ports 8443 and 9443 from `certs/ca1/client-certs-8443-9443-secret.yaml`. The standalone files generated for these ports are temporary artifacts.
 
 **Note**: During certificate generation, intermediate files like `.csr` (Certificate Signing Request) and `.srl` (serial number) files may be created. These are temporary artifacts and are not committed to the repository - only the final certificates in the YAML manifests are required.
 
@@ -61,6 +61,8 @@ openssl x509 -req -days 36500 -in client-9443.csr -CA ca-cert.pem -CAkey ca-key.
   -CAcreateserial -out client-9443.crt
 ```
 
+After generating a pair for port 8443 or 9443, base64-encode both files and update their matching `data` entries in `certs/ca1/client-certs-8443-9443-secret.yaml`.
+
 ### Step 4: Generate Client Certificate for FrontendTLSConfig Tests (Ports 8444/8445)
 ```bash
 openssl genrsa -out client-frontend.key 2048
@@ -97,17 +99,17 @@ base64 -i client2-key.pem | tr -d '\n'
 ```
 
 ### SHA256 Fingerprints
-To calculate the SHA256 fingerprint (used in `verify-certificate-hash` annotation):
-```bash
-# For port 8443 certificate
-openssl x509 -in client-8443.crt -noout -fingerprint -sha256 | cut -d= -f2 | \
-  tr -d ':' | awk '{for(i=1;i<=length($0);i+=2) printf "%s:", substr($0,i,2); print ""}' | \
-  sed 's/:$//' | tr '[:lower:]' '[:upper:]'
+To extract a test pair to a temporary directory and calculate its `verify-certificate-hash` value, run this from the `testdata` directory with `yq` and OpenSSL. Set `port` to `8443` or `9443`.
 
-# For port 9443 certificate
-openssl x509 -in client-9443.crt -noout -fingerprint -sha256 | cut -d= -f2 | \
-  tr -d ':' | awk '{for(i=1;i<=length($0);i+=2) printf "%s:", substr($0,i,2); print ""}' | \
-  sed 's/:$//' | tr '[:lower:]' '[:upper:]'
+```bash
+secret=certs/ca1/client-certs-8443-9443-secret.yaml
+port=8443
+fixture_dir=$(mktemp -d)
+for extension in crt key; do
+  file="client-${port}.${extension}"
+  yq -r ".data[\"$file\"]" "$secret" | openssl base64 -d -A > "$fixture_dir/$file"
+done
+openssl x509 -in "$fixture_dir/client-${port}.crt" -noout -fingerprint -sha256
 ```
 
 **Calculated hashes:**
