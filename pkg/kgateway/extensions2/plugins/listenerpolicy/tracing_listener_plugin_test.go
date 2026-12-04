@@ -242,6 +242,49 @@ func TestTracingConverter(t *testing.T) {
 				},
 			},
 			{
+				name: "OTel Tracing with operation and upstreamOperation",
+				config: &kgateway.Tracing{
+					Provider: kgateway.TracingProvider{
+						OpenTelemetry: &kgateway.OpenTelemetryTracingConfig{
+							GrpcService: &kgateway.CommonGrpcService{
+								BackendRef: gwv1.BackendRef{
+									BackendObjectReference: gwv1.BackendObjectReference{
+										Name: "test-service",
+									},
+								},
+							},
+						},
+					},
+					SpawnUpstreamSpan: new(true),
+					Operation:         new("%REQ(:METHOD)% %REQ(:AUTHORITY)%"),
+					UpstreamOperation: new("upstream %UPSTREAM_CLUSTER%"),
+				},
+				expected: &envoy_hcm.HttpConnectionManager_Tracing{
+					Provider: &envoytracev3.Tracing_Http{
+						Name: "envoy.tracers.opentelemetry",
+						ConfigType: &envoytracev3.Tracing_Http_TypedConfig{
+							TypedConfig: mustMessageToAny(t, &envoytracev3.OpenTelemetryConfig{
+								GrpcService: &envoycorev3.GrpcService{
+									TargetSpecifier: &envoycorev3.GrpcService_EnvoyGrpc_{
+										EnvoyGrpc: &envoycorev3.GrpcService_EnvoyGrpc{
+											ClusterName: "backend_default_test-service_0",
+										},
+									},
+								},
+								ServiceName: "gw.default",
+								ResourceDetectors: []*envoycorev3.TypedExtensionConfig{{
+									Name:        "envoy.tracers.opentelemetry.resource_detectors.environment",
+									TypedConfig: mustMessageToAny(t, &resource_detectorsv3.EnvironmentResourceDetectorConfig{}),
+								}},
+							}),
+						},
+					},
+					SpawnUpstreamSpan: &wrapperspb.BoolValue{Value: true},
+					Operation:         "%REQ(:METHOD)% %REQ(:AUTHORITY)%",
+					UpstreamOperation: "upstream %UPSTREAM_CLUSTER%",
+				},
+			},
+			{
 				name: "OTel Tracing full config",
 				config: &kgateway.Tracing{
 					Provider: kgateway.TracingProvider{
