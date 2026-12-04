@@ -3,6 +3,7 @@ package listener
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -360,6 +361,8 @@ func TestResolvePortSNIDomains(t *testing.T) {
 		// where N is the number of parentRefs of the route on the chain.
 		wantChains    []string
 		wantConflicts []sniConflict
+		// unservable are the names of the listeners whose TLS config cannot be translated.
+		unservable []string
 	}{
 		{
 			name: "partial overlap keeps the domains a route won",
@@ -516,6 +519,15 @@ func TestResolvePortSNIDomains(t *testing.T) {
 			}(),
 			wantChains: []string{"default/route [a.example.com] x2"},
 		},
+		{
+			name: "a listener whose TLS config cannot be translated takes no domains",
+			listeners: []tlsListenerRoutes{
+				tls(wildcardListener, tlsRouteInfo("tls-route", tlsRouteInfoOpts{created: t1, hostnames: []string{"a.example.com", "b.example.com"}, sni: []string{"a.example.com", "b.example.com"}})),
+				tls(exactListener, tcpRouteInfo("tcp-route", t0)),
+			},
+			unservable: []string{"tls-1"},
+			wantChains: []string{"default/tls-route [a.example.com b.example.com] x1", "default/tcp-route [a.example.com] x1"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -528,7 +540,8 @@ func TestResolvePortSNIDomains(t *testing.T) {
 			}
 			require.Len(t, ml.Listeners, 1)
 
-			kept, conflicts := resolvePortSNIDomains(ml.Listeners[0].TcpFilterChains)
+			canServe := func(c tcpFilterChain) bool { return !slices.Contains(tt.unservable, string(c.parents.listener.Name)) }
+			kept, conflicts := resolvePortSNIDomains(ml.Listeners[0].TcpFilterChains, canServe)
 			var gotChains []string
 			for _, c := range kept {
 				r := c.parents.programmedRoute().Object

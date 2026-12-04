@@ -361,12 +361,14 @@ func sniConflictMessage(owned ownedSNIDomains, routeInfos []*query.RouteInfo) st
 // isolation. Within a listener, it goes to the route with the most specific own
 // hostname, then the oldest route, then by namespace/name.
 //
-// A filter chain keeps the SNI domains it owns and is dropped when it owns none.
+// A filter chain that cannot be translated takes no domains; it is rejected
+// during translation. A filter chain keeps the SNI domains it owns and is dropped
+// when it owns none.
 // The routes that lost SNI domains are returned as conflicts, one per parentRef.
 // A domain lost to the same route on another listener is not a conflict, as the
 // route still serves it; a filter chain dropped that way hands its parentRefs to
 // the filter chain that serves the route.
-func resolvePortSNIDomains(chains []tcpFilterChain) ([]tcpFilterChain, []conflictedRoute) {
+func resolvePortSNIDomains(chains []tcpFilterChain, canServe func(tcpFilterChain) bool) ([]tcpFilterChain, []conflictedRoute) {
 	type candidate struct {
 		idx              int
 		listenerHostname string
@@ -378,10 +380,12 @@ func resolvePortSNIDomains(chains []tcpFilterChain) ([]tcpFilterChain, []conflic
 			routes[i] = c.parents.programmedRoute()
 		}
 	}
-	// A route that produces no filter chain is rejected during translation; it
-	// must not take SNI domains from valid routes.
-	resolved := func(i int) bool {
-		return routes[i] != nil && producesTcpFilterChain(routes[i])
+	// A filter chain that cannot be translated, because its route is invalid or
+	// its listener's TLS config is, is rejected during translation; it must not
+	// take SNI domains from filter chains that can serve them.
+	resolvable := make([]bool, len(chains))
+	for i, c := range chains {
+		resolvable[i] = routes[i] != nil && producesTcpFilterChain(routes[i]) && canServe(c)
 	}
 	precedes := func(a, b candidate) bool {
 		if c := routeutils.CompareHostnameSpecificity(a.listenerHostname, b.listenerHostname); c != 0 {
@@ -407,7 +411,7 @@ func resolvePortSNIDomains(chains []tcpFilterChain) ([]tcpFilterChain, []conflic
 
 	winners := map[string]candidate{}
 	for i, c := range chains {
-		if !resolved(i) {
+		if !resolvable[i] {
 			continue
 		}
 		listenerHostname := string(ptr.Deref(c.parents.listener.Hostname, ""))
@@ -424,7 +428,7 @@ func resolvePortSNIDomains(chains []tcpFilterChain) ([]tcpFilterChain, []conflic
 	keep := make([]bool, len(chains))
 	var conflicts []conflictedRoute
 	for i, c := range chains {
-		if !resolved(i) {
+		if !resolvable[i] {
 			keep[i] = true
 			continue
 		}
@@ -562,7 +566,8 @@ func (ml *MergedListener) TranslateListener(
 	}
 
 	// Translate TCP listeners (if any exist)
-	tcpFilterChains, conflicts := resolvePortSNIDomains(ml.TcpFilterChains)
+	tlsConfigs := &listenerTLSConfigs{kctx: kctx, ctx: ctx, queries: queries, gateway: &ml.gateway}
+	tcpFilterChains, conflicts := resolvePortSNIDomains(ml.TcpFilterChains, tlsConfigs.canServe)
 	for _, c := range conflicts {
 		rejectConflictingRoute(c.routeInfo, c.message, reporter)
 		if !c.partial {
@@ -571,10 +576,9 @@ func (ml *MergedListener) TranslateListener(
 			reportBackendErrors(c.routeInfo, reporter)
 		}
 	}
-	validateUntranslatedListenersTLS(kctx, ctx, queries, &ml.gateway, ml.TcpFilterChains, tcpFilterChains)
 	var matchedTcpListeners []ir.TcpIR
 	for _, tfc := range tcpFilterChains {
-		if tcpListener := tfc.translateTcpFilterChain(kctx, ctx, queries, ml.name, reporter, &ml.gateway); tcpListener != nil {
+		if tcpListener := tfc.translateTcpFilterChain(ml.name, reporter, tlsConfigs); tcpListener != nil {
 			matchedTcpListeners = append(matchedTcpListeners, *tcpListener)
 		}
 	}
@@ -638,11 +642,9 @@ type tcpFilterChainParent struct {
 }
 
 func (tc *tcpFilterChain) translateTcpFilterChain(
-	kctx krt.HandlerContext, ctx context.Context,
-	queries query.GatewayQueries,
 	parentName string,
 	reporter reports.Reporter,
-	gateway *ir.Gateway,
+	tlsConfigs *listenerTLSConfigs,
 ) *ir.TcpIR {
 	parent := tc.parents
 	if len(parent.routesWithHosts) == 0 {
@@ -718,14 +720,11 @@ func (tc *tcpFilterChain) translateTcpFilterChain(
 			return nil
 		}
 
-		tlsConfig, err := translateTLSConfig(kctx, ctx, tc.parents.listener, tc.tls, queries, gateway)
-		if err != nil {
-			// An error and a non-nil tlsConfig means that the listener is partially valid,
-			// and we should continue to translate the listener after writing the error to status
-			reportTLSConfigError(err, tc.listenerReporter, tlsConfig != nil)
-			if tlsConfig == nil {
-				return nil
-			}
+		// An error and a non-nil tlsConfig means that the listener is partially
+		// valid. The error is reported when the TLS config is translated.
+		tlsConfig, err := tlsConfigs.get(tc)
+		if err != nil && tlsConfig == nil {
+			return nil
 		}
 
 		if tlsConfig != nil && len(tlsConfig.AlpnProtocols) == 0 {
@@ -793,15 +792,11 @@ func (tc *tcpFilterChain) translateTcpFilterChain(
 			return nil
 		}
 
-		// Translate TLS config for TLS termination (same as TCPRoute)
-		tlsConfig, err := translateTLSConfig(kctx, ctx, tc.parents.listener, tc.tls, queries, gateway)
-		if err != nil {
-			// An error and a non-nil tlsConfig means that the listener is partially valid,
-			// and we should continue to translate the listener after writing the error to status
-			reportTLSConfigError(err, tc.listenerReporter, tlsConfig != nil)
-			if tlsConfig == nil {
-				return nil
-			}
+		// An error and a non-nil tlsConfig means that the listener is partially
+		// valid. The error is reported when the TLS config is translated.
+		tlsConfig, err := tlsConfigs.get(tc)
+		if err != nil && tlsConfig == nil {
+			return nil
 		}
 
 		if tlsConfig != nil && len(tlsConfig.AlpnProtocols) == 0 {
@@ -826,30 +821,49 @@ func (tc *tcpFilterChain) translateTcpFilterChain(
 	}
 }
 
-// validateUntranslatedListenersTLS validates the TLS config of the Gateway
-// listeners whose filter chains all lost their SNI domains to other listeners of
-// the port. Those filter chains are not translated, and translation is where the
-// TLS config of a TCP or TLS listener is otherwise validated.
-func validateUntranslatedListenersTLS(
-	kctx krt.HandlerContext,
-	ctx context.Context,
-	queries query.GatewayQueries,
-	gateway *ir.Gateway,
-	chains, resolved []tcpFilterChain,
-) {
-	validated := make(map[string]bool, len(resolved))
-	for _, c := range resolved {
-		validated[c.parents.gatewayListenerName] = true
-	}
-	for _, c := range chains {
-		if len(c.parents.routesWithHosts) == 0 || validated[c.parents.gatewayListenerName] {
-			continue
+// listenerTLSConfigs translates the TLS config of each Gateway listener of a
+// port once, and reports its errors on the listener.
+type listenerTLSConfigs struct {
+	kctx       krt.HandlerContext
+	ctx        context.Context
+	queries    query.GatewayQueries
+	gateway    *ir.Gateway
+	byListener map[string]listenerTLSConfig
+}
+
+type listenerTLSConfig struct {
+	config *ir.TLSConfig
+	err    error
+}
+
+// get returns the TLS config of the filter chain's listener. A non-nil config
+// with an error means the listener is partially valid. Each call returns its own
+// copy of the config, as filter chains set their ALPN protocols on it.
+func (l *listenerTLSConfigs) get(tc *tcpFilterChain) (*ir.TLSConfig, error) {
+	name := tc.parents.gatewayListenerName
+	r, ok := l.byListener[name]
+	if !ok {
+		r.config, r.err = translateTLSConfig(l.kctx, l.ctx, tc.parents.listener, tc.tls, l.queries, l.gateway)
+		if r.err != nil {
+			reportTLSConfigError(r.err, tc.listenerReporter, r.config != nil)
 		}
-		validated[c.parents.gatewayListenerName] = true
-		if tlsConfig, err := translateTLSConfig(kctx, ctx, c.parents.listener, c.tls, queries, gateway); err != nil {
-			reportTLSConfigError(err, c.listenerReporter, tlsConfig != nil)
+		if l.byListener == nil {
+			l.byListener = map[string]listenerTLSConfig{}
 		}
+		l.byListener[name] = r
 	}
+	if r.config == nil {
+		return nil, r.err
+	}
+	config := *r.config
+	return &config, r.err
+}
+
+// canServe reports whether the filter chain's listener has a TLS config the
+// filter chain can be translated with.
+func (l *listenerTLSConfigs) canServe(tc tcpFilterChain) bool {
+	config, err := l.get(&tc)
+	return err == nil || config != nil
 }
 
 // programmedRoute returns the route the filter chain is translated from: the

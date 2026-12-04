@@ -19,13 +19,14 @@ Listeners:
   - filterChainMatch:
       serverNames:
       - a.example.com
+      - b.example.com
     filters:
     - name: envoy.filters.network.tcp_proxy
       typedConfig:
         '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
         cluster: kube_default_example-svc_80
-        statPrefix: tls_8443_default_exact-route
-    name: listener~8443-default.exact-route-rule-0
+        statPrefix: tls_8443_default_tls-route
+    name: listener~8443-default.tls-route-rule-0
     transportSocket:
       name: envoy.transport_sockets.tls
       typedConfig:
@@ -47,7 +48,7 @@ Statuses:
     default/example-gateway:
       conditions:
       - lastTransitionTime: null
-        message: 'Some listeners are not programmed: tls-wildcard: Secret default/missing-cert
+        message: 'Some listeners are not programmed: tls-a: Secret default/missing-cert
           not found.'
         reason: ListenersNotValid
         status: "True"
@@ -63,34 +64,6 @@ Statuses:
         status: "False"
         type: ResolvedRefs
       listeners:
-      - attachedRoutes: 1
-        conditions:
-        - lastTransitionTime: null
-          message: Successfully accepted Listener
-          reason: Accepted
-          status: "True"
-          type: Accepted
-        - lastTransitionTime: null
-          message: Successfully verified that Listener has no conflicts
-          reason: NoConflicts
-          status: "False"
-          type: Conflicted
-        - lastTransitionTime: null
-          message: Successfully resolved all references
-          reason: ResolvedRefs
-          status: "True"
-          type: ResolvedRefs
-        - lastTransitionTime: null
-          message: Successfully programmed Listener
-          reason: Programmed
-          status: "True"
-          type: Programmed
-        name: tls-a
-        supportedKinds:
-        - group: gateway.networking.k8s.io
-          kind: TLSRoute
-        - group: gateway.networking.k8s.io
-          kind: TCPRoute
       - attachedRoutes: 1
         conditions:
         - lastTransitionTime: null
@@ -113,14 +86,42 @@ Statuses:
           reason: NoConflicts
           status: "False"
           type: Conflicted
+        name: tls-a
+        supportedKinds:
+        - group: gateway.networking.k8s.io
+          kind: TLSRoute
+        - group: gateway.networking.k8s.io
+          kind: TCPRoute
+      - attachedRoutes: 1
+        conditions:
+        - lastTransitionTime: null
+          message: Successfully accepted Listener
+          reason: Accepted
+          status: "True"
+          type: Accepted
+        - lastTransitionTime: null
+          message: Successfully verified that Listener has no conflicts
+          reason: NoConflicts
+          status: "False"
+          type: Conflicted
+        - lastTransitionTime: null
+          message: Successfully resolved all references
+          reason: ResolvedRefs
+          status: "True"
+          type: ResolvedRefs
+        - lastTransitionTime: null
+          message: Successfully programmed Listener
+          reason: Programmed
+          status: "True"
+          type: Programmed
         name: tls-wildcard
         supportedKinds:
         - group: gateway.networking.k8s.io
           kind: TLSRoute
         - group: gateway.networking.k8s.io
           kind: TCPRoute
-  tlsRoutes:
-    default/exact-route:
+  tcpRoutes:
+    default/tcp-route:
       parents:
       - conditions:
         - lastTransitionTime: null
@@ -144,17 +145,12 @@ Statuses:
           kind: ""
           name: example-gateway
           sectionName: tls-a
-    default/wildcard-route:
+  tlsRoutes:
+    default/tls-route:
       parents:
       - conditions:
         - lastTransitionTime: null
-          message: 'Not programmed, all SNI domains are owned by other routes: a.example.com
-            (owned by TLSRoute default/exact-route)'
-          reason: Conflicted
-          status: "False"
-          type: kgateway.dev/Programmed
-        - lastTransitionTime: null
-          message: Successfully accepted Route
+          message: ""
           reason: Accepted
           status: "True"
           type: Accepted
@@ -163,6 +159,11 @@ Statuses:
           reason: ResolvedRefs
           status: "True"
           type: ResolvedRefs
+        - lastTransitionTime: null
+          message: Successfully programmed Route
+          reason: Programmed
+          status: "True"
+          type: kgateway.dev/Programmed
         controllerName: kgateway
         parentRef:
           group: ""
