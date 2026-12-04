@@ -35,6 +35,18 @@ function body_kinds() {
         sed -e 's#^new_feature$#feature#' -e 's#^bug_fix$#fix#' -e 's#^#kind/#'
 }
 
+# Print the "# Description" section of a PR body, trimmed: everything after that
+# heading up to the next top-level "# " heading. Prints nothing if the section is
+# missing or empty. Matches the check kgateway-dev/pr-kind-labeler made.
+function description_section() {
+    strip_pr_body "$1" | perl -0ne 'if (/^#[ \t]*Description[ \t]*\n(.*?)(?=^#[ \t]|\z)/sm) { (my $d = $1) =~ s/\A\s+|\s+\z//g; print $d }'
+}
+
+# Succeed if a PR body has a "# Description" heading, even with nothing under it.
+function has_description_heading() {
+    strip_pr_body "$1" | grep -qE '^#[[:space:]]*Description[[:space:]]*$'
+}
+
 # Succeed if a PR body has a ```release-note fence, even an empty one.
 function has_release_note_block() {
     strip_pr_body "$1" | grep -qE '^[[:space:]]*```release-note[[:space:]]*$'

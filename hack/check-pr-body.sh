@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Check that a PR body names valid /kind lines and has a usable release-note
-# block, the two fields generate-release-notes.sh reads at release time. Exits 1
-# and prints every problem found if the body is not valid.
+# Check that a PR body has a filled-in "# Description" section, valid /kind
+# lines and a usable release-note block. The last two are the fields
+# generate-release-notes.sh reads at release time. Exits 1 and prints every
+# problem found if the body is not valid.
 #
 # The body comes from the PR_BODY environment variable, not an argument, so CI
 # can pass it without the shell ever expanding it.
@@ -25,6 +26,12 @@ ERRORS=()
 function fail() {
     ERRORS+=("$1")
 }
+
+if ! has_description_heading "$PR_BODY"; then
+    fail "No \"# Description\" section found. Add one, as in the PR template, explaining the change."
+elif [ -z "$(description_section "$PR_BODY")" ]; then
+    fail "The \"# Description\" section is empty. Explain what the change does and why."
+fi
 
 KINDS=$(body_kinds "$PR_BODY")
 SUPPORTED="${SUPPORTED_KINDS[*]}"
@@ -62,4 +69,4 @@ if [ "${#ERRORS[@]}" -gt 0 ]; then
     exit 1
 fi
 
-echo "PR description OK: kinds $(echo "$KINDS" | sed 's#^kind/##' | tr '\n' ' ')and a release-note block."
+echo "PR description OK: a Description section, kinds $(echo "$KINDS" | sed 's#^kind/##' | tr '\n' ' ')and a release-note block."

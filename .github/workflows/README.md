@@ -10,7 +10,7 @@ The following checks are required to pass in order for a PR to be merged:
 Ensures that each commit contains a `Signed-off-by` trailer to adhere to [DCO](https://developercertificate.org/) requirements. See [Submission Process](/devel/contributing/pull-requests.md#submission-process) for more details.
 
 ### [Labeler](./labeler.yaml)
-Checks that the PR description names at least one supported `/kind` and has a `release-note` block that is not empty, using [`hack/check-pr-body.sh`](/hack/check-pr-body.sh). These are the fields [`hack/generate-release-notes.sh`](/hack/generate-release-notes.sh) reads when a release is cut, and both scripts parse them with [`hack/lib/pr-body.sh`](/hack/lib/pr-body.sh). A PR whose only kinds are `design`, `flake` or `test` must use `NONE`, because those kinds never go in release notes. PR descriptions must adhere to the [Pull Request template](/.github/PULL_REQUEST_TEMPLATE.md).
+Checks that the PR description has a filled-in `# Description` section, names at least one supported `/kind`, and has a `release-note` block that is not empty, using [`hack/check-pr-body.sh`](/hack/check-pr-body.sh). The `/kind` and release note are the fields [`hack/generate-release-notes.sh`](/hack/generate-release-notes.sh) reads when a release is cut, and both scripts parse them with [`hack/lib/pr-body.sh`](/hack/lib/pr-body.sh). A PR whose only kinds are `design`, `flake` or `test` must use `NONE`, because those kinds never go in release notes. PR descriptions must adhere to the [Pull Request template](/.github/PULL_REQUEST_TEMPLATE.md).
 
 It runs on `pull_request` with a read-only token and does not write labels. The workflow keeps the name Labeler because branch protection requires its `labeler` check.
 
