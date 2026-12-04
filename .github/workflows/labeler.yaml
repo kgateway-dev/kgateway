@@ -1,24 +1,21 @@
-# This workflow parses the PR description to extract the change type and changelog for release notes.
+# This workflow checks that the PR description names a valid /kind and has a
+# usable release-note block, the two fields hack/generate-release-notes.sh reads
+# when a release is cut. It fails the PR when either is missing or invalid.
 #
-# It uses pull_request_target because most PRs come from forks: on a fork PR,
-# pull_request gets a read-only GITHUB_TOKEN and no secrets, so it could not
-# write labels. That is safe here only because no step checks out or runs PR
-# code; the labeler reads the PR body from the event payload. Keep it that way.
+# It runs on pull_request, not pull_request_target, so it gets a read-only token
+# and never needs an Actions event policy. It does not write labels: the release
+# notes read /kind from the PR body, so kind/* labels are no longer required.
 #
-# GitHub blocks pull_request_target on public repositories unless an Actions
-# event policy allows it (Settings > Actions > Policies). Without that policy
-# every run ends in "startup_failure" with no jobs. The policy must allow both
-# pull_request_target and merge_group for this file. See README.md.
+# The workflow and job names stay "Labeler" / "labeler" because branch
+# protection requires a check with that name.
 name: Labeler
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, reopened, synchronize]
   merge_group:
     types: [checks_requested]
 
 permissions:
-  issues: write
-  pull-requests: write
   contents: read
 
 jobs:
@@ -26,20 +23,21 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # only run this step on PRs, not in the merge queue (we need to explicitly add the merge queue logic because making this check required
-      # causes it to get run in the merge queue as well)
+      # The check is required, so it also runs in the merge queue, where there
+      # is no PR body to read. The PR already passed it before it was queued.
       - name: Conditional skip for merge queue
         if: github.event_name == 'merge_group'
         run: |
           echo "Skipping check in merge queue"
           exit 0
 
-      - name: Sync /kind labels & enforce changelog fields
-        if: github.event_name != 'merge_group'
-        uses: kgateway-dev/pr-kind-labeler@7df01fd3b367aa68271aad255db94693e8f63f68 # main (2026-06-24)
+      - if: github.event_name != 'merge_group'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Github Actions cannot trigger Github Actions, but with this
-          # Personal Access Token we can make labels that trigger
-          # check-labels.yaml. Test this by editing your PR's description to
-          # have no kind and then editing it again to have a kind.
-          token: ${{ secrets.KGATEWAY_CI_TOKEN }}
+          persist-credentials: false
+
+      - name: Check /kind and release note
+        if: github.event_name != 'merge_group'
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: ./hack/check-pr-body.sh

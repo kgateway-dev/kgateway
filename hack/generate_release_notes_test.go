@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -27,15 +26,7 @@ type releaseNotesPR struct {
 // JSON. It checks which section each release note lands in and which notes are
 // left out.
 func TestGenerateReleaseNotes(t *testing.T) {
-	for _, tool := range []string{"bash", "jq", "perl"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			t.Skipf("%s not found on PATH", tool)
-		}
-	}
-	// The script uses associative arrays, which need bash 4 or later.
-	if out, err := exec.Command("bash", "-c", "echo ${BASH_VERSINFO[0]}").Output(); err != nil || atoiOrZero(strings.TrimSpace(string(out))) < 4 {
-		t.Skip("bash 4 or later is required")
-	}
+	skipWithoutScriptTools(t, "jq")
 
 	note := func(text string) string { return "```release-note\n" + text + "\n```\n" }
 	prs := []releaseNotesPR{
@@ -168,12 +159,4 @@ func TestGenerateReleaseNotes(t *testing.T) {
 func writeScript(t *testing.T, path, body string) {
 	t.Helper()
 	require.NoError(t, os.WriteFile(path, []byte("#!/usr/bin/env bash\n"+body), 0o755))
-}
-
-func atoiOrZero(s string) int {
-	n, err := strconv.Atoi(s)
-	if err != nil {
-		return 0
-	}
-	return n
 }

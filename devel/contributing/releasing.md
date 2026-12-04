@@ -156,7 +156,9 @@ GitHub release, so no manual step is required when cutting a release. Under the 
 - Finds all PR numbers from commit messages between the previous tag and the new release
 - Fetches PR details via the GitHub API
 - Extracts content from `release-note` code blocks in PR descriptions
-- Categorizes entries by `kind/` labels (breaking_change, feature, fix, deprecation, documentation, cleanup, install, bump)
+- Categorizes entries by the `/kind` lines in the PR description, falling back to `kind/` labels when the description names none
+  (breaking_change, feature, fix, deprecation, documentation, cleanup, install, bump). Notes from PRs whose only kinds are
+  design, flake or test are left out, and a note with no kind at all goes under "Other Changes".
 
 To preview release notes locally — for example to sanity-check what an upcoming release will include —
 you can invoke the script directly:

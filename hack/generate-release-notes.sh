@@ -15,6 +15,11 @@ REPO_OVERRIDE=""
 TEMP_DIR=""
 declare -A CONTRIBUTORS_MAP
 
+# PR body parsing shared with check-pr-body.sh: body_kinds, extract_release_note,
+# is_none_release_note, has_kind_from, SECTION_ORDER and NO_NOTE_KINDS.
+# shellcheck source=hack/lib/pr-body.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/pr-body.sh"
+
 # Help message
 function show_help() {
     echo "Usage: $0 [options]"
@@ -39,19 +44,9 @@ function cleanup() {
     fi
 }
 
-# Kinds that can carry a release note, in the order their sections appear in the
-# generated notes. A PR may have several kind/* labels; its note is filed under
-# the first of these that is present, so this order doubles as precedence. Every
-# entry needs a matching case in get_section_title.
-SECTION_ORDER=(breaking_change feature fix deprecation documentation cleanup install bump)
-
-# Kinds that never carry a release note, as the PR template says. A PR whose
-# only kinds are these has its note dropped, even if the note is not NONE.
-NO_NOTE_KINDS=(design flake test)
-
-# Section for notes whose PR names no kind at all from either list above. It is
-# not in SECTION_ORDER, so "/kind uncategorized" cannot select it; it is printed
-# last.
+# Section for notes whose PR names no kind from SECTION_ORDER or NO_NOTE_KINDS.
+# It is not in SECTION_ORDER, so "/kind uncategorized" cannot select it; it is
+# printed last.
 UNCATEGORIZED=uncategorized
 OUTPUT_ORDER=("${SECTION_ORDER[@]}" "$UNCATEGORIZED")
 
@@ -85,73 +80,6 @@ function pick_kind() {
         done <<< "$labels"
     done
     return 0
-}
-
-# Succeed if a newline-separated list of label names holds a kind from
-# NO_NOTE_KINDS.
-function has_no_note_kind() {
-    local labels="$1" kind label
-    for kind in "${NO_NOTE_KINDS[@]}"; do
-        while IFS= read -r label; do
-            if [ "$label" = "kind/$kind" ]; then
-                return 0
-            fi
-        done <<< "$labels"
-    done
-    return 1
-}
-
-# Print the kinds named by "/kind <kind>" lines in a PR body, one per line, as
-# kind/<kind> so pick_kind can read them like labels. HTML comments are stripped
-# first so the commented-out examples in the PR template do not count. The
-# parsing mirrors kgateway-dev/pr-kind-labeler, including its deprecated aliases.
-function body_kinds() {
-    local body="$1"
-    echo "$body" | tr -d '\r' | perl -0pe 's/<!--.*?-->//gs' | \
-        sed -nE 's#^/[kK][iI][nN][dD][[:space:]]+([A-Za-z0-9_/-]+).*#\1#p' | \
-        tr '[:upper:]' '[:lower:]' | \
-        sed -e 's#^new_feature$#feature#' -e 's#^bug_fix$#fix#' -e 's#^#kind/#'
-}
-
-# Check if a release note is effectively "NONE"
-function is_none_release_note() {
-    local note="$1"
-    # Convert to lowercase and trim whitespace
-    local normalized=$(echo "$note" | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
-
-    # Check if empty or "none"
-    if [ -z "$normalized" ] || [ "$normalized" = "none" ]; then
-        return 0  # true in bash
-    fi
-    return 1  # false in bash
-}
-
-# Extract release note from PR body
-function extract_release_note() {
-    local body="$1"
-    local in_block=0
-    local note=""
-
-    # Strip Windows carriage returns
-    body=$(echo "$body" | tr -d '\r')
-
-    while IFS= read -r line; do
-        if [[ "$line" =~ ^[[:space:]]*\`\`\`release-note[[:space:]]*$ ]]; then
-            in_block=1
-        elif [[ "$line" =~ ^[[:space:]]*\`\`\`[[:space:]]*$ ]] && [ "$in_block" -eq 1 ]; then
-            in_block=0
-            break
-        elif [ "$in_block" -eq 1 ]; then
-            if [ -n "$note" ]; then
-                note+=$'\n'
-            fi
-            note+="$line"
-        fi
-    done <<< "$body"
-
-    # Trim leading/trailing whitespace while preserving internal formatting
-    note=$(echo "$note" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
-    echo "$note"
 }
 
 # Format a release note for markdown output
@@ -271,7 +199,7 @@ function process_prs() {
             if [[ -z "$KIND_SOURCE" ]]; then
                 KIND_SOURCE="$LABELS"
             fi
-            if has_no_note_kind "$KIND_SOURCE"; then
+            if has_kind_from "$KIND_SOURCE" NO_NOTE_KINDS; then
                 echo "Skipping PR #$PR_NUMBER - its kind ($(echo "$KIND_SOURCE" | grep '^kind/' | tr '\n' ' '| sed 's/ $//')) does not go in release notes"
                 continue
             fi

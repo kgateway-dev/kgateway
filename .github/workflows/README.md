@@ -10,11 +10,9 @@ The following checks are required to pass in order for a PR to be merged:
 Ensures that each commit contains a `Signed-off-by` trailer to adhere to [DCO](https://developercertificate.org/) requirements. See [Submission Process](/devel/contributing/pull-requests.md#submission-process) for more details.
 
 ### [Labeler](./labeler.yaml)
-Parses the PR description to extract the change type and changelog for release notes. PR descriptions must adhere to the [Pull Request template](/.github/PULL_REQUEST_TEMPLATE.md).
+Checks that the PR description names at least one supported `/kind` and has a `release-note` block that is not empty, using [`hack/check-pr-body.sh`](/hack/check-pr-body.sh). These are the fields [`hack/generate-release-notes.sh`](/hack/generate-release-notes.sh) reads when a release is cut, and both scripts parse them with [`hack/lib/pr-body.sh`](/hack/lib/pr-body.sh). A PR whose only kinds are `design`, `flake` or `test` must use `NONE`, because those kinds never go in release notes. PR descriptions must adhere to the [Pull Request template](/.github/PULL_REQUEST_TEMPLATE.md).
 
-This is the only workflow triggered by `pull_request_target`. It needs that trigger to write labels on fork PRs, where `pull_request` gets a read-only token and no secrets. It never checks out or runs PR code.
-
-GitHub blocks `pull_request_target` on public repositories unless an [Actions event policy](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target) allows it. If every Labeler run on a PR ends in `startup_failure` with no jobs, that policy is missing. A repository admin must add one under Settings > Actions > Policies that targets `.github/workflows/labeler.yaml` and allows both `pull_request_target` and `merge_group`. Leaving out `merge_group` would block this required check in the merge queue.
+It runs on `pull_request` with a read-only token and does not write labels. The workflow keeps the name Labeler because branch protection requires its `labeler` check.
 
 ### [Lint](./lint.yaml)
 Checks if there are any linting errors in the Go code, Rust code, Helm charts, or GitHub workflow files.
