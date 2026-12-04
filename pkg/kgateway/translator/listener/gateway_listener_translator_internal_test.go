@@ -514,7 +514,7 @@ func TestResolvePortSNIDomains(t *testing.T) {
 				route := tlsRouteInfo("route", tlsRouteInfoOpts{created: t0, hostnames: []string{"a.example.com"}, sni: []string{"a.example.com"}})
 				return []tlsListenerRoutes{tls(wildcardListener, route), tls(exactListener, byParentRefPort(route))}
 			}(),
-			wantChains: []string{"default/route [a.example.com] x1"},
+			wantChains: []string{"default/route [a.example.com] x2"},
 		},
 	}
 	for _, tt := range tests {

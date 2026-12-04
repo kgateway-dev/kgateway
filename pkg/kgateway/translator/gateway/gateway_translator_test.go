@@ -1636,6 +1636,17 @@ func TestBasic(t *testing.T) {
 		})
 	})
 
+	t.Run("tls listeners of a port sharing an SNI domain give it to the more specific listener", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"tls-routing/sni-shared-across-listeners.yaml"},
+			outputFile: "tls-routing/sni-shared-across-listeners.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
 	t.Run("tlsroute losing its SNI domain through two parentRefs is conflicted on both", func(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"tls-routing/hostname-intersection-precedence-duplicate-parentref.yaml"},

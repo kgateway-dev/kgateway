@@ -364,7 +364,8 @@ func sniConflictMessage(owned ownedSNIDomains, routeInfos []*query.RouteInfo) st
 // A filter chain keeps the SNI domains it owns and is dropped when it owns none.
 // The routes that lost SNI domains are returned as conflicts, one per parentRef.
 // A domain lost to the same route on another listener is not a conflict, as the
-// route still serves it.
+// route still serves it; a filter chain dropped that way hands its parentRefs to
+// the filter chain that serves the route.
 func resolvePortSNIDomains(chains []tcpFilterChain) ([]tcpFilterChain, []conflictedRoute) {
 	type candidate struct {
 		idx              int
@@ -419,14 +420,16 @@ func resolvePortSNIDomains(chains []tcpFilterChain) ([]tcpFilterChain, []conflic
 		}
 	}
 
-	kept := make([]tcpFilterChain, 0, len(chains))
+	out := slices.Clone(chains)
+	keep := make([]bool, len(chains))
 	var conflicts []conflictedRoute
 	for i, c := range chains {
 		if !resolved(i) {
-			kept = append(kept, c)
+			keep[i] = true
 			continue
 		}
 		var owned ownedSNIDomains
+		servedBy := -1
 		for _, domain := range domainsOrCatchAll(c.sniDomains) {
 			switch w := winners[domain].idx; {
 			case w == i:
@@ -436,6 +439,7 @@ func resolvePortSNIDomains(chains []tcpFilterChain) ([]tcpFilterChain, []conflic
 				}
 			case keyOfRoute(routes[w]) == keyOfRoute(routes[i]):
 				// The same route serves the domain from another listener.
+				servedBy = w
 			default:
 				owned.lost = append(owned.lost, lostSNIDomain{domain: domain, winner: w})
 			}
@@ -452,8 +456,20 @@ func resolvePortSNIDomains(chains []tcpFilterChain) ([]tcpFilterChain, []conflic
 				conflicts = append(conflicts, conflictedRoute{routeInfo: ri, message: message, partial: owned.ok})
 			}
 		}
-		if owned.ok {
-			c.sniDomains = owned.sniDomains
+		switch {
+		case owned.ok:
+			out[i].sniDomains = owned.sniDomains
+			keep[i] = true
+		case len(owned.lost) == 0 && servedBy >= 0:
+			// The same route serves every domain of the filter chain from
+			// another listener. Its parentRefs move to that filter chain, so
+			// they are still reported.
+			out[servedBy].parents.routesWithHosts = slices.Concat(out[servedBy].parents.routesWithHosts, c.parents.routesWithHosts)
+		}
+	}
+	kept := make([]tcpFilterChain, 0, len(out))
+	for i, c := range out {
+		if keep[i] {
 			kept = append(kept, c)
 		}
 	}
