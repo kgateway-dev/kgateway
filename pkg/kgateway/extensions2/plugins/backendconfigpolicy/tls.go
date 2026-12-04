@@ -6,6 +6,7 @@ import (
 
 	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	envoytlsv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/tls/v3"
+	"google.golang.org/protobuf/proto"
 	"istio.io/istio/pkg/kube/krt"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/utils/ptr"
@@ -152,7 +153,7 @@ func buildValidationContext(tlsData *tlsData, tlsConfig *kgateway.TLS, tlsContex
 		case gwv1.WellKnownCACertificatesSystem:
 			// A public CA vouches for every hostname it has issued for, so without an
 			// explicit SAN list, pin the certificate to the SNI we are sending.
-			if len(sanMatchers) == 0 && tlsConfig.Sni != nil {
+			if pinsSANToSNI(tlsConfig) {
 				sanMatchers = sslutils.VerifySanListToTypedMatchSanList([]string{*tlsConfig.Sni})
 			}
 			combined := &envoytlsv3.CommonTlsContext_CombinedValidationContext{
@@ -217,6 +218,33 @@ func effectiveWellKnownCACertificates(tlsConfig *kgateway.TLS) *gwv1.WellKnownCA
 		return new(gwv1.WellKnownCACertificatesSystem)
 	}
 	return nil
+}
+
+// pinsSANToSNI reports whether the backend certificate is pinned to sni: the
+// backend is validated against the system CA set, sni is set, and no
+// verifySubjectAltNames are given.
+func pinsSANToSNI(tlsConfig *kgateway.TLS) bool {
+	wellKnown := effectiveWellKnownCACertificates(tlsConfig)
+	return wellKnown != nil && *wellKnown == gwv1.WellKnownCACertificatesSystem &&
+		len(tlsConfig.VerifySubjectAltNames) == 0 && tlsConfig.Sni != nil
+}
+
+// withoutSNISANPin returns a copy of tlsContext without the SAN matcher that
+// buildValidationContext derives from sni, or nil if it derived none.
+// Dynamic forward proxy clusters send each request's host as the SNI and check
+// the certificate against it, and Envoy also enforces the static SAN matchers,
+// so a matcher pinned to the policy's sni would reject certificates that are
+// valid for the request's host.
+func withoutSNISANPin(tlsConfig *kgateway.TLS, tlsContext *envoytlsv3.UpstreamTlsContext) *envoytlsv3.UpstreamTlsContext {
+	if tlsContext == nil || !pinsSANToSNI(tlsConfig) {
+		return nil
+	}
+	if tlsContext.GetCommonTlsContext().GetCombinedValidationContext().GetDefaultValidationContext() == nil {
+		return nil
+	}
+	unpinned := proto.Clone(tlsContext).(*envoytlsv3.UpstreamTlsContext)
+	unpinned.GetCommonTlsContext().GetCombinedValidationContext().GetDefaultValidationContext().MatchTypedSubjectAltNames = nil
+	return unpinned
 }
 
 func translateTLSConfig(

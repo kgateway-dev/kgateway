@@ -52,6 +52,7 @@ type BackendConfigPolicyIR struct {
 	http1ProtocolOptions          *envoycorev3.Http1ProtocolOptions
 	http2ProtocolOptions          *envoycorev3.Http2ProtocolOptions
 	tlsConfig                     *envoytlsv3.UpstreamTlsContext
+	tlsConfigDynamicForwardProxy  *envoytlsv3.UpstreamTlsContext // tlsConfig without the sni SAN pin; see withoutSNISANPin
 	loadBalancerConfig            *LoadBalancerConfigIR
 	healthCheck                   *envoycorev3.HealthCheck
 	outlierDetection              *envoyclusterv3.OutlierDetection
@@ -108,6 +109,10 @@ func (d *BackendConfigPolicyIR) Equals(other any) bool {
 	}
 
 	if !proto.Equal(d.tlsConfig, d2.tlsConfig) {
+		return false
+	}
+
+	if !proto.Equal(d.tlsConfigDynamicForwardProxy, d2.tlsConfigDynamicForwardProxy) {
 		return false
 	}
 
@@ -243,6 +248,12 @@ func hasBackendTLSPolicy(backend ir.BackendObjectIR) bool {
 	return len(backend.AttachedPolicies.Policies[wellknown.BackendTLSPolicyGVK.GroupKind()]) > 0
 }
 
+// isDynamicForwardProxy reports whether the backend is a dynamic forward proxy Backend.
+func isDynamicForwardProxy(backend ir.BackendObjectIR) bool {
+	be, ok := backend.Obj.(*kgateway.Backend)
+	return ok && be.Spec.DynamicForwardProxy != nil
+}
+
 func processBackend(_ context.Context, polir ir.PolicyIR, backend ir.BackendObjectIR, out *envoyclusterv3.Cluster) {
 	pol := polir.(*BackendConfigPolicyIR)
 	if pol.sessionPersistence != nil {
@@ -275,7 +286,11 @@ func processBackend(_ context.Context, polir ir.PolicyIR, backend ir.BackendObje
 	// to the same backend. BCP's TLS config is only applied if there is no attached BackendTLSPolicy.
 	tlsAllowed := pol.tlsConfig != nil && !hasBackendTLSPolicy(backend)
 	if tlsAllowed {
-		typedConfig, err := utils.MessageToAny(pol.tlsConfig)
+		tlsConfig := pol.tlsConfig
+		if pol.tlsConfigDynamicForwardProxy != nil && isDynamicForwardProxy(backend) {
+			tlsConfig = pol.tlsConfigDynamicForwardProxy
+		}
+		typedConfig, err := utils.MessageToAny(tlsConfig)
 		if err != nil {
 			logger.Error("failed to convert tls config to any", "error", err)
 			return
@@ -395,6 +410,7 @@ func translate(
 			errs = append(errs, err)
 		}
 		ir.tlsConfig = tlsConfig
+		ir.tlsConfigDynamicForwardProxy = withoutSNISANPin(pol.Spec.TLS, tlsConfig)
 	}
 
 	if pol.Spec.LoadBalancer != nil {
