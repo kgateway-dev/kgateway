@@ -12,6 +12,10 @@ Ensures that each commit contains a `Signed-off-by` trailer to adhere to [DCO](h
 ### [Labeler](./labeler.yaml)
 Parses the PR description to extract the change type and changelog for release notes. PR descriptions must adhere to the [Pull Request template](/.github/PULL_REQUEST_TEMPLATE.md).
 
+This is the only workflow triggered by `pull_request_target`. It needs that trigger to write labels on fork PRs, where `pull_request` gets a read-only token and no secrets. It never checks out or runs PR code.
+
+GitHub blocks `pull_request_target` on public repositories unless an [Actions event policy](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target) allows it. If every Labeler run on a PR ends in `startup_failure` with no jobs, that policy is missing. A repository admin must add one under Settings > Actions > Policies that targets `.github/workflows/labeler.yaml` and allows both `pull_request_target` and `merge_group`. Leaving out `merge_group` would block this required check in the merge queue.
+
 ### [Lint](./lint.yaml)
 Checks if there are any linting errors in the Go code, Rust code, Helm charts, or GitHub workflow files.
 
