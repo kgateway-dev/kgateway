@@ -38,6 +38,22 @@ function cleanup() {
     fi
 }
 
+# Kinds that can carry a release note, in the order their sections appear in the
+# generated notes. A PR may have several kind/* labels; its note is filed under
+# the first of these that is present, so this order doubles as precedence. Every
+# entry needs a matching case in get_section_title.
+SECTION_ORDER=(breaking_change feature fix deprecation documentation cleanup install bump)
+
+# Kinds that never carry a release note, as the PR template says. A PR whose
+# only kinds are these has its note dropped, even if the note is not NONE.
+NO_NOTE_KINDS=(design flake test)
+
+# Section for notes whose PR names no kind at all from either list above. It is
+# not in SECTION_ORDER, so "/kind uncategorized" cannot select it; it is printed
+# last.
+UNCATEGORIZED=uncategorized
+OUTPUT_ORDER=("${SECTION_ORDER[@]}" "$UNCATEGORIZED")
+
 # Get section title for a given kind
 function get_section_title() {
     local kind="$1"
@@ -50,8 +66,50 @@ function get_section_title() {
         "cleanup") echo "Cleanup" ;;
         "install") echo "Installation Changes" ;;
         "bump") echo "Dependency Updates" ;;
+        "uncategorized") echo "Other Changes" ;;
         *) echo "" ;;
     esac
+}
+
+# Pick the highest-precedence kind from a newline-separated list of label names.
+# Prints nothing if the PR carries no kind that can hold a release note.
+function pick_kind() {
+    local labels="$1" kind label
+    for kind in "${SECTION_ORDER[@]}"; do
+        while IFS= read -r label; do
+            if [ "$label" = "kind/$kind" ]; then
+                echo "$kind"
+                return 0
+            fi
+        done <<< "$labels"
+    done
+    return 0
+}
+
+# Succeed if a newline-separated list of label names holds a kind from
+# NO_NOTE_KINDS.
+function has_no_note_kind() {
+    local labels="$1" kind label
+    for kind in "${NO_NOTE_KINDS[@]}"; do
+        while IFS= read -r label; do
+            if [ "$label" = "kind/$kind" ]; then
+                return 0
+            fi
+        done <<< "$labels"
+    done
+    return 1
+}
+
+# Print the kinds named by "/kind <kind>" lines in a PR body, one per line, as
+# kind/<kind> so pick_kind can read them like labels. HTML comments are stripped
+# first so the commented-out examples in the PR template do not count. The
+# parsing mirrors kgateway-dev/pr-kind-labeler, including its deprecated aliases.
+function body_kinds() {
+    local body="$1"
+    echo "$body" | tr -d '\r' | perl -0pe 's/<!--.*?-->//gs' | \
+        sed -nE 's#^/[kK][iI][nN][dD][[:space:]]+([A-Za-z0-9_/-]+).*#\1#p' | \
+        tr '[:upper:]' '[:lower:]' | \
+        sed -e 's#^new_feature$#feature#' -e 's#^bug_fix$#fix#' -e 's#^#kind/#'
 }
 
 # Check if a release note is effectively "NONE"
@@ -187,22 +245,39 @@ function process_prs() {
             continue
         fi
 
-        # Get PR labels
+        # Decide which section the note belongs to. The /kind lines in the PR
+        # body win; kind/* labels are only a fallback, for PRs whose body names
+        # no kind that carries a note. Both lists can hold several kinds, so the
+        # precedence list does the choosing.
+        BODY_KINDS=$(body_kinds "$PR_BODY")
         LABELS=$(echo "$PR_DATA" | jq -r '.labels[].name')
-
-        # Find the kind label
-        KIND=""
-        while read -r LABEL; do
-            if [[ "$LABEL" =~ ^kind/ ]]; then
-                KIND=${LABEL#kind/}
-                break
-            fi
-        done <<< "$LABELS"
-
-        # Skip if no kind label
+        KIND=$(pick_kind "$BODY_KINDS")
         if [[ -z "$KIND" ]]; then
-            echo "PR #$PR_NUMBER missing kind label, skipping"
-            continue
+            KIND=$(pick_kind "$LABELS")
+        fi
+
+        # Design, flake and test PRs stay out of the notes. Their kind is read
+        # from the same source the section would have been: the body's /kind
+        # lines when it has any, the labels otherwise.
+        if [[ -z "$KIND" ]]; then
+            KIND_SOURCE="$BODY_KINDS"
+            if [[ -z "$KIND_SOURCE" ]]; then
+                KIND_SOURCE="$LABELS"
+            fi
+            if has_no_note_kind "$KIND_SOURCE"; then
+                echo "Skipping PR #$PR_NUMBER - its kind ($(echo "$KIND_SOURCE" | grep '^kind/' | tr '\n' ' '| sed 's/ $//')) does not go in release notes"
+                continue
+            fi
+        fi
+
+        # A note with no eligible kind still goes in, under a catch-all section,
+        # so it is not lost. Warn on stderr so it can be moved before the release.
+        if [[ -z "$KIND" ]]; then
+            echo "WARNING: PR #$PR_NUMBER has a release note but no /kind or kind label that carries one; filed under $(get_section_title "$UNCATEGORIZED")" >&2
+            echo "  body kinds: $(echo "$BODY_KINDS" | tr '\n' ' ')" >&2
+            echo "  labels: $(echo "$LABELS" | tr '\n' ' ')" >&2
+            echo "  note: $RELEASE_NOTE" >&2
+            KIND="$UNCATEGORIZED"
         fi
 
         echo "Found PR #$PR_NUMBER ($KIND): $PR_TITLE"
@@ -285,7 +360,7 @@ process_prs "$OWNER" "$REPO" "$PREVIOUS_TAG" "$CURRENT_TAG" "$TEMP_DIR/prs.txt"
 
 # Check if we found any release notes
 FOUND_NOTES=0
-for KIND in breaking_change feature fix deprecation documentation cleanup install bump; do
+for KIND in "${OUTPUT_ORDER[@]}"; do
     if [[ -f "$TEMP_DIR/$KIND.txt" ]]; then
         FOUND_NOTES=1
         break
@@ -313,7 +388,7 @@ cat > "$OUTPUT_FILE" << EOF
 EOF
 
 # Generate the final release notes
-for KIND in breaking_change feature fix deprecation documentation cleanup install bump; do
+for KIND in "${OUTPUT_ORDER[@]}"; do
     if [[ -f "$TEMP_DIR/$KIND.txt" ]]; then
         SECTION_TITLE=$(get_section_title "$KIND")
         echo -e "\n#### $SECTION_TITLE\n" >> "$OUTPUT_FILE"

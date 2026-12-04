@@ -34,11 +34,6 @@ spec:
       targetPort: https-web-svc
       name: https
 ---
-# nginx cert and key generated via:
-# openssl req -x509 -out ex.crt -keyout ex.key \
-#   -newkey rsa:2048 -days 365 -nodes -sha256 \
-#   -subj '/CN=example.com' -extensions EXT -config <( \
-#    printf "[dn]\nCN=example.com\n[req]\ndistinguished_name = dn\n[EXT]\nsubjectAltName=DNS:example.com\nkeyUsage=digitalSignature\nextendedKeyUsage=serverAuth")
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -65,25 +60,32 @@ data:
         }
       }
     }
+  # Self-signed, valid 100 years. Regenerate with:
+  #   openssl req -x509 -new -key example.key -sha256 -days 36500 \
+  #     -subj "/CN=example.com" \
+  #     -addext "subjectAltName=DNS:example.com" \
+  #     -addext "keyUsage=digitalSignature" \
+  #     -addext "extendedKeyUsage=serverAuth" \
+  #     -out example.crt
   example.crt: |
     -----BEGIN CERTIFICATE-----
-    MIIDFTCCAf2gAwIBAgIUIlv+uw9O1gTwKnf4HvCIFusHWh4wDQYJKoZIhvcNAQEL
-    BQAwFjEUMBIGA1UEAwwLZXhhbXBsZS5jb20wHhcNMjYwNzA3MTY0OTM2WhcNMzYw
-    NzA0MTY0OTM2WjAWMRQwEgYDVQQDDAtleGFtcGxlLmNvbTCCASIwDQYJKoZIhvcN
-    AQEBBQADggEPADCCAQoCggEBAJJiw/saYoXDnvJ2hgLGErN/DEOU7NCFE7h5tECa
-    8uTmBV2m2bXnlXjg6umB0rPsKSOnSpF2qCt64Ll7I+/kODyu/VkuhYA/ki5Wi32V
-    uFU7scb1FwbuhNL1/zq6hRhpsqajmpt6Q7ndpfp1mVXx/dblsufV6dyODkjenU97
-    BukkLXar+G0KBouw1MNqLzN9y6ISuo0BvEvfLBUi0b9NuNXmtICrffBHzVNBf7Sx
-    7KEW4nSO+55AoLJnAga6X0ZvSQju9GXE9iyrV4YRY51fwW/E+jU4GYOlUQow7bEI
-    fOJDupwoUuFsUthhMCNpnJS955hxPFjqmeWJCJs0rTNoU1UCAwEAAaNbMFkwFgYD
-    VR0RBA8wDYILZXhhbXBsZS5jb20wCwYDVR0PBAQDAgeAMBMGA1UdJQQMMAoGCCsG
-    AQUFBwMBMB0GA1UdDgQWBBQRB7nN8rfErGTItgws/E8EPzPSIjANBgkqhkiG9w0B
-    AQsFAAOCAQEAH63LT5aquDjz13D4HuXGiJlXyBnTmYQ5yQRbioeWJp3msai12/MJ
-    /St1T4CyhWV5pUAUDdpjsjgAZjGxntYdw/fs4bJbLqnbKGC5ujObxwZ/tzbPvm+v
-    t0UH8beP4ba5wKzwqeWu3sWMNPwoxyzIRQpInZPSxnqYe/7ataB93d3wLS/AcuU6
-    Lijsx/zJXw0xNoyfJjvqdI0cSoV6lyYggxul06Mc5d08NNeck/gObDc3Ku2IapN3
-    Ith7RWjemymjJw/gQZguqctyRnBaAZZrFES8s6Acqsxa3Ee9Oyk+9OZs6wnXWscZ
-    cmk3NzvSnsKQt+jTR3DZWdUR5Iua0WP6xw==
+    MIIDFzCCAf+gAwIBAgIUIlv+uw9O1gTwKnf4HvCIFusHWh4wDQYJKoZIhvcNAQEL
+    BQAwFjEUMBIGA1UEAwwLZXhhbXBsZS5jb20wIBcNMjYxMjA0MDAwMDAwWhgPMjEy
+    NjExMTAwMDAwMDBaMBYxFDASBgNVBAMMC2V4YW1wbGUuY29tMIIBIjANBgkqhkiG
+    9w0BAQEFAAOCAQ8AMIIBCgKCAQEAkmLD+xpihcOe8naGAsYSs38MQ5Ts0IUTuHm0
+    QJry5OYFXabZteeVeODq6YHSs+wpI6dKkXaoK3rguXsj7+Q4PK79WS6FgD+SLlaL
+    fZW4VTuxxvUXBu6E0vX/OrqFGGmypqOam3pDud2l+nWZVfH91uWy59Xp3I4OSN6d
+    T3sG6SQtdqv4bQoGi7DUw2ovM33LohK6jQG8S98sFSLRv0241ea0gKt98EfNU0F/
+    tLHsoRbidI77nkCgsmcCBrpfRm9JCO70ZcT2LKtXhhFjnV/Bb8T6NTgZg6VRCjDt
+    sQh84kO6nChS4WxS2GEwI2mclL3nmHE8WOqZ5YkImzStM2hTVQIDAQABo1swWTAd
+    BgNVHQ4EFgQUEQe5zfK3xKxkyLYMLPxPBD8z0iIwFgYDVR0RBA8wDYILZXhhbXBs
+    ZS5jb20wCwYDVR0PBAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUFBwMBMA0GCSqGSIb3
+    DQEBCwUAA4IBAQASHhoHTtGNh3zgZTMOyOrUq/Dw/d3feu0PDR+gYBkdwNuYyt3i
+    T1MMbCTM6r9eOtzAjLTlN7eaOfFp3R5jwmVZJ4r8X9eaZph9Q7UyjvxEv+ZOSCnD
+    7jU6Keceg5V7BZUAfQng0/ffOoEKR4ZUDY3dM5Sz0qQFlr/X1WWM8oIaITsKhZDV
+    RCKqKM4/9EMn67PoLB7aJNS0PW8BABlmyAza2+Te6hbgdXJyiMXnUyEuvl08hh7f
+    H2szJvjYHBz5TsrgazG2tm6ZB9vJbAGL6AoJ4GQhEQa/S14GXQY7C6qln+S+K6Kn
+    cQ3HD21roAqtHXMKmGne6EYS9vvv7A656Fhq
     -----END CERTIFICATE-----
 
   example.key: |
