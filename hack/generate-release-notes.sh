@@ -45,8 +45,13 @@ function cleanup() {
 # entry needs a matching case in get_section_title.
 SECTION_ORDER=(breaking_change feature fix deprecation documentation cleanup install bump)
 
-# Section for notes whose PR names no kind that carries a note. It is not in
-# SECTION_ORDER, so "/kind uncategorized" cannot select it; it is printed last.
+# Kinds that never carry a release note, as the PR template says. A PR whose
+# only kinds are these has its note dropped, even if the note is not NONE.
+NO_NOTE_KINDS=(design flake test)
+
+# Section for notes whose PR names no kind at all from either list above. It is
+# not in SECTION_ORDER, so "/kind uncategorized" cannot select it; it is printed
+# last.
 UNCATEGORIZED=uncategorized
 OUTPUT_ORDER=("${SECTION_ORDER[@]}" "$UNCATEGORIZED")
 
@@ -80,6 +85,20 @@ function pick_kind() {
         done <<< "$labels"
     done
     return 0
+}
+
+# Succeed if a newline-separated list of label names holds a kind from
+# NO_NOTE_KINDS.
+function has_no_note_kind() {
+    local labels="$1" kind label
+    for kind in "${NO_NOTE_KINDS[@]}"; do
+        while IFS= read -r label; do
+            if [ "$label" = "kind/$kind" ]; then
+                return 0
+            fi
+        done <<< "$labels"
+    done
+    return 1
 }
 
 # Print the kinds named by "/kind <kind>" lines in a PR body, one per line, as
@@ -242,6 +261,20 @@ function process_prs() {
         KIND=$(pick_kind "$BODY_KINDS")
         if [[ -z "$KIND" ]]; then
             KIND=$(pick_kind "$LABELS")
+        fi
+
+        # Design, flake and test PRs stay out of the notes. Their kind is read
+        # from the same source the section would have been: the body's /kind
+        # lines when it has any, the labels otherwise.
+        if [[ -z "$KIND" ]]; then
+            KIND_SOURCE="$BODY_KINDS"
+            if [[ -z "$KIND_SOURCE" ]]; then
+                KIND_SOURCE="$LABELS"
+            fi
+            if has_no_note_kind "$KIND_SOURCE"; then
+                echo "Skipping PR #$PR_NUMBER - its kind ($(echo "$KIND_SOURCE" | grep '^kind/' | tr '\n' ' '| sed 's/ $//')) does not go in release notes"
+                continue
+            fi
         fi
 
         # A note with no eligible kind still goes in, under a catch-all section,
