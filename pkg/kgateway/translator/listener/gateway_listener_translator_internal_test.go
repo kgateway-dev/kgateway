@@ -520,6 +520,34 @@ func TestResolvePortSNIDomains(t *testing.T) {
 			wantChains: []string{"default/route [a.example.com] x2"},
 		},
 		{
+			name: "a parentRef by port that loses a domain but serves another through another listener is partially conflicted",
+			listeners: []tlsListenerRoutes{
+				tls(wildcardListener, byParentRefPort(tlsRouteInfo("tls-route", tlsRouteInfoOpts{created: t0, hostnames: []string{"a.example.com", "d.example.com"}, sni: []string{"a.example.com", "d.example.com"}}))),
+				tls(exactListener, byParentRefPort(tcpRouteInfo("tcp-route", t1))),
+				tls(listenerIsolationHostname("d.example.com"), byParentRefPort(tlsRouteInfo("tls-route", tlsRouteInfoOpts{created: t0, hostnames: []string{"a.example.com", "d.example.com"}, sni: []string{"d.example.com"}}))),
+			},
+			wantChains: []string{"default/tcp-route [a.example.com] x1", "default/tls-route [d.example.com] x2"},
+			wantConflicts: []sniConflict{{
+				route:   "default/tls-route",
+				message: "Programmed for SNI domains [d.example.com]; not programmed for SNI domains owned by other routes: a.example.com (owned by TCPRoute default/tcp-route)",
+				partial: true,
+			}},
+		},
+		{
+			name: "a parentRef by port that loses domains on several listeners reports them all",
+			listeners: []tlsListenerRoutes{
+				tls(wildcardListener, byParentRefPort(tlsRouteInfo("tls-route", tlsRouteInfoOpts{created: t0, hostnames: []string{"a.example.com", "e.other.com"}, sni: []string{"a.example.com"}}))),
+				tls(nil, byParentRefPort(tlsRouteInfo("tls-route", tlsRouteInfoOpts{created: t0, hostnames: []string{"a.example.com", "e.other.com"}, sni: []string{"a.example.com", "e.other.com"}}))),
+				tls(exactListener, byParentRefPort(tcpRouteInfo("tcp-a", t1))),
+				tls(listenerIsolationHostname("e.other.com"), byParentRefPort(tcpRouteInfo("tcp-e", t1))),
+			},
+			wantChains: []string{"default/tcp-a [a.example.com] x1", "default/tcp-e [e.other.com] x1"},
+			wantConflicts: []sniConflict{{
+				route:   "default/tls-route",
+				message: "Not programmed, all SNI domains are owned by other routes: a.example.com (owned by TCPRoute default/tcp-a), e.other.com (owned by TCPRoute default/tcp-e)",
+			}},
+		},
+		{
 			name: "a listener whose TLS config cannot be translated takes no domains",
 			listeners: []tlsListenerRoutes{
 				tls(wildcardListener, tlsRouteInfo("tls-route", tlsRouteInfoOpts{created: t1, hostnames: []string{"a.example.com", "b.example.com"}, sni: []string{"a.example.com", "b.example.com"}})),

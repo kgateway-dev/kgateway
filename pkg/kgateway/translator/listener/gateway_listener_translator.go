@@ -424,52 +424,106 @@ func resolvePortSNIDomains(chains []tcpFilterChain, canServe func(tcpFilterChain
 		}
 	}
 
+	// A route's parentRef can reach several listeners of the port, for example a
+	// parentRef by port, so its SNI domains are combined across filter chains
+	// before its conflict is reported.
+	type attachmentKey struct {
+		route     routeKey
+		parentRef string
+	}
+	type attachment struct {
+		routeInfo *query.RouteInfo
+		owned     ownedSNIDomains
+	}
+	var order []attachmentKey
+	attachments := map[attachmentKey]*attachment{}
+	record := func(ri *query.RouteInfo, served bool, servedDomains []string, lost []lostSNIDomain) {
+		key := attachmentKey{route: keyOfRoute(ri), parentRef: parentRefKey(ri.ParentRef)}
+		a, ok := attachments[key]
+		if !ok {
+			a = &attachment{routeInfo: ri}
+			attachments[key] = a
+			order = append(order, key)
+		}
+		a.owned.ok = a.owned.ok || served
+		for _, domain := range servedDomains {
+			if !slices.Contains(a.owned.sniDomains, domain) {
+				a.owned.sniDomains = append(a.owned.sniDomains, domain)
+			}
+		}
+		for _, l := range lost {
+			if !slices.ContainsFunc(a.owned.lost, func(o lostSNIDomain) bool { return o.domain == l.domain }) {
+				a.owned.lost = append(a.owned.lost, l)
+			}
+		}
+	}
+
 	out := slices.Clone(chains)
 	keep := make([]bool, len(chains))
-	var conflicts []conflictedRoute
 	for i, c := range chains {
 		if !resolvable[i] {
 			keep[i] = true
 			continue
 		}
-		var owned ownedSNIDomains
+		var owned []string
+		var lost []lostSNIDomain
+		// served also counts the domains the same route serves from another
+		// listener, as the route's parentRefs are reported as served for them.
+		var served []string
+		ownsAny, servesAny := false, false
 		servedBy := -1
 		for _, domain := range domainsOrCatchAll(c.sniDomains) {
 			switch w := winners[domain].idx; {
 			case w == i:
-				owned.ok = true
+				ownsAny = true
 				if domain != "" {
-					owned.sniDomains = append(owned.sniDomains, domain)
+					owned = append(owned, domain)
 				}
 			case keyOfRoute(routes[w]) == keyOfRoute(routes[i]):
-				// The same route serves the domain from another listener.
 				servedBy = w
 			default:
-				owned.lost = append(owned.lost, lostSNIDomain{domain: domain, winner: w})
+				lost = append(lost, lostSNIDomain{domain: domain, winner: w})
+				continue
+			}
+			servesAny = true
+			if domain != "" {
+				served = append(served, domain)
 			}
 		}
-		if len(owned.lost) > 0 {
-			message := sniConflictMessage(owned, routes)
-			programmed := keyOfRoute(routes[i])
-			for _, ri := range c.parents.routesWithHosts {
+		programmed := keyOfRoute(routes[i])
+		for _, ri := range c.parents.routesWithHosts {
+			if keyOfRoute(ri) == programmed {
+				record(ri, servesAny, served, lost)
+			} else if !ownsAny {
 				// The other routes of a kept filter chain are rejected during
-				// translation in favor of its programmed route.
-				if owned.ok && keyOfRoute(ri) != programmed {
-					continue
-				}
-				conflicts = append(conflicts, conflictedRoute{routeInfo: ri, message: message, partial: owned.ok})
+				// translation in favor of its programmed route; those of a
+				// dropped filter chain lose with it.
+				record(ri, false, nil, lost)
 			}
 		}
 		switch {
-		case owned.ok:
-			out[i].sniDomains = owned.sniDomains
+		case ownsAny:
+			out[i].sniDomains = owned
 			keep[i] = true
-		case len(owned.lost) == 0 && servedBy >= 0:
-			// The same route serves every domain of the filter chain from
-			// another listener. Its parentRefs move to that filter chain, so
-			// they are still reported.
+		case servedBy >= 0:
+			// The same route serves domains of the filter chain from another
+			// listener. Its parentRefs move to that filter chain, so they are
+			// accepted and their backends validated there.
 			out[servedBy].parents.routesWithHosts = slices.Concat(out[servedBy].parents.routesWithHosts, c.parents.routesWithHosts)
 		}
+	}
+
+	var conflicts []conflictedRoute
+	for _, key := range order {
+		a := attachments[key]
+		if len(a.owned.lost) == 0 {
+			continue
+		}
+		conflicts = append(conflicts, conflictedRoute{
+			routeInfo: a.routeInfo,
+			message:   sniConflictMessage(a.owned, routes),
+			partial:   a.owned.ok,
+		})
 	}
 	kept := make([]tcpFilterChain, 0, len(out))
 	for i, c := range out {
@@ -478,6 +532,13 @@ func resolvePortSNIDomains(chains []tcpFilterChain, canServe func(tcpFilterChain
 		}
 	}
 	return kept, conflicts
+}
+
+// parentRefKey identifies a parentRef by value; its optional fields are pointers.
+func parentRefKey(p gwv1.ParentReference) string {
+	return fmt.Sprintf("%s/%s/%s/%s/%s/%d",
+		ptr.Deref(p.Group, ""), ptr.Deref(p.Kind, ""), ptr.Deref(p.Namespace, ""), p.Name,
+		ptr.Deref(p.SectionName, ""), ptr.Deref(p.Port, 0))
 }
 
 // routeKey identifies a route regardless of the parentRef it is attached through.
