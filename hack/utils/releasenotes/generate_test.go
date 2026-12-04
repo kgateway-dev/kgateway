@@ -83,6 +83,10 @@ func TestGenerateNotes(t *testing.T) {
 		13: newPR("heidi", "/kind fix\nno block"),
 		// A release-note block inside an HTML comment does not count.
 		17: newPR("heidi", "/kind fix\n<!--\n"+note("Template example.")+"-->\n"),
+		// A misspelled tag is not a release-note block; a closing fence at the
+		// end of the note's line still closes it.
+		20: newPR("judy", "/kind fix\n```release-notes\nMisspelled tag.\n```\n"),
+		21: newPR("judy", "/kind fix\n```release-note\nFence on the same line. ```\n"),
 		// Multi-line notes keep their lines and put the link on its own line.
 		14: newPR("ivan", "/kind bump\n"+note("Bump things:\n- a\n- b")),
 		// Copilot is not listed as a contributor.
@@ -92,7 +96,7 @@ func TestGenerateNotes(t *testing.T) {
 	issues := map[int]pullRequest{18: newPR("alice", "An issue body.")}
 
 	var log strings.Builder
-	for n := range 20 {
+	for n := range 22 {
 		if n > 0 {
 			fmt.Fprintf(&log, "change %d (#%d)\n\n", n, n)
 		}
@@ -128,6 +132,7 @@ func TestGenerateNotes(t *testing.T) {
 		"* Fix one. " + link(1),
 		"* Label fills in for a test body. " + link(3),
 		"* Body fix. " + link(5),
+		"* Fence on the same line. " + link(21),
 		"",
 		"#### Documentation",
 		"",
@@ -154,7 +159,7 @@ func TestGenerateNotes(t *testing.T) {
 		"Thanks to all the contributors who made this release possible:",
 		"",
 		avatar("alice") + avatar("bob") + avatar("carol") + avatar("dave") + avatar("erin") +
-			avatar("frank") + avatar("grace") + avatar("heidi") + avatar("ivan"),
+			avatar("frank") + avatar("grace") + avatar("heidi") + avatar("ivan") + avatar("judy"),
 		"",
 	}, "\n")
 	require.Equal(t, want, got, "logs:\n%s", logs.String())
@@ -164,6 +169,7 @@ func TestGenerateNotes(t *testing.T) {
 		"Skipping PR #9: its kinds (flake) do not go in release notes",
 		"Skipping PR #16: its kinds (test) do not go in release notes",
 		"Skipping PR #18: no release note",
+		"Skipping PR #20: no release note",
 		"Skipping #19: no pull request or issue with that number",
 		"WARNING: PR #10 has a release note",
 	} {
