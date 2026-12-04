@@ -1570,6 +1570,17 @@ func TestBasic(t *testing.T) {
 		})
 	})
 
+	t.Run("tlsroute narrower than its listener under a wildcard https listener on the same port", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"tls-routing/tlsroute-narrower-than-listener-under-https-wildcard.yaml"},
+			outputFile: "tls-routing/tlsroute-narrower-than-listener-under-https-wildcard.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
 	t.Run("tlsroute with missing backend reports correctly", func(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"tls-routing/missing-backend.yaml"},
@@ -3566,6 +3577,17 @@ func TestBasic(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"invalid-filter-chains/https-mixed-listeners.yaml"},
 			outputFile: "invalid-filter-chains/https-mixed-listeners.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("HTTPS listener with invalid secret ref under a wildcard listener on the same port", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"invalid-filter-chains/https-invalid-secret-ref-under-wildcard.yaml"},
+			outputFile: "invalid-filter-chains/https-invalid-secret-ref-under-wildcard.yaml",
 			gwNN: types.NamespacedName{
 				Namespace: "default",
 				Name:      "example-gateway",

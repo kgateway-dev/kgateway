@@ -528,31 +528,49 @@ func (ml *MergedListener) TranslateListener(
 		httpFilterChains = append(httpFilterChains, httpFilterChain)
 	}
 
-	// Translate HTTPS filter chains. Index the slice so each chain's Listener points
-	// into it rather than at a per-iteration copy.
-	for i := range ml.httpsFilterChains {
-		httpsFilterChain, err := ml.httpsFilterChains[i].translateHttpsFilterChain(
-			kctx,
-			ctx,
-			queries,
-			reporter,
-			&ml.gateway,
-		)
+	// sniParents are the filter chains that SNI matching selects from on this port, one entry
+	// per SNI domain, with a nil hostname for a filter chain that matches any SNI. The HTTPS
+	// filter chains are built last, because they need all of them.
+	var sniParents []httpFilterChainParent
+
+	// Translate TCP listeners (if any exist)
+	var matchedTcpListeners []ir.TcpIR
+	for _, tfc := range ml.TcpFilterChains {
+		tcpListener := tfc.translateTcpFilterChain(kctx, ctx, queries, ml.name, reporter, &ml.gateway)
+		if tcpListener == nil {
+			continue
+		}
+		matchedTcpListeners = append(matchedTcpListeners, *tcpListener)
+		sniParents = appendSNIParents(sniParents, tfc.parents.gatewayListenerName, tfc.parents.listener, tcpListener.Matcher.SniDomains)
+	}
+
+	// Translate the TLS config of the HTTPS filter chains. A chain without one is not programmed.
+	httpsTLSConfigs := make([]*ir.TLSConfig, len(ml.httpsFilterChains))
+	httpsProgrammed := make([]bool, len(ml.httpsFilterChains))
+	for i, hfc := range ml.httpsFilterChains {
+		tlsConfig, err := hfc.translateTLS(kctx, ctx, queries, &ml.gateway)
 		if err != nil {
 			// Log and skip invalid HTTPS filter chains
 			logger.Error("failed to translate HTTPS filter chain for listener", "listener", ml.name, "error", err)
 			continue
 		}
-
-		httpFilterChains = append(httpFilterChains, *httpsFilterChain)
+		httpsTLSConfigs[i], httpsProgrammed[i] = tlsConfig, true
+		sniParents = appendSNIParents(sniParents, hfc.gatewayListenerName, hfc.listener, listenerSNIDomains(hfc.listener))
 	}
 
-	// Translate TCP listeners (if any exist)
-	var matchedTcpListeners []ir.TcpIR
-	for _, tfc := range ml.TcpFilterChains {
-		if tcpListener := tfc.translateTcpFilterChain(kctx, ctx, queries, ml.name, reporter, &ml.gateway); tcpListener != nil {
-			matchedTcpListeners = append(matchedTcpListeners, *tcpListener)
+	rejected := ml.unprogrammedHostnames(sniParents)
+	sniParents = append(sniParents, rejected...)
+
+	// Translate HTTPS filter chains. Index the slice so each chain's Listener points
+	// into it rather than at a per-iteration copy.
+	for i := range ml.httpsFilterChains {
+		// Also build the virtual hosts of a chain that is not programmed, so that route
+		// errors are reported on the routes.
+		virtualHosts := ml.httpsFilterChains[i].buildVirtualHosts(ctx, reporter, sniParents)
+		if !httpsProgrammed[i] {
+			continue
 		}
+		httpFilterChains = append(httpFilterChains, ml.httpsFilterChains[i].filterChain(httpsTLSConfigs[i], virtualHosts))
 	}
 
 	// Only report errors if ALL TCP filter chains failed (port is not programmed)
@@ -583,9 +601,102 @@ func (ml *MergedListener) TranslateListener(
 		BindPort:          uint32(ml.port),       //nolint:gosec // G115: Gateway listener port is int32, always positive, safe to convert to uint32
 		AttachedPolicies:  ir.AttachedPolicies{}, // TODO: find policies attached to listener and attach them <- this might not be possible due to listener merging. also a gw listener ~= envoy filter chain; and i don't believe we need policies there
 		HttpFilterChain:   httpFilterChains,
-		TcpFilterChain:    matchedTcpListeners,
+		TcpFilterChain:    append(matchedTcpListeners, rejectFilterChains(rejected)...),
 		PolicyAncestorRef: ml.listener.PolicyAncestorRef,
 	}
+}
+
+// appendSNIParents appends to parents an httpFilterChainParent of the Gateway listener for each SNI domain
+// of one of its filter chains, or one without a hostname when the filter chain matches any SNI.
+func appendSNIParents(parents []httpFilterChainParent, gatewayListenerName string, listener ir.Listener, sniDomains []string) []httpFilterChainParent {
+	if len(sniDomains) == 0 {
+		listener.Hostname = nil
+		return append(parents, httpFilterChainParent{gatewayListenerName: gatewayListenerName, gatewayListener: listener})
+	}
+	for _, domain := range sniDomains {
+		listener.Hostname = new(gwv1.Hostname(domain))
+		parents = append(parents, httpFilterChainParent{gatewayListenerName: gatewayListenerName, gatewayListener: listener})
+	}
+	return parents
+}
+
+// unprogrammedHostnames returns, as httpFilterChainParents, the hostnames of the HTTPS and TLS listeners
+// of the port that no filter chain (sniParents) matches exactly, but a less specific one does: Envoy picks
+// the filter chain with the most specific SNI match, so connections for these hostnames would be served
+// by a wildcard or hostname-less listener, with its certificate, client certificate validation and routes.
+// They are the hostnames of
+//   - HTTPS listeners whose TLS config cannot be translated, for example because their certificate Secret
+//     or required client CA is missing;
+//   - TLS listeners without a route that translates;
+//   - TLS listeners whose TLSRoutes claim only part of the listener hostname.
+//
+// A hostname that no filter chain would serve needs nothing: Envoy closes connections that match no
+// filter chain. Listeners rejected earlier by validateGateway never reach this point.
+func (ml *MergedListener) unprogrammedHostnames(sniParents []httpFilterChainParent) []httpFilterChainParent {
+	listeners := make([]httpFilterChainParent, 0, len(ml.httpsFilterChains)+len(ml.TcpFilterChains))
+	for _, hfc := range ml.httpsFilterChains {
+		listeners = append(listeners, httpFilterChainParent{gatewayListenerName: hfc.gatewayListenerName, gatewayListener: hfc.listener})
+	}
+	for _, tfc := range ml.TcpFilterChains {
+		if tfc.tls != nil {
+			listeners = append(listeners, httpFilterChainParent{gatewayListenerName: tfc.parents.gatewayListenerName, gatewayListener: tfc.parents.listener})
+		}
+	}
+
+	var rejected []httpFilterChainParent
+	seen := map[string]bool{}
+	for _, l := range listeners {
+		if l.gatewayListener.Hostname == nil || *l.gatewayListener.Hostname == "" {
+			// Nothing is less specific than a listener without a hostname.
+			continue
+		}
+		hostname := string(*l.gatewayListener.Hostname)
+		if seen[hostname] || !sniServedByLessSpecificFilterChain(hostname, sniParents) {
+			continue
+		}
+		seen[hostname] = true
+		rejected = append(rejected, l)
+	}
+	return rejected
+}
+
+// sniServedByLessSpecificFilterChain reports whether Envoy would give the connections for the SNI domain
+// to one of the filter chains (sniParents) because it matches a less specific wildcard, or any SNI. It is
+// false when a filter chain matches the very same domain, which then needs (and, as Envoy rejects duplicate
+// matches, allows) no other chain.
+func sniServedByLessSpecificFilterChain(sniDomain string, sniParents []httpFilterChainParent) bool {
+	lessSpecific := false
+	for _, p := range sniParents {
+		if p.gatewayListener.Hostname == nil || *p.gatewayListener.Hostname == "" {
+			lessSpecific = true
+			continue
+		}
+		domain := string(*p.gatewayListener.Hostname)
+		if domain == sniDomain {
+			return false
+		}
+		if suffix, wildcard := strings.CutPrefix(domain, "*."); wildcard && strings.HasSuffix(sniDomain, "."+suffix) {
+			lessSpecific = true
+		}
+	}
+	return lessSpecific
+}
+
+// rejectFilterChains returns a filter chain for the hostname of each of the listeners that closes the
+// connection: its tcp_proxy points at the blackhole cluster, which is never materialized.
+func rejectFilterChains(listeners []httpFilterChainParent) []ir.TcpIR {
+	filterChains := make([]ir.TcpIR, 0, len(listeners))
+	for _, l := range listeners {
+		filterChains = append(filterChains, ir.TcpIR{
+			FilterChainCommon: ir.FilterChainCommon{
+				FilterChainName: l.gatewayListenerName,
+				StatPrefix:      buildStatPrefix("rejected", l.gatewayListener.Port, listenerStatSegments(l.gatewayListener)...),
+				Matcher:         ir.FilterChainMatch{SniDomains: []string{string(*l.gatewayListener.Hostname)}},
+			},
+			BackendRefs: []ir.BackendRefIR{{ClusterName: wellknown.BlackholeClusterName}},
+		})
+	}
+	return filterChains
 }
 
 // tcpFilterChain each one represents a Gateway listener that has been merged into a single kgateway Listener
@@ -1072,47 +1183,14 @@ type httpsFilterChain struct {
 	attachedPolicies ir.AttachedPolicies
 }
 
-func (hfc *httpsFilterChain) translateHttpsFilterChain(
+// translateTLS translates the TLS config of the filter chain. An error means that the chain cannot be
+// programmed; it has been reported on the listener.
+func (hfc *httpsFilterChain) translateTLS(
 	kctx krt.HandlerContext,
 	ctx context.Context,
 	queries query.GatewayQueries,
-	reporter reports.Reporter,
 	gateway *ir.Gateway,
-) (*ir.HttpFilterChainIR, error) {
-	// process routes first, so any route related errors are reported on the httproute.
-	routesByHost := map[string]routeutils.SortableRoutes{}
-	buildRoutesPerHost(
-		ctx,
-		routesByHost,
-		hfc.routesWithHosts,
-		reporter,
-	)
-
-	var (
-		virtualHostNames = map[string]bool{}
-		virtualHosts     = []*ir.VirtualHost{}
-	)
-	for host, vhostRoutes := range routesByHost {
-		slices.SortStableFunc(vhostRoutes, func(a, b *routeutils.SortableRoute) int {
-			return a.CompareTo(b)
-		})
-		vhostName := makeVhostName(ctx, hfc.gatewayListenerName, host)
-		if !virtualHostNames[vhostName] {
-			virtualHostNames[vhostName] = true
-			virtualHost := &ir.VirtualHost{
-				Name:     vhostName,
-				Hostname: host,
-				Rules:    vhostRoutes.ToRoutes(),
-			}
-			virtualHosts = append(virtualHosts, virtualHost)
-		}
-	}
-
-	var matcher ir.FilterChainMatch
-	if hfc.sniDomain != nil {
-		matcher.SniDomains = []string{string(*hfc.sniDomain)}
-	}
-
+) (*ir.TLSConfig, error) {
 	tlsConfig, err := translateTLSConfig(
 		kctx,
 		ctx,
@@ -1129,11 +1207,79 @@ func (hfc *httpsFilterChain) translateHttpsFilterChain(
 			return nil, err
 		}
 	}
+	return tlsConfig, nil
+}
+
+// buildVirtualHosts translates the routes of the filter chain into its virtual hosts.
+//
+// SNI matching only selects the filter chain. The virtual host is selected by the authority of each
+// request, and a client may reuse a connection for any authority that the certificate covers. So the
+// filter chain must not serve the hostnames that SNI matching gives to the more specific filter chains
+// of the port (sniParents), and answers 421 Misdirected Request for them, which makes the client retry
+// on a new connection; see misdirectedHostnames.
+func (hfc *httpsFilterChain) buildVirtualHosts(
+	ctx context.Context,
+	reporter reports.Reporter,
+	sniParents []httpFilterChainParent,
+) []*ir.VirtualHost {
+	parent := httpFilterChainParent{
+		gatewayListenerName: hfc.gatewayListenerName,
+		gatewayListener:     hfc.listener,
+	}
+
+	// process routes first, so any route related errors are reported on the httproute.
+	routesByHost := map[string]routeutils.SortableRoutes{}
+	buildRoutesPerHostWithHostnamesFilter(
+		ctx,
+		routesByHost,
+		hfc.routesWithHosts,
+		reporter,
+		func(hostnames []string) []string {
+			return filterHTTPListenerIsolationHostnames(parent, sniParents, hostnames)
+		},
+	)
+
+	var (
+		virtualHostNames = map[string]bool{}
+		virtualHosts     = []*ir.VirtualHost{}
+	)
+	addVirtualHost := func(host string, vhostRoutes routeutils.SortableRoutes, misdirected bool) {
+		slices.SortStableFunc(vhostRoutes, func(a, b *routeutils.SortableRoute) int {
+			return a.CompareTo(b)
+		})
+		vhostName := makeVhostName(ctx, hfc.gatewayListenerName, host)
+		if !virtualHostNames[vhostName] {
+			virtualHostNames[vhostName] = true
+			virtualHost := &ir.VirtualHost{
+				Name:               vhostName,
+				Hostname:           host,
+				Rules:              vhostRoutes.ToRoutes(),
+				MisdirectedRequest: misdirected,
+			}
+			virtualHosts = append(virtualHosts, virtualHost)
+		}
+	}
+	for host, vhostRoutes := range routesByHost {
+		addVirtualHost(host, vhostRoutes, false)
+	}
+	for _, host := range misdirectedHostnames(parent, sniParents) {
+		addVirtualHost(host, nil, true)
+	}
+
 	slices.SortFunc(virtualHosts, func(a, b *ir.VirtualHost) int {
 		return cmp.Compare(a.Name, b.Name)
 	})
+	return virtualHosts
+}
 
-	return &ir.HttpFilterChainIR{
+// filterChain returns the IR of the programmed filter chain.
+func (hfc *httpsFilterChain) filterChain(tlsConfig *ir.TLSConfig, virtualHosts []*ir.VirtualHost) ir.HttpFilterChainIR {
+	var matcher ir.FilterChainMatch
+	if hfc.sniDomain != nil {
+		matcher.SniDomains = []string{string(*hfc.sniDomain)}
+	}
+
+	return ir.HttpFilterChainIR{
 		FilterChainCommon: ir.FilterChainCommon{
 			FilterChainName: hfc.gatewayListenerName,
 			Listener:        &hfc.listener,
@@ -1143,16 +1289,33 @@ func (hfc *httpsFilterChain) translateHttpsFilterChain(
 		},
 		AttachedPolicies: hfc.attachedPolicies,
 		Vhosts:           virtualHosts,
-	}, nil
+	}
 }
 
-func buildRoutesPerHost(
-	ctx context.Context,
-	routesByHost map[string]routeutils.SortableRoutes,
-	routes []*query.RouteInfo,
-	reporter reports.Reporter,
-) {
-	buildRoutesPerHostWithHostnamesFilter(ctx, routesByHost, routes, reporter, nil)
+// misdirectedHostnames returns the hostnames that the HTTPS filter chain of parent answers with 421
+// Misdirected Request: those of the more specific filter chains of the port (sniParents) within the
+// listener hostname, which SNI matching gives their connections to. Without them, a wildcard virtual
+// host of the chain would match these hostnames; route hostnames within them are left out of the chain
+// by filterHTTPListenerIsolationHostnames.
+//
+// The chain does not answer 421 for authorities outside its listener hostname that another filter chain
+// takes, which the Gateway API Listener hostname rules ask for too: requests for them get 404.
+func misdirectedHostnames(parent httpFilterChainParent, sniParents []httpFilterChainParent) []string {
+	var hostnames []string
+	seen := map[string]bool{}
+	for _, candidate := range sniParents {
+		if candidate.gatewayListenerName == parent.gatewayListenerName ||
+			!listenerHostnamePrecedes(parent.gatewayListener.Hostname, candidate.gatewayListener.Hostname) {
+			continue
+		}
+		// a filter chain that precedes another one always has a hostname
+		hostname := string(*candidate.gatewayListener.Hostname)
+		if !seen[hostname] && listenerHostnameCoversRouteHostname(parent.gatewayListener.Hostname, hostname) {
+			seen[hostname] = true
+			hostnames = append(hostnames, hostname)
+		}
+	}
+	return hostnames
 }
 
 type routeHostnamesFilter func([]string) []string
@@ -1712,6 +1875,8 @@ func GenerateListenerNameFromPort(port gwv1.PortNumber) string {
 //	https_<port>_<lsNamespace>_<lsName>_<section>      HTTPS ListenerSet listener
 //	tcp_<port>_<routeNamespace>_<routeName>            TCPRoute
 //	tls_<port>_<routeNamespace>_<routeName>            TLSRoute
+//	rejected_<port>_<section>                          refused hostname of an HTTPS or TLS Gateway listener
+//	rejected_<port>_<lsNamespace>_<lsName>_<section>   refused hostname of an HTTPS or TLS ListenerSet listener
 //
 // Segments are joined with "_", which Kubernetes names never contain, and the
 // IR translator replaces "." with "_" so each prefix is a single stat segment.

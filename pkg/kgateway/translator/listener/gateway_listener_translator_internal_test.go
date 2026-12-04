@@ -149,11 +149,12 @@ func TestBuildRoutesPerHostWithHostnamesFilter(t *testing.T) {
 		reporter := reports.NewReporter(&reportMap)
 		routesByHost := map[string]routeutils.SortableRoutes{}
 
-		buildRoutesPerHost(
+		buildRoutesPerHostWithHostnamesFilter(
 			context.Background(),
 			routesByHost,
 			[]*query.RouteInfo{listenerIsolationRouteInfo(nil)},
 			reporter,
+			nil,
 		)
 
 		if _, ok := routesByHost["*"]; !ok {
