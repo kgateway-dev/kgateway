@@ -101,7 +101,7 @@ spec:
             kind: Secret
             name: test-tls-ecdsa-p256
         options:
-          # SHA256 fingerprint of client-8443.crt - see CLIENT_CERTS_README.md for generation
+          # SHA256 fingerprint of client-8443.crt in certs/ca1/client-certs-8443-9443-secret.yaml.
           kgateway.dev/verify-certificate-hash: "E4:A2:A4:F3:A5:3B:30:74:61:59:28:11:F1:E2:6A:3F:49:7B:8A:F7:BC:F8:0C:26:09:18:D8:8F:8B:D5:50:E8"
       allowedRoutes:
         namespaces:
@@ -119,7 +119,7 @@ spec:
             kind: Secret
             name: test-tls-ecdsa-p256
         options:
-          # SHA256 fingerprint of client-9443.crt - see CLIENT_CERTS_README.md for generation
+          # SHA256 fingerprint of client-9443.crt in certs/ca1/client-certs-8443-9443-secret.yaml.
           kgateway.dev/verify-certificate-hash: "F3:9B:35:25:7B:C2:94:AF:E1:00:F8:3D:5C:2E:42:98:C9:0A:80:76:A4:1C:2B:C9:DC:B8:C1:FD:AC:89:55:E2,
                                                  FC1B6F225ED06510D268A47E3363C19948DD19BBB8A92C211605F4604757ABAA"
       allowedRoutes:
