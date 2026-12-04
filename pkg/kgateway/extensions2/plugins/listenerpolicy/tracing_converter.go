@@ -103,6 +103,12 @@ func translateTracing(
 			Value: *config.SpawnUpstreamSpan,
 		}
 	}
+	if config.Operation != nil {
+		tracingConfig.Operation = *config.Operation
+	}
+	if config.UpstreamOperation != nil {
+		tracingConfig.UpstreamOperation = *config.UpstreamOperation
+	}
 
 	return provider, tracingConfig, nil
 }

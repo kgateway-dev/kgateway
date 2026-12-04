@@ -30,6 +30,12 @@ env:
   CONTROLLER_CACHE_REF: ghcr.io/${{ github.repository_owner }}/kgateway-cache
   SDS_CACHE_REF: ghcr.io/${{ github.repository_owner }}/sds-cache
 
+# Declared so this workflow does not depend on the repository's default
+# GITHUB_TOKEN permissions. actions: read is for prep-go-runner's cancel step.
+permissions:
+  contents: read
+  actions: read
+
 jobs:
   build_e2e_images:
     name: Build End-to-End Images
