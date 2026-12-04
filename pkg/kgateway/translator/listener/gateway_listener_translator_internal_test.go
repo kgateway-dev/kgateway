@@ -546,20 +546,21 @@ func TestResolvePortSNIDomains(t *testing.T) {
 			require.Len(t, ml.Listeners, 1)
 
 			// Only the filter chains that translate reach the resolver.
-			var translated []tcpFilterChain
+			var translated []translatedTcpChain
 			for _, c := range ml.Listeners[0].TcpFilterChains {
 				if r, ok := c.parents.programmedRoute().Object.(*ir.TlsRouteIR); !ok || len(r.Backends) > 0 {
-					translated = append(translated, c)
+					translated = append(translated, translatedTcpChain{source: c})
 				}
 			}
-			owned, conflicts := resolvePortSNIDomains(translated, ml.Listeners[0].sniListeners)
+			conflicts := resolvePortSNIDomains(translated, ml.Listeners[0].sniListeners)
 			var gotChains []string
-			for i, c := range translated {
-				if !owned[i].ok {
+			for _, c := range translated {
+				fc, ok := c.programmed()
+				if !ok {
 					continue
 				}
-				r := c.parents.programmedRoute().Object
-				gotChains = append(gotChains, fmt.Sprintf("%s/%s %v x%d", r.GetNamespace(), r.GetName(), owned[i].sniDomains, len(c.parents.routesWithHosts)))
+				r := c.source.parents.programmedRoute().Object
+				gotChains = append(gotChains, fmt.Sprintf("%s/%s %v x%d", r.GetNamespace(), r.GetName(), fc.Matcher.SniDomains, len(c.source.parents.routesWithHosts)))
 			}
 			var gotConflicts []sniConflict
 			for _, c := range conflicts {

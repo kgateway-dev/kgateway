@@ -331,10 +331,26 @@ func sniConflictMessage(owned ownedSNIDomains, routes []*query.RouteInfo) string
 	return "Not programmed, all SNI domains are owned by other routes: " + strings.Join(lost, ", ")
 }
 
+// translatedTcpChain is a TCP filter chain of the port that translated, with the
+// SNI domains it owns once resolvePortSNIDomains has resolved them.
+type translatedTcpChain struct {
+	source      tcpFilterChain
+	filterChain ir.TcpIR
+	owned       ownedSNIDomains
+}
+
+// programmed returns the filter chain with the SNI domains it owns, and false
+// when it owns none, so it is not programmed.
+func (c translatedTcpChain) programmed() (ir.TcpIR, bool) {
+	fc := c.filterChain
+	fc.Matcher.SniDomains = c.owned.sniDomains
+	return fc, c.owned.ok
+}
+
 // resolvePortSNIDomains assigns each SNI domain of the translated TCP filter
-// chains of a port to a single filter chain. The HTTPS and TLS listeners of a
-// port share one Envoy listener, which Envoy rejects when two of its filter
-// chains share an SNI domain. The result is indexed like chains.
+// chains of a port to a single filter chain, and sets the domains each one owns.
+// The HTTPS and TLS listeners of a port share one Envoy listener, which Envoy
+// rejects when two of its filter chains share an SNI domain.
 //
 // An SNI domain belongs to the listener of the port (listeners) with the most
 // specific hostname that covers it, as under listener isolation. A filter
@@ -349,14 +365,14 @@ func sniConflictMessage(owned ownedSNIDomains, routes []*query.RouteInfo) string
 // A domain that the same route wins on the listener that owns it is not a
 // conflict, as the route serves it there. The routes that lost other domains
 // are returned as conflicts, one per parentRef.
-func resolvePortSNIDomains(chains []tcpFilterChain, listeners []httpFilterChainParent) ([]ownedSNIDomains, []conflictedRoute) {
+func resolvePortSNIDomains(translated []translatedTcpChain, listeners []httpFilterChainParent) []conflictedRoute {
 	type candidate struct {
 		idx           int
 		routeHostname string
 	}
-	routes := make([]*query.RouteInfo, len(chains))
-	for i, c := range chains {
-		routes[i] = c.parents.programmedRoute()
+	routes := make([]*query.RouteInfo, len(translated))
+	for i, c := range translated {
+		routes[i] = c.source.parents.programmedRoute()
 	}
 	precedes := func(a, b candidate) bool {
 		if c := routeutils.CompareHostnameSpecificity(a.routeHostname, b.routeHostname); c != 0 {
@@ -376,9 +392,10 @@ func resolvePortSNIDomains(chains []tcpFilterChain, listeners []httpFilterChainP
 		domain string
 		owner  string
 	}
-	domainsOf := make([][]sniDomain, len(chains))
+	domainsOf := make([][]sniDomain, len(translated))
 	winners := map[string]candidate{}
-	for i, c := range chains {
+	for i, t := range translated {
+		c := t.source
 		domains := c.sniDomains
 		if len(domains) == 0 {
 			// A filter chain without SNI domains matches any SNI; track it
@@ -400,9 +417,9 @@ func resolvePortSNIDomains(chains []tcpFilterChain, listeners []httpFilterChainP
 		}
 	}
 
-	out := make([]ownedSNIDomains, len(chains))
 	var conflicts []conflictedRoute
-	for i, c := range chains {
+	for i := range translated {
+		out := &translated[i].owned
 		for _, d := range domainsOf[i] {
 			w, won := winners[d.domain]
 			switch {
@@ -410,23 +427,23 @@ func resolvePortSNIDomains(chains []tcpFilterChain, listeners []httpFilterChainP
 				// Only chains of the owning listener compete for the domain,
 				// so its winner, if any, is there.
 				if !won || keyOfRoute(routes[w.idx]) != keyOfRoute(routes[i]) {
-					out[i].lost = append(out[i].lost, lostSNIDomain{domain: d.domain, listener: d.owner})
+					out.lost = append(out.lost, lostSNIDomain{domain: d.domain, listener: d.owner})
 				}
 			case w.idx != i:
-				out[i].lost = append(out[i].lost, lostSNIDomain{domain: d.domain, winner: w.idx})
+				out.lost = append(out.lost, lostSNIDomain{domain: d.domain, winner: w.idx})
 			default:
-				out[i].ok = true
+				out.ok = true
 				if d.domain != "" {
-					out[i].sniDomains = append(out[i].sniDomains, d.domain)
+					out.sniDomains = append(out.sniDomains, d.domain)
 				}
 			}
 		}
-		if len(out[i].lost) == 0 {
+		if len(out.lost) == 0 {
 			continue
 		}
-		message := sniConflictMessage(out[i], routes)
+		message := sniConflictMessage(*out, routes)
 		programmed := keyOfRoute(routes[i])
-		for _, ri := range c.parents.routesWithHosts {
+		for _, ri := range translated[i].source.parents.routesWithHosts {
 			// The other routes of the filter chain were rejected during
 			// translation in favor of its programmed route.
 			if keyOfRoute(ri) == programmed {
@@ -434,7 +451,7 @@ func resolvePortSNIDomains(chains []tcpFilterChain, listeners []httpFilterChainP
 			}
 		}
 	}
-	return out, conflicts
+	return conflicts
 }
 
 // owningListener returns the listener that serves the hostname under listener
@@ -596,28 +613,22 @@ func (ml *MergedListener) TranslateListener(
 
 	// Translate TCP listeners (if any exist). Every filter chain is translated, so that its
 	// routes and the TLS config of its listener are validated and reported, before the SNI
-	// domains of the port are resolved.
-	var (
-		translatedChains    []tcpFilterChain
-		matchedTcpListeners []ir.TcpIR
-	)
+	// domains of the port are resolved, which can drop it.
+	var translated []translatedTcpChain
 	for _, tfc := range ml.TcpFilterChains {
-		if tcpListener := tfc.translateTcpFilterChain(kctx, ctx, queries, ml.name, reporter, &ml.gateway); tcpListener != nil {
-			translatedChains = append(translatedChains, tfc)
-			matchedTcpListeners = append(matchedTcpListeners, *tcpListener)
+		if fc := tfc.translateTcpFilterChain(kctx, ctx, queries, ml.name, reporter, &ml.gateway); fc != nil {
+			translated = append(translated, translatedTcpChain{source: tfc, filterChain: *fc})
 		}
 	}
-
-	owned, conflicts := resolvePortSNIDomains(translatedChains, ml.sniListeners)
-	for _, c := range conflicts {
+	for _, c := range resolvePortSNIDomains(translated, ml.sniListeners) {
 		rejectConflictingRoute(c.routeInfo, c.message, reporter)
 	}
-	tcpFilterChains := make([]ir.TcpIR, 0, len(matchedTcpListeners))
-	for i, fc := range matchedTcpListeners {
-		if !owned[i].ok {
+	var tcpFilterChains []ir.TcpIR
+	for _, c := range translated {
+		fc, ok := c.programmed()
+		if !ok {
 			continue
 		}
-		fc.Matcher.SniDomains = owned[i].sniDomains
 		tcpFilterChains = append(tcpFilterChains, fc)
 		if len(fc.Matcher.SniDomains) == 0 {
 			sniDomains = append(sniDomains, "")
@@ -625,10 +636,9 @@ func (ml *MergedListener) TranslateListener(
 		sniDomains = append(sniDomains, fc.Matcher.SniDomains...)
 	}
 
-	// Only report errors if ALL TCP filter chains failed or lost all their SNI domains (port is
-	// not programmed). This is checked after SNI resolution, which can drop every filter chain.
+	// The port is not programmed for its TCP and TLS listeners when none of their filter chains
+	// is: none translated, or SNI resolution dropped all of them.
 	if len(ml.TcpFilterChains) > 0 && len(tcpFilterChains) == 0 {
-		// All TCP filter chains failed - the port is not programmed
 		listenerCondition := reports.ListenerCondition{
 			Type:    gwv1.ListenerConditionProgrammed,
 			Status:  metav1.ConditionFalse,
