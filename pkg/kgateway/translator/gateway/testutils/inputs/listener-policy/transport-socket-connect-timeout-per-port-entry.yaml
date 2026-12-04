@@ -37,7 +37,8 @@ spec:
     transportSocketConnectTimeout: 5s
 ---
 # A perPort entry is used instead of its policy's default, not on top of it. This entry only
-# sets a buffer limit, so it must not hide the gateway-wide timeout on the TLS listener.
+# sets a buffer limit, so it must not hide the gateway-wide timeout on the TLS listener. It
+# targets the whole Gateway: section-scoped policies are not attached to TLS listeners.
 apiVersion: gateway.kgateway.dev/v1alpha1
 kind: ListenerPolicy
 metadata:
@@ -47,7 +48,6 @@ spec:
   - group: gateway.networking.k8s.io
     kind: Gateway
     name: example-gateway
-    sectionName: tls-terminate
   perPort:
   - port: 8443
     listener:
