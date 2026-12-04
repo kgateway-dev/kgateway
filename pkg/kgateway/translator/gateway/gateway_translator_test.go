@@ -1603,6 +1603,17 @@ func TestBasic(t *testing.T) {
 		})
 	})
 
+	t.Run("tls listeners whose filter chains all lose their SNI domains report the port as not programmed", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"tls-routing/sni-lost-leaves-port-empty.yaml"},
+			outputFile: "tls-routing/sni-lost-leaves-port-empty.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
 	t.Run("tls listener whose filter chains all lose their SNI domains still reports an invalid certificate", func(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"tls-routing/sni-lost-listener-invalid-cert.yaml"},

@@ -608,21 +608,6 @@ func (ml *MergedListener) TranslateListener(
 		}
 	}
 
-	// Only report errors if ALL TCP filter chains failed (port is not programmed)
-	if len(ml.TcpFilterChains) > 0 && len(matchedTcpListeners) == 0 {
-		// All TCP filter chains failed - the port is not programmed
-		listenerCondition := reports.ListenerCondition{
-			Type:    gwv1.ListenerConditionProgrammed,
-			Status:  metav1.ConditionFalse,
-			Reason:  gwv1.ListenerReasonInvalid,
-			Message: TcpTlsListenerNoBackendsMessage,
-		}
-		// Report to all TCP filter chains since the entire port failed
-		for _, tfc := range ml.TcpFilterChains {
-			tfc.listenerReporter.SetCondition(listenerCondition)
-		}
-	}
-
 	owned, conflicts := resolvePortSNIDomains(translatedChains, ml.sniListeners)
 	for _, c := range conflicts {
 		rejectConflictingRoute(c.routeInfo, c.message, reporter)
@@ -639,6 +624,23 @@ func (ml *MergedListener) TranslateListener(
 		}
 		sniDomains = append(sniDomains, fc.Matcher.SniDomains...)
 	}
+
+	// Only report errors if ALL TCP filter chains failed or lost all their SNI domains (port is
+	// not programmed). This is checked after SNI resolution, which can drop every filter chain.
+	if len(ml.TcpFilterChains) > 0 && len(tcpFilterChains) == 0 {
+		// All TCP filter chains failed - the port is not programmed
+		listenerCondition := reports.ListenerCondition{
+			Type:    gwv1.ListenerConditionProgrammed,
+			Status:  metav1.ConditionFalse,
+			Reason:  gwv1.ListenerReasonInvalid,
+			Message: TcpTlsListenerNoBackendsMessage,
+		}
+		// Report to all TCP filter chains since the entire port failed
+		for _, tfc := range ml.TcpFilterChains {
+			tfc.listenerReporter.SetCondition(listenerCondition)
+		}
+	}
+
 	tcpFilterChains = append(tcpFilterChains, rejectFilterChains(ml.sniListeners, sniDomains)...)
 
 	// Get bind address based on ListenerBindIpv6 setting
