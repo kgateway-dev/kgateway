@@ -1,21 +1,25 @@
 package backendconfigpolicy
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
+	envoyclusterv3 "github.com/envoyproxy/go-control-plane/envoy/config/cluster/v3"
 	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	envoytlsv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/tls/v3"
 	envoymatcher "github.com/envoyproxy/go-control-plane/envoy/type/matcher/v3"
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/testing/protocmp"
 	corev1 "k8s.io/api/core/v1"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
 	eiutils "github.com/kgateway-dev/kgateway/v2/internal/envoyinit/pkg/utils"
+	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/translator/sslutils"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
 )
 
@@ -230,6 +234,7 @@ func TestTranslateTLSConfig(t *testing.T) {
 						TlsMinimumProtocolVersion: envoytlsv3.TlsParameters_TLSv1_2,
 						TlsMaximumProtocolVersion: envoytlsv3.TlsParameters_TLS_AUTO,
 					},
+					ValidationContextType: systemCAContext().ValidationContextType,
 				},
 			},
 		},
@@ -247,6 +252,7 @@ func TestTranslateTLSConfig(t *testing.T) {
 						TlsMinimumProtocolVersion: envoytlsv3.TlsParameters_TLS_AUTO,
 						TlsMaximumProtocolVersion: envoytlsv3.TlsParameters_TLSv1_3,
 					},
+					ValidationContextType: systemCAContext().ValidationContextType,
 				},
 			},
 		},
@@ -454,6 +460,66 @@ func TestTranslateTLSConfig(t *testing.T) {
 			},
 		},
 		{
+			name: "should error with unsupported well-known ca set",
+			tlsConfig: &kgateway.TLS{
+				WellKnownCACertificates: new(gwv1.WellKnownCACertificatesType("example.com/corporate-roots")),
+				Sni:                     new("test.example.com"),
+			},
+			wantErr: true,
+		},
+		{
+			name: "TLS config with system ca pins SAN to SNI",
+			tlsConfig: &kgateway.TLS{
+				WellKnownCACertificates: new(gwv1.WellKnownCACertificatesSystem),
+				Sni:                     new("test.example.com"),
+			},
+			expected: &envoytlsv3.UpstreamTlsContext{
+				CommonTlsContext: systemCAContext("test.example.com"),
+				Sni:              "test.example.com",
+			},
+		},
+		{
+			name: "TLS config with system ca prefers explicit SANs over SNI",
+			tlsConfig: &kgateway.TLS{
+				WellKnownCACertificates: new(gwv1.WellKnownCACertificatesSystem),
+				Sni:                     new("test.example.com"),
+				VerifySubjectAltNames:   []string{"api.example.com"},
+			},
+			expected: &envoytlsv3.UpstreamTlsContext{
+				CommonTlsContext: systemCAContext("api.example.com"),
+				Sni:              "test.example.com",
+			},
+		},
+		{
+			name:      "stored TLS config with no trust source and no SNI defaults to system ca",
+			tlsConfig: &kgateway.TLS{},
+			expected: &envoytlsv3.UpstreamTlsContext{
+				CommonTlsContext: systemCAContext(),
+			},
+		},
+		{
+			name: "stored TLS config with only SNI defaults to system ca pinned to SNI",
+			tlsConfig: &kgateway.TLS{
+				Sni:       new("test.example.com"),
+				SimpleTLS: new(true),
+			},
+			expected: &envoytlsv3.UpstreamTlsContext{
+				CommonTlsContext: systemCAContext("test.example.com"),
+				Sni:              "test.example.com",
+			},
+		},
+		{
+			name: "stored TLS config with insecure skip verify false defaults to system ca",
+			tlsConfig: &kgateway.TLS{
+				InsecureSkipVerify: new(false),
+				Sni:                new("test.example.com"),
+			},
+			expected: &envoytlsv3.UpstreamTlsContext{
+				CommonTlsContext: systemCAContext("test.example.com"),
+				Sni:              "test.example.com",
+			},
+		},
+		{
 			name: "TLS config with insecure skip verify",
 			tlsConfig: &kgateway.TLS{
 				InsecureSkipVerify: new(true),
@@ -493,4 +559,128 @@ func TestTranslateTLSConfig(t *testing.T) {
 			assert.Empty(t, diff)
 		})
 	}
+}
+
+func systemCAContext(sans ...string) *envoytlsv3.CommonTlsContext {
+	return &envoytlsv3.CommonTlsContext{
+		ValidationContextType: &envoytlsv3.CommonTlsContext_CombinedValidationContext{
+			CombinedValidationContext: &envoytlsv3.CommonTlsContext_CombinedCertificateValidationContext{
+				DefaultValidationContext: &envoytlsv3.CertificateValidationContext{
+					MatchTypedSubjectAltNames: sslutils.VerifySanListToTypedMatchSanList(sans),
+				},
+				ValidationContextSdsSecretConfig: &envoytlsv3.SdsSecretConfig{Name: eiutils.SystemCaSecretName},
+			},
+		},
+	}
+}
+
+func TestWithoutSNISANPin(t *testing.T) {
+	tests := []struct {
+		name      string
+		tlsConfig *kgateway.TLS
+		// expected is the context for dynamic forward proxy backends; nil means
+		// they use the same context as every other backend.
+		expected *envoytlsv3.UpstreamTlsContext
+	}{
+		{
+			name: "system ca with sni drops the sni pin",
+			tlsConfig: &kgateway.TLS{
+				WellKnownCACertificates: new(gwv1.WellKnownCACertificatesSystem),
+				Sni:                     new("bootstrap.example.com"),
+			},
+			expected: &envoytlsv3.UpstreamTlsContext{
+				CommonTlsContext: systemCAContext(),
+				Sni:              "bootstrap.example.com",
+			},
+		},
+		{
+			name: "stored insecure skip verify false with sni drops the sni pin",
+			tlsConfig: &kgateway.TLS{
+				InsecureSkipVerify: new(false),
+				Sni:                new("bootstrap.example.com"),
+			},
+			expected: &envoytlsv3.UpstreamTlsContext{
+				CommonTlsContext: systemCAContext(),
+				Sni:              "bootstrap.example.com",
+			},
+		},
+		{
+			name: "explicit SANs are kept",
+			tlsConfig: &kgateway.TLS{
+				WellKnownCACertificates: new(gwv1.WellKnownCACertificatesSystem),
+				Sni:                     new("bootstrap.example.com"),
+				VerifySubjectAltNames:   []string{"api.example.com"},
+			},
+		},
+		{
+			name: "system ca without sni has no pin",
+			tlsConfig: &kgateway.TLS{
+				WellKnownCACertificates: new(gwv1.WellKnownCACertificatesSystem),
+			},
+		},
+		{
+			name: "insecure skip verify has no pin",
+			tlsConfig: &kgateway.TLS{
+				InsecureSkipVerify: new(true),
+				Sni:                new("bootstrap.example.com"),
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tlsContext, err := translateTLSConfig(NewMockSecretGetter(), tt.tlsConfig, "default")
+			require.NoError(t, err)
+			original := proto.Clone(tlsContext)
+
+			got := withoutSNISANPin(tt.tlsConfig, tlsContext)
+
+			assert.Empty(t, cmp.Diff(tt.expected, got, protocmp.Transform()))
+			assert.Empty(t, cmp.Diff(original, tlsContext, protocmp.Transform()), "the context for other backends must not be modified")
+		})
+	}
+}
+
+func TestProcessBackendDynamicForwardProxySNIPin(t *testing.T) {
+	tlsConfig := &kgateway.TLS{
+		WellKnownCACertificates: new(gwv1.WellKnownCACertificatesSystem),
+		Sni:                     new("bootstrap.example.com"),
+	}
+	tlsContext, err := translateTLSConfig(NewMockSecretGetter(), tlsConfig, "default")
+	require.NoError(t, err)
+	policyIR := &BackendConfigPolicyIR{
+		tlsConfig:                    tlsContext,
+		tlsConfigDynamicForwardProxy: withoutSNISANPin(tlsConfig, tlsContext),
+	}
+
+	clusterTLS := func(t *testing.T, backend ir.BackendObjectIR) *envoytlsv3.UpstreamTlsContext {
+		t.Helper()
+		cluster := &envoyclusterv3.Cluster{}
+		processBackend(context.Background(), policyIR, backend, cluster)
+		got := &envoytlsv3.UpstreamTlsContext{}
+		require.NoError(t, cluster.GetTransportSocket().GetTypedConfig().UnmarshalTo(got))
+		return got
+	}
+
+	t.Run("static backend keeps the sni pin", func(t *testing.T) {
+		got := clusterTLS(t, ir.BackendObjectIR{Obj: &kgateway.Backend{
+			Spec: kgateway.BackendSpec{Static: &kgateway.StaticBackend{
+				Hosts: []kgateway.Host{{Host: "bootstrap.example.com", Port: 443}},
+			}},
+		}})
+		assert.Empty(t, cmp.Diff(&envoytlsv3.UpstreamTlsContext{
+			CommonTlsContext: systemCAContext("bootstrap.example.com"),
+			Sni:              "bootstrap.example.com",
+		}, got, protocmp.Transform()))
+	})
+
+	t.Run("dynamic forward proxy backend does not pin to the policy sni", func(t *testing.T) {
+		got := clusterTLS(t, ir.BackendObjectIR{Obj: &kgateway.Backend{
+			Spec: kgateway.BackendSpec{DynamicForwardProxy: &kgateway.DynamicForwardProxyBackend{}},
+		}})
+		assert.Empty(t, cmp.Diff(&envoytlsv3.UpstreamTlsContext{
+			CommonTlsContext: systemCAContext(),
+			Sni:              "bootstrap.example.com",
+		}, got, protocmp.Transform()), "Envoy checks the request's host itself; a static SAN matcher would also require the policy sni")
+	})
 }
