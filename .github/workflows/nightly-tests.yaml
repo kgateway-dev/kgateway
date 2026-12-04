@@ -33,6 +33,14 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref_name }}-${{ inputs.target_ref || github.ref_name }}
   cancel-in-progress: true
 
+# Declared so this workflow does not depend on the repository's default
+# GITHUB_TOKEN permissions. actions: read is for prep-go-runner's cancel step.
+# The upgrade tests use secrets.PERSONAL_ACCESS_TOKEN, which these permissions
+# do not affect.
+permissions:
+  contents: read
+  actions: read
+
 jobs:
   determine_refs:
     name: Determine Refs
