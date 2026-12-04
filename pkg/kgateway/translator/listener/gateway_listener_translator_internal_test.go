@@ -507,6 +507,24 @@ func TestResolvePortSNIDomains(t *testing.T) {
 			}},
 		},
 		{
+			name: "same route on two listeners that loses the domain on the more specific one is conflicted on both",
+			listeners: func() []tlsListenerRoutes {
+				route := tlsRouteInfo("newer", tlsRouteInfoOpts{created: t1, hostnames: []string{"a.example.com"}, sni: []string{"a.example.com"}})
+				return []tlsListenerRoutes{
+					tls(wildcardListener, route),
+					tls(exactListener,
+						byParentRefPort(route),
+						tlsRouteInfo("older", tlsRouteInfoOpts{created: t0, hostnames: []string{"a.example.com"}, sni: []string{"a.example.com"}}),
+					),
+				}
+			}(),
+			wantChains: []string{"default/older [a.example.com] x1"},
+			wantConflicts: []sniConflict{
+				{route: "default/newer", message: "Not programmed, all SNI domains are owned by other routes: a.example.com (owned by listener tls-1)"},
+				{route: "default/newer", message: "Not programmed, all SNI domains are owned by other routes: a.example.com (owned by TLSRoute default/older)"},
+			},
+		},
+		{
 			// The filter chain of the wildcard listener is dropped; its parentRef was reported when it was translated.
 			name: "same route on two listeners is served by the more specific one without a conflict",
 			listeners: func() []tlsListenerRoutes {

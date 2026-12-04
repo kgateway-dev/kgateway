@@ -346,9 +346,9 @@ func sniConflictMessage(owned ownedSNIDomains, routes []*query.RouteInfo) string
 // the domain goes to the route with the most specific own hostname, then the
 // oldest route, then by namespace/name.
 //
-// A domain owned by another listener to which the same route is attached is
-// not a conflict, as the route serves it there. The routes that lost other
-// domains are returned as conflicts, one per parentRef.
+// A domain that the same route wins on the listener that owns it is not a
+// conflict, as the route serves it there. The routes that lost other domains
+// are returned as conflicts, one per parentRef.
 func resolvePortSNIDomains(chains []tcpFilterChain, listeners []httpFilterChainParent) ([]ownedSNIDomains, []conflictedRoute) {
 	type candidate struct {
 		idx           int
@@ -370,9 +370,13 @@ func resolvePortSNIDomains(chains []tcpFilterChain, listeners []httpFilterChainP
 			types.NamespacedName{Namespace: bObj.GetNamespace(), Name: bObj.GetName()}.String()
 	}
 
-	out := make([]ownedSNIDomains, len(chains))
-	// contested are the domains of each filter chain that its own listener owns.
-	contested := make([][]string, len(chains))
+	// sniDomain is a domain of a filter chain, with the listener that owns it
+	// when that is not the filter chain's own listener.
+	type sniDomain struct {
+		domain string
+		owner  string
+	}
+	domainsOf := make([][]sniDomain, len(chains))
 	winners := map[string]candidate{}
 	for i, c := range chains {
 		domains := c.sniDomains
@@ -385,12 +389,10 @@ func resolvePortSNIDomains(chains []tcpFilterChain, listeners []httpFilterChainP
 		routeHostnames := specHostnames(routes[i])
 		for _, domain := range domains {
 			if owner := owningListener(listeners, domain); domain != "" && owner != nil && owner.gatewayListenerName != c.parents.gatewayListenerName {
-				if !routeAttached(owner.routesWithHosts, routes[i]) {
-					out[i].lost = append(out[i].lost, lostSNIDomain{domain: domain, listener: owner.gatewayListenerName})
-				}
+				domainsOf[i] = append(domainsOf[i], sniDomain{domain: domain, owner: owner.gatewayListenerName})
 				continue
 			}
-			contested[i] = append(contested[i], domain)
+			domainsOf[i] = append(domainsOf[i], sniDomain{domain: domain})
 			cand := candidate{idx: i, routeHostname: routeutils.MostSpecificRouteHostname(routeHostnames, domain)}
 			if w, ok := winners[domain]; !ok || precedes(cand, w) {
 				winners[domain] = cand
@@ -398,16 +400,25 @@ func resolvePortSNIDomains(chains []tcpFilterChain, listeners []httpFilterChainP
 		}
 	}
 
+	out := make([]ownedSNIDomains, len(chains))
 	var conflicts []conflictedRoute
 	for i, c := range chains {
-		for _, domain := range contested[i] {
-			if w := winners[domain].idx; w != i {
-				out[i].lost = append(out[i].lost, lostSNIDomain{domain: domain, winner: w})
-				continue
-			}
-			out[i].ok = true
-			if domain != "" {
-				out[i].sniDomains = append(out[i].sniDomains, domain)
+		for _, d := range domainsOf[i] {
+			w, won := winners[d.domain]
+			switch {
+			case d.owner != "":
+				// Only chains of the owning listener compete for the domain,
+				// so its winner, if any, is there.
+				if !won || keyOfRoute(routes[w.idx]) != keyOfRoute(routes[i]) {
+					out[i].lost = append(out[i].lost, lostSNIDomain{domain: d.domain, listener: d.owner})
+				}
+			case w.idx != i:
+				out[i].lost = append(out[i].lost, lostSNIDomain{domain: d.domain, winner: w.idx})
+			default:
+				out[i].ok = true
+				if d.domain != "" {
+					out[i].sniDomains = append(out[i].sniDomains, d.domain)
+				}
 			}
 		}
 		if len(out[i].lost) == 0 {
@@ -441,12 +452,6 @@ func owningListener(listeners []httpFilterChainParent, hostname string) *httpFil
 		}
 	}
 	return owner
-}
-
-// routeAttached reports whether the route is among routeInfos, through any parentRef.
-func routeAttached(routeInfos []*query.RouteInfo, route *query.RouteInfo) bool {
-	key := keyOfRoute(route)
-	return slices.ContainsFunc(routeInfos, func(ri *query.RouteInfo) bool { return keyOfRoute(ri) == key })
 }
 
 // routeKey identifies a route regardless of the parentRef it is attached through.
