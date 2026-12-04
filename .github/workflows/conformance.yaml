@@ -36,6 +36,37 @@ jobs:
         arch: ['amd64', 'arm64']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - name: Reuse published images when build inputs match main
+        id: rolling-images
+        if: ${{ github.repository == 'kgateway-dev/kgateway' && (github.base_ref == 'main' || github.event.merge_group.base_ref == 'refs/heads/main') }}
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+
+          # Compare the tested merge with its base. A shallow checkout might not
+          # contain the base of a merge group, so build locally in that case.
+          if ! git rev-parse --verify --quiet "${BASE_SHA}^{commit}" >/dev/null ||
+             ! git diff --quiet "$BASE_SHA" HEAD -- . ':(exclude,glob).github/workflows/*.yaml' ||
+             ! git diff --quiet "$BASE_SHA" HEAD -- .github/workflows/release.yaml; then
+            exit 0
+          fi
+
+          # Use the exact base commit's images so that conformance can keep
+          # testing the checked-out code even while main advances.
+          version=$(make --no-print-directory print-ROLLING_MAIN_VERSION)
+          tag="${version}-$(git rev-parse --short=12 "$BASE_SHA")-${ARCH}"
+          for image in kgateway envoy-wrapper sds; do
+            if ! docker buildx imagetools inspect "ghcr.io/kgateway-dev/${image}:${tag}" >/dev/null; then
+              exit 0
+            fi
+          done
+          echo "Using published images tagged ${tag}"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
       - name: Dotenv Action
         uses: falti/dotenv-action@fff81fa3263fb96221c521b5e526e57c0c56d760 # v1.2.1
         id: dotenv
@@ -44,6 +75,9 @@ jobs:
           log-variables: true
       - id: run-tests
         uses: ./.github/actions/kube-conformance-tests
+        env:
+          VERSION: ${{ steps.rolling-images.outputs.tag || env.VERSION }}
+          SKIP_DOCKER: ${{ steps.rolling-images.outputs.tag != '' && 'true' || 'false' }}
         with:
           test-type: ${{ matrix.test-type }}
           api-channel: ${{ matrix.gateway-api-channel }}
