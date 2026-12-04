@@ -45,6 +45,11 @@ function cleanup() {
 # entry needs a matching case in get_section_title.
 SECTION_ORDER=(breaking_change feature fix deprecation documentation cleanup install bump)
 
+# Section for notes whose PR names no kind that carries a note. It is not in
+# SECTION_ORDER, so "/kind uncategorized" cannot select it; it is printed last.
+UNCATEGORIZED=uncategorized
+OUTPUT_ORDER=("${SECTION_ORDER[@]}" "$UNCATEGORIZED")
+
 # Get section title for a given kind
 function get_section_title() {
     local kind="$1"
@@ -57,6 +62,7 @@ function get_section_title() {
         "cleanup") echo "Cleanup" ;;
         "install") echo "Installation Changes" ;;
         "bump") echo "Dependency Updates" ;;
+        "uncategorized") echo "Other Changes" ;;
         *) echo "" ;;
     esac
 }
@@ -74,6 +80,18 @@ function pick_kind() {
         done <<< "$labels"
     done
     return 0
+}
+
+# Print the kinds named by "/kind <kind>" lines in a PR body, one per line, as
+# kind/<kind> so pick_kind can read them like labels. HTML comments are stripped
+# first so the commented-out examples in the PR template do not count. The
+# parsing mirrors kgateway-dev/pr-kind-labeler, including its deprecated aliases.
+function body_kinds() {
+    local body="$1"
+    echo "$body" | tr -d '\r' | perl -0pe 's/<!--.*?-->//gs' | \
+        sed -nE 's#^/[kK][iI][nN][dD][[:space:]]+([A-Za-z0-9_/-]+).*#\1#p' | \
+        tr '[:upper:]' '[:lower:]' | \
+        sed -e 's#^new_feature$#feature#' -e 's#^bug_fix$#fix#' -e 's#^#kind/#'
 }
 
 # Check if a release note is effectively "NONE"
@@ -215,21 +233,25 @@ function process_prs() {
             continue
         fi
 
-        # Get PR labels
+        # Decide which section the note belongs to. The /kind lines in the PR
+        # body win; kind/* labels are only a fallback, for PRs whose body names
+        # no kind that carries a note. Both lists can hold several kinds, so the
+        # precedence list does the choosing.
+        BODY_KINDS=$(body_kinds "$PR_BODY")
         LABELS=$(echo "$PR_DATA" | jq -r '.labels[].name')
-
-        # Decide which section the note belongs to. The GitHub API returns
-        # labels in label-id order, so the precedence list has to do the
-        # choosing rather than whichever kind happens to come back first.
-        KIND=$(pick_kind "$LABELS")
-
-        # A note with no eligible kind has nowhere to go. Warn on stderr rather
-        # than dropping it silently, so it can be fixed before the release.
+        KIND=$(pick_kind "$BODY_KINDS")
         if [[ -z "$KIND" ]]; then
-            echo "WARNING: PR #$PR_NUMBER has a release note but no kind label that carries one; note dropped" >&2
+            KIND=$(pick_kind "$LABELS")
+        fi
+
+        # A note with no eligible kind still goes in, under a catch-all section,
+        # so it is not lost. Warn on stderr so it can be moved before the release.
+        if [[ -z "$KIND" ]]; then
+            echo "WARNING: PR #$PR_NUMBER has a release note but no /kind or kind label that carries one; filed under $(get_section_title "$UNCATEGORIZED")" >&2
+            echo "  body kinds: $(echo "$BODY_KINDS" | tr '\n' ' ')" >&2
             echo "  labels: $(echo "$LABELS" | tr '\n' ' ')" >&2
             echo "  note: $RELEASE_NOTE" >&2
-            continue
+            KIND="$UNCATEGORIZED"
         fi
 
         echo "Found PR #$PR_NUMBER ($KIND): $PR_TITLE"
@@ -315,7 +337,7 @@ process_prs "$OWNER" "$REPO" "$PREVIOUS_TAG" "$CURRENT_TAG" "$TEMP_DIR/prs.txt"
 
 # Check if we found any release notes
 FOUND_NOTES=0
-for KIND in "${SECTION_ORDER[@]}"; do
+for KIND in "${OUTPUT_ORDER[@]}"; do
     if [[ -f "$TEMP_DIR/$KIND.txt" ]]; then
         FOUND_NOTES=1
         break
@@ -343,7 +365,7 @@ cat > "$OUTPUT_FILE" << EOF
 EOF
 
 # Generate the final release notes
-for KIND in "${SECTION_ORDER[@]}"; do
+for KIND in "${OUTPUT_ORDER[@]}"; do
     if [[ -f "$TEMP_DIR/$KIND.txt" ]]; then
         SECTION_TITLE=$(get_section_title "$KIND")
         echo -e "\n#### $SECTION_TITLE\n" >> "$OUTPUT_FILE"
