@@ -1069,12 +1069,13 @@ GORELEASER_ARGS ?= --snapshot --clean
 GORELEASER_TIMEOUT ?= 60m
 GORELEASER_CURRENT_TAG ?= $(VERSION)
 
+# GoReleaser runs Buildx from temporary build directories, so release passes an absolute path.
 RELEASE_ENVOY_MODULE_DIR = $(OUTPUT_DIR)/rust
 
 # The release workflow runs this on an amd64 and an arm64 runner so the Rust build
 # never runs under emulation. goreleaser copies the results into the images.
 .PHONY: release-envoy-module
-release-envoy-module: ## Build the Rust module for GOARCH into _output/rust/GOARCH for goreleaser
+release-envoy-module: ## Build the Rust module for GOARCH into OUTPUT_DIR/rust/GOARCH for goreleaser
 	$(BUILDX_BUILD) \
 		$(PLATFORM) \
 		--output type=local,dest=$(RELEASE_ENVOY_MODULE_DIR)/$(GOARCH) \
@@ -1094,7 +1095,9 @@ release: ## Create a release using goreleaser (run release-envoy-module for amd6
 			exit 1; \
 		fi; \
 	done
-	GORELEASER_CURRENT_TAG=$(GORELEASER_CURRENT_TAG) go tool -modfile=tools/go.mod goreleaser release $(GORELEASER_ARGS) --timeout $(GORELEASER_TIMEOUT)
+	RELEASE_ENVOY_MODULE_DIR="$(abspath $(RELEASE_ENVOY_MODULE_DIR))" \
+		GORELEASER_CURRENT_TAG=$(GORELEASER_CURRENT_TAG) \
+		go tool -modfile=tools/go.mod goreleaser release $(GORELEASER_ARGS) --timeout $(GORELEASER_TIMEOUT)
 .PHONY: release-notes
 release-notes: ## Generate release notes (PREVIOUS_TAG required, CURRENT_TAG optional)
 	./hack/generate-release-notes.sh -p "$${PREVIOUS_TAG:-}" -c "$${CURRENT_TAG:-HEAD}"

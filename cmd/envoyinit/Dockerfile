@@ -5,6 +5,10 @@ FROM ${ENVOY_IMAGE} AS envoy
 
 FROM busybox:1.36.1-glibc AS busybox
 
+# Local builds copy from their main context. The release supplies a named context.
+FROM scratch AS rust-module
+COPY librust_module.so /librust_module.so
+
 FROM ${BASE_IMAGE}
 
 ARG GOARCH=amd64
@@ -16,8 +20,7 @@ COPY --from=envoy /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certifica
 COPY envoyinit-linux-$GOARCH /usr/local/bin/envoyinit
 
 ENV ENVOY_DYNAMIC_MODULES_SEARCH_PATH=/usr/local/lib
-ARG RUST_MODULE_DIR=.
-COPY ${RUST_MODULE_DIR}/librust_module.so /usr/local/lib/librust_module.so
+COPY --from=rust-module /librust_module.so /usr/local/lib/librust_module.so
 
 # SDS-specific setup, only used if ENVOY_SIDECAR=true
 ARG ENTRYPOINT_SCRIPT=/docker-entrypoint.sh

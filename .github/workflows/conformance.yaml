@@ -50,9 +50,10 @@ jobs:
 
           # Compare the tested merge with its base. A shallow checkout might not
           # contain the base of a merge group, so build locally in that case.
+          # Check both workflows because they can override image build inputs.
           if ! git rev-parse --verify --quiet "${BASE_SHA}^{commit}" >/dev/null ||
              ! git diff --quiet "$BASE_SHA" HEAD -- . ':(exclude,glob).github/workflows/*.yaml' ||
-             ! git diff --quiet "$BASE_SHA" HEAD -- .github/workflows/release.yaml; then
+             ! git diff --quiet "$BASE_SHA" HEAD -- .github/workflows/release.yaml .github/workflows/conformance.yaml; then
             exit 0
           fi
 
