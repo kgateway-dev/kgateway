@@ -17,6 +17,9 @@ import (
 	envoytlsv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/tls/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"istio.io/istio/pkg/kube/kclient"
+	"istio.io/istio/pkg/kube/krt"
+	corev1 "k8s.io/api/core/v1"
 	apiserverschema "k8s.io/apiextensions-apiserver/pkg/apiserver/schema"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -29,7 +32,11 @@ import (
 	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/request_id/uuid/v3"
 
 	apisettings "github.com/kgateway-dev/kgateway/v2/api/settings"
+	"github.com/kgateway-dev/kgateway/v2/pkg/apiclient"
 	backendplugin "github.com/kgateway-dev/kgateway/v2/pkg/kgateway/extensions2/plugins/backend"
+	"github.com/kgateway-dev/kgateway/v2/pkg/krtcollections"
+	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/collections"
+	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
 	"github.com/kgateway-dev/kgateway/v2/pkg/utils/fsutils"
 	"github.com/kgateway-dev/kgateway/v2/pkg/version"
 	"github.com/kgateway-dev/kgateway/v2/test/testutils"
@@ -189,6 +196,17 @@ func TestBasic(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"frontendtlsconfig/verify-subject-alt-names-missing-ca.yaml"},
 			outputFile: "frontendtlsconfig/verify-subject-alt-names-missing-ca.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("frontendtlsconfig with verify subject alt names and ListenerPolicy ca certificate", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"frontendtlsconfig/verify-subject-alt-names-listenerpolicy-ca.yaml"},
+			outputFile: "frontendtlsconfig/verify-subject-alt-names-listenerpolicy-ca.yaml",
 			gwNN: types.NamespacedName{
 				Namespace: "default",
 				Name:      "example-gateway",
@@ -482,6 +500,17 @@ func TestBasic(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"traffic-policy/extauth-http.yaml"},
 			outputFile: "traffic-policy/extauth-http.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "infra",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("TrafficPolicy on backendRef with errors fails closed", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"traffic-policy/backendref-policy-errors.yaml"},
+			outputFile: "traffic-policy/backendref-policy-errors.yaml",
 			gwNN: types.NamespacedName{
 				Namespace: "infra",
 				Name:      "example-gateway",
@@ -1306,6 +1335,17 @@ func TestBasic(t *testing.T) {
 		})
 	})
 
+	t.Run("TrafficPolicy with gRPC-Web enabled on the Gateway and disabled on a route", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"traffic-policy/grpc-web.yaml"},
+			outputFile: "traffic-policy/grpc-web.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
 	t.Run("TrafficPolicy with brotli compression Policy", func(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"traffic-policy/brotli-compression-route.yaml"},
@@ -1416,6 +1456,17 @@ func TestBasic(t *testing.T) {
 		})
 	})
 
+	t.Run("tcp route accepted only on the parentRefs attached to the listener", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"tcp-routing/unmatched-parentref.yaml"},
+			outputFile: "tcp-routing/unmatched-parentref.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
 	t.Run("tcp gateway with basic routing", func(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"tcp-routing/basic.yaml"},
@@ -1497,6 +1548,17 @@ func TestBasic(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"tcp-routing/tls-multiple-certificates.yaml"},
 			outputFile: "tcp-routing/tls-multiple-certificates.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("tls route accepted only on the parentRefs attached to the listener", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"tls-routing/unmatched-parentref.yaml"},
+			outputFile: "tls-routing/unmatched-parentref.yaml",
 			gwNN: types.NamespacedName{
 				Namespace: "default",
 				Name:      "example-gateway",
@@ -2742,6 +2804,50 @@ func TestBasic(t *testing.T) {
 		})
 	})
 
+	t.Run("ListenerPolicy with tracing operation and upstreamOperation", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy-http/opentelemetry-operation.yaml"},
+			outputFile: "listener-policy-http/opentelemetry-operation.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("ListenerPolicy with opentelemetry http service", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy-http/opentelemetry-http.yaml"},
+			outputFile: "listener-policy-http/opentelemetry-http.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("ListenerPolicy with opentelemetry http service and BackendTLSPolicy", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy-http/opentelemetry-http-tls.yaml"},
+			outputFile: "listener-policy-http/opentelemetry-http-tls.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("ListenerPolicy with opentelemetry http service and BackendConfigPolicy TLS", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy-http/opentelemetry-http-backendconfigpolicy-tls.yaml"},
+			outputFile: "listener-policy-http/opentelemetry-http-backendconfigpolicy-tls.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
 	t.Run("ListenerPolicy with runtime filter", func(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"listener-policy-http/runtime-filter.yaml"},
@@ -3788,6 +3894,75 @@ func TestBasic(t *testing.T) {
 		})
 	})
 
+	t.Run("ListenerPolicy with mTLS for the whole Gateway", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/gateway-mtls.yaml"},
+			outputFile: "listener-policy/gateway-mtls.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("ListenerPolicy with mTLS selecting the Gateway by label, including from the global policy namespace", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/gateway-mtls-selectors.yaml"},
+			outputFile: "listener-policy/gateway-mtls-selectors.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "infra",
+				Name:      "example-gateway",
+			},
+		},
+			func(s *apisettings.Settings) {
+				s.GlobalPolicyNamespace = "kgateway-system"
+			})
+	})
+
+	t.Run("ListenerPolicy with mTLS for the whole Gateway overrides frontend TLS validation", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/gateway-mtls-frontend.yaml"},
+			outputFile: "listener-policy/gateway-mtls-frontend.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("ListenerPolicy with mTLS needs a ReferenceGrant from ListenerPolicy for CA refs to other namespaces", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/gateway-mtls-refgrant.yaml"},
+			outputFile: "listener-policy/gateway-mtls-refgrant.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("ListenerPolicy with mTLS replaces a frontend validation whose CA is missing", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/gateway-mtls-frontend-missing-ca.yaml"},
+			outputFile: "listener-policy/gateway-mtls-frontend-missing-ca.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("ListenerPolicy with mTLS replaces a frontend validation with unsupported CA kinds", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/gateway-mtls-frontend-invalid-kind.yaml"},
+			outputFile: "listener-policy/gateway-mtls-frontend-invalid-kind.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
 	t.Run("ListenerPolicy merge happens in the default and perPort fields", func(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"listener-policy/deep-merge.yaml"},
@@ -4260,6 +4435,48 @@ func requireGatewayClientCertificateCommonName(t *testing.T, cluster *envoyclust
 	return certificate.Subject.CommonName
 }
 
+// The listener buffer limit shows that the hook's Gateway transform read the fixture Service.
+func TestCommonCollectionsOptions(t *testing.T) {
+	const (
+		bufferLimit           = uint32(4096)
+		globalPolicyNamespace = "policies"
+	)
+
+	options := func(ctx context.Context, client apiclient.Client, settings apisettings.Settings) []collections.Option {
+		require.Equal(t, globalPolicyNamespace, settings.GlobalPolicyNamespace)
+		services := krt.WrapClient(
+			kclient.NewFiltered[*corev1.Service](client, kclient.Filter{ObjectFilter: client.ObjectFilter()}),
+			krt.WithStop(ctx.Done()),
+		)
+		return []collections.Option{collections.WithGatewayForEnvoyTransformationFunc(
+			func(config *krtcollections.GatewayIndexConfig) func(krt.HandlerContext, *gwv1.Gateway) *ir.Gateway {
+				transform := krtcollections.GatewaysForEnvoyTransformationFunc(config)
+				return func(kctx krt.HandlerContext, gw *gwv1.Gateway) *ir.Gateway {
+					gwIR := transform(kctx, gw)
+					if gwIR != nil && krt.FetchOne(kctx, services, krt.FilterKey("default/example-svc")) != nil {
+						gwIR.PerConnectionBufferLimitBytes = new(bufferLimit)
+					}
+					return gwIR
+				}
+			},
+		)}
+	}
+
+	results, err := translatortest.TestCase{
+		InputFiles: []string{filepath.Join(fsutils.MustGetThisDir(), "testutils/inputs/http-routing/basic.yaml")},
+	}.Run(t, t.Context(), translatortest.NewScheme(nil), translatortest.ExtraConfig{CommonCollectionsOptionsFn: options},
+		func(s *apisettings.Settings) { s.GlobalPolicyNamespace = globalPolicyNamespace })
+	require.NoError(t, err)
+
+	gwNN := types.NamespacedName{Namespace: "default", Name: "example-gateway"}
+	require.Contains(t, results, gwNN)
+	listeners := results[gwNN].Proxy.Listeners
+	require.NotEmpty(t, listeners)
+	for _, listener := range listeners {
+		require.Equal(t, bufferLimit, listener.GetPerConnectionBufferLimitBytes().GetValue(), listener.GetName())
+	}
+}
+
 func TestValidation(t *testing.T) {
 	type validationTest struct {
 		name      string
@@ -4547,6 +4764,10 @@ func TestRouteDelegation(t *testing.T) {
 
 	t.Run("Parent delegates to multiple chidren", func(t *testing.T) {
 		test(t, "multiple_children.yaml")
+	})
+
+	t.Run("Parent rule delegates to multiple backendRefs", func(t *testing.T) {
+		test(t, "multiple_delegates_per_rule.yaml")
 	})
 
 	t.Run("Child is invalid as it is delegatee and specifies hostnames", func(t *testing.T) {
