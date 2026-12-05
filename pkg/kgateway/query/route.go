@@ -26,6 +26,38 @@ import (
 // RouteInfo contains pre-resolved backends (Services, Upstreams and delegated xRoutes)
 // This allows all querying to happen upfront, and detailed logic for delegation to happen
 // as part of translation.
+const (
+	// maxDelegationDepth bounds the length of one delegation chain. A chain
+	// longer than this is a misconfiguration, not a legitimate layout.
+	maxDelegationDepth = 16
+	// maxDelegationExpansions bounds the work of resolving one resource's
+	// routes. Delegation is resolved as a tree, and a route reached through
+	// many parents expands once per path, so width and depth multiply; the
+	// budget keeps a hostile or accidental graph from exhausting the process.
+	maxDelegationExpansions = 10_000
+)
+
+// delegationBudget is shared by every route resolved in one pass.
+type delegationBudget struct {
+	remaining int
+}
+
+func newDelegationBudget() *delegationBudget {
+	return &delegationBudget{remaining: maxDelegationExpansions}
+}
+
+// take reports whether another expansion may run.
+func (b *delegationBudget) take() bool {
+	if b == nil {
+		return true
+	}
+	if b.remaining <= 0 {
+		return false
+	}
+	b.remaining--
+	return true
+}
+
 type RouteInfo struct {
 	// Object is the generic route object which could be HTTPRoute, TCPRoute, etc.
 	Object ir.Route
@@ -107,6 +139,20 @@ func (r *gatewayQueries) GetRouteChain(
 	hostnames []string,
 	parentRef gwv1.ParentReference,
 ) *RouteInfo {
+	return r.getRouteChain(kctx, ctx, route, hostnames, parentRef, newDelegationBudget())
+}
+
+// getRouteChain resolves one root route with the given budget. Callers resolving
+// several routes in one pass share a budget so the work stays bounded across
+// them, not per route.
+func (r *gatewayQueries) getRouteChain(
+	kctx krt.HandlerContext,
+	ctx context.Context,
+	route ir.Route,
+	hostnames []string,
+	parentRef gwv1.ParentReference,
+	budget *delegationBudget,
+) *RouteInfo {
 	var children BackendMap[[]*RouteInfo]
 
 	// parentRef comes straight from route's own spec.parentRefs, so Group, Kind,
@@ -120,7 +166,7 @@ func (r *gatewayQueries) GetRouteChain(
 
 	switch typedRoute := route.(type) {
 	case *ir.HttpRouteIR:
-		children = r.getDelegatedChildren(kctx, defaultedParentRef, typedRoute, sets.New[types.NamespacedName]())
+		children = r.getDelegatedChildren(kctx, defaultedParentRef, typedRoute, sets.New[types.NamespacedName](), budget, 0)
 	case *ir.TcpRouteIR:
 		// TODO (danehans): Should TCPRoute delegation support be added in the future?
 	case *ir.TlsRouteIR:
@@ -237,6 +283,8 @@ func (r *gatewayQueries) getDelegatedChildren(
 	listenerRef gwv1.ParentReference,
 	parent *ir.HttpRouteIR,
 	visited sets.Set[types.NamespacedName],
+	budget *delegationBudget,
+	depth int,
 ) BackendMap[[]*RouteInfo] {
 	parentRef := namespacedName(parent)
 	// `visited` is used to detect cyclic references to routes in the delegation chain.
@@ -277,12 +325,25 @@ func (r *gatewayQueries) getDelegatedChildren(
 					continue
 				}
 
+				if depth+1 >= maxDelegationDepth {
+					err := fmt.Errorf("ignoring child route %s of parent %s: %w", childRef, parentRef, ErrDelegationDepthExceeded)
+					children.AddError(ref, err)
+					continue
+				}
+
+				if !budget.take() {
+					err := fmt.Errorf("ignoring child route %s of parent %s: %w", childRef, parentRef, ErrDelegationBudgetExceeded)
+					children.AddError(ref, err)
+					// Every later expansion would be refused as well, so stop walking the parents.
+					return children
+				}
+
 				// Recursively get the route chain for each child route
 				routeInfo := &RouteInfo{
 					Object:            &childRoute,
 					ParentRef:         childParentRef(&childRoute, parentRef),
 					ListenerParentRef: listenerRef,
-					Children:          r.getDelegatedChildren(kctx, listenerRef, &childRoute, visited),
+					Children:          r.getDelegatedChildren(kctx, listenerRef, &childRoute, visited, budget, depth+1),
 				}
 				refChildren = append(refChildren, routeInfo)
 			}
@@ -370,6 +431,9 @@ func (r *gatewayQueries) GetRoutesForResource(kctx krt.HandlerContext, ctx conte
 
 	// Process each route
 	ret := NewRoutesForGwResult()
+	// One budget for every route of this resource: delegation is resolved as a
+	// tree, so a per-route budget would multiply the work by the route count.
+	budget := newDelegationBudget()
 
 	gvk := resource.GetObjectKind().GroupVersionKind()
 	if gvk.Empty() {
@@ -384,7 +448,7 @@ func (r *gatewayQueries) GetRoutesForResource(kctx krt.HandlerContext, ctx conte
 	routes := r.collections.Routes.RoutesFor(kctx, nns, gvk.Group, gvk.Kind)
 
 	for _, route := range routes {
-		if err := r.processRoute(kctx, ctx, resource, route, ret); err != nil {
+		if err := r.processRoute(kctx, ctx, resource, route, ret, budget); err != nil {
 			return nil, err
 		}
 	}
@@ -442,6 +506,7 @@ func (r *gatewayQueries) processRoute(
 	resource client.Object,
 	route ir.Route,
 	ret *RoutesForGwResult,
+	budget *delegationBudget,
 ) error {
 	refs := getParentRefsForResource(resource, route)
 	routeKind := route.GetGroupKind().Kind
@@ -520,7 +585,7 @@ func (r *gatewayQueries) processRoute(
 			}
 
 			// If all checks pass, add the route to the listener result
-			lr.Routes = append(lr.Routes, r.GetRouteChain(kctx, ctx, route, hostnames, ref))
+			lr.Routes = append(lr.Routes, r.getRouteChain(kctx, ctx, route, hostnames, ref, budget))
 		}
 
 		// Handle route errors based on checks
