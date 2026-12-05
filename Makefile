@@ -872,19 +872,21 @@ ENVOYINIT_CACHE_FROM := $(if $(ENVOYINIT_CACHE_REF),--cache-from type=registry$(
 
 ENVOY_MODULES_DIR := internal/envoy_modules/
 
-# Registry cache for the Rust module build, written by goreleaser on main and release
-# runs. Defaults to the repository owner's cache in GitHub Actions; unset elsewhere.
+# Registry cache for the Rust module build, written by the release workflow on main and
+# release runs. Defaults to the repository owner's cache in GitHub Actions; unset elsewhere.
 ENVOY_MODULES_CACHE_REF ?= $(if $(GITHUB_REPOSITORY_OWNER),ghcr.io/$(GITHUB_REPOSITORY_OWNER)/envoy-modules-cache)
-# The tag is <arch>-<checksum of the files that define the dependency stage>, so
-# release lines with the same Rust dependencies share a cache and lines whose
-# dependencies differ don't overwrite each other's.
+# The tag includes the build platform and a checksum of the files that define the
+# dependency stage. Release lines share a cache when these inputs match.
 ENVOY_MODULES_CACHE_KEY_FILES = $(ENVOY_MODULE_DOCKERFILE) \
 	$(addprefix $(ENVOY_MODULE_DIR)/,rust-toolchain.toml Cargo.toml Cargo.lock) \
 	$(sort $(filter-out %/target/%,$(wildcard $(ENVOY_MODULE_DIR)/*/Cargo.toml $(ENVOY_MODULE_DIR)/*/*/Cargo.toml)))
 ENVOY_MODULES_CACHE_KEY ?= $(shell cat $(ENVOY_MODULES_CACHE_KEY_FILES) | cksum | cut -d' ' -f1)
-# goreleaser builds both arches on an amd64 host, and the Dockerfile pins its build
-# stages to the target platform, so builds on arm64 hosts never match this cache.
-ENVOY_MODULES_CACHE_FROM := $(if $(ENVOY_MODULES_CACHE_REF),--cache-from type=registry$(comma)ref=$(ENVOY_MODULES_CACHE_REF):$(GOARCH)-$(ENVOY_MODULES_CACHE_KEY),)
+# Older releases used the arm64 tag for cross-builds in an amd64 container.
+ENVOY_MODULES_CACHE_PLATFORM := $(if $(filter arm64,$(GOARCH)),linux-arm64,$(GOARCH))
+ENVOY_MODULES_CACHE_FROM := $(if $(ENVOY_MODULES_CACHE_REF),--cache-from type=registry$(comma)ref=$(ENVOY_MODULES_CACHE_REF):$(ENVOY_MODULES_CACHE_PLATFORM)-$(ENVOY_MODULES_CACHE_KEY),)
+# Writing the cache needs registry auth, so ignore-error keeps unauthenticated
+# pull_request runs working.
+ENVOY_MODULES_CACHE_TO :=$(if $(ENVOY_MODULES_CACHE_REF),--cache-to type=registry$(comma)ref=$(ENVOY_MODULES_CACHE_REF):$(ENVOY_MODULES_CACHE_PLATFORM)-$(ENVOY_MODULES_CACHE_KEY)$(comma)mode=max$(comma)ignore-error=true,)
 # find all the files under the envoy modules directory but exclude the target, vendor and pkg directory
 ENVOY_MODULES_SRC_FILES := $(shell find $(ENVOY_MODULES_DIR) \( -type d -name target -o -type d -name pkg -o -type d -name vendor \) -prune -o -type f -print)
 
@@ -1067,9 +1069,35 @@ GORELEASER_ARGS ?= --snapshot --clean
 GORELEASER_TIMEOUT ?= 60m
 GORELEASER_CURRENT_TAG ?= $(VERSION)
 
+# GoReleaser runs Buildx from temporary build directories, so release passes an absolute path.
+RELEASE_ENVOY_MODULE_DIR = $(OUTPUT_DIR)/rust
+
+# The release workflow runs this on an amd64 and an arm64 runner so the Rust build
+# never runs under emulation. goreleaser copies the results into the images.
+.PHONY: release-envoy-module
+release-envoy-module: ## Build the Rust module for GOARCH into OUTPUT_DIR/rust/GOARCH for goreleaser
+	$(BUILDX_BUILD) \
+		$(PLATFORM) \
+		--output type=local,dest=$(RELEASE_ENVOY_MODULE_DIR)/$(GOARCH) \
+		--target export \
+		--build-arg RUST_BUILD_ARCH=$(RUST_BUILD_ARCH) \
+		$(ENVOY_MODULES_CACHE_FROM) \
+		$(ENVOY_MODULES_CACHE_TO) \
+		$(if $(DOCKER_NO_CACHE),--no-cache) \
+		-f $(ENVOY_MODULE_DOCKERFILE) \
+		$(ENVOY_MODULES_DIR)
+
 .PHONY: release
-release: ## Create a release using goreleaser
-	GORELEASER_CURRENT_TAG=$(GORELEASER_CURRENT_TAG) ENVOY_MODULES_CACHE_KEY=$(ENVOY_MODULES_CACHE_KEY) go tool -modfile=tools/go.mod goreleaser release $(GORELEASER_ARGS) --timeout $(GORELEASER_TIMEOUT)
+release: ## Create a release using goreleaser (run release-envoy-module for amd64 and arm64 first)
+	@for arch in amd64 arm64; do \
+		if [ ! -f "$(RELEASE_ENVOY_MODULE_DIR)/$$arch/librust_module.so" ]; then \
+			echo "Missing $(RELEASE_ENVOY_MODULE_DIR)/$$arch/librust_module.so; run 'make release-envoy-module GOARCH=$$arch' first" >&2; \
+			exit 1; \
+		fi; \
+	done
+	RELEASE_ENVOY_MODULE_DIR="$(abspath $(RELEASE_ENVOY_MODULE_DIR))" \
+		GORELEASER_CURRENT_TAG=$(GORELEASER_CURRENT_TAG) \
+		go tool -modfile=tools/go.mod goreleaser release $(GORELEASER_ARGS) --timeout $(GORELEASER_TIMEOUT)
 .PHONY: release-notes
 release-notes: ## Generate release notes (PREVIOUS_TAG required, CURRENT_TAG optional)
 	go run ./hack/utils/releasenotes generate -p="$${PREVIOUS_TAG:-}" -c="$${CURRENT_TAG:-HEAD}"
