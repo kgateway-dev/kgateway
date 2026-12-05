@@ -8,6 +8,7 @@ import (
 	envoyoauth2v3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/oauth2/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	kgwv1a1 "github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/filters"
@@ -181,4 +182,102 @@ func TestOAuth2PolicyPlugin(t *testing.T) {
 		assert.Contains(t, fmt.Sprintf("%s", pCtx.TypedFilterConfig[OauthEnabledFilterName]),
 			`\"key\":\"auth_succeeded\",\"value\":{\"stringValue\":\"true\"}}`, "oauth2_enabled must set dynamic metadata")
 	})
+}
+
+func TestBuildOAuth2CookieConfigs(t *testing.T) {
+	lax := kgwv1a1.OAuth2CookieSameSiteLax
+	flowOnly := func(path string) *envoyoauth2v3.CookieConfigs {
+		return &envoyoauth2v3.CookieConfigs{
+			OauthNonceCookieConfig:   &envoyoauth2v3.CookieConfig{Path: path},
+			CodeVerifierCookieConfig: &envoyoauth2v3.CookieConfig{Path: path},
+		}
+	}
+	tests := []struct {
+		name         string
+		cookies      *kgwv1a1.OAuth2CookieConfig
+		redirectPath string
+		want         *envoyoauth2v3.CookieConfigs
+	}{
+		{
+			name:         "flow cookies are scoped to the default redirect path",
+			redirectPath: "/oauth2/redirect",
+			want:         flowOnly("/oauth2/redirect"),
+		},
+		{
+			name:         "flow cookies are scoped to a custom redirect path",
+			cookies:      &kgwv1a1.OAuth2CookieConfig{},
+			redirectPath: "/auth/callback",
+			want:         flowOnly("/auth/callback"),
+		},
+		{
+			name:         "query string is not part of the cookie path",
+			redirectPath: "/auth/callback?x=1",
+			want:         flowOnly("/auth/callback"),
+		},
+		{
+			name:         "sameSite applies to all cookies and the path only to flow cookies",
+			cookies:      &kgwv1a1.OAuth2CookieConfig{SameSite: &lax},
+			redirectPath: "/oauth2/redirect",
+			want: &envoyoauth2v3.CookieConfigs{
+				BearerTokenCookieConfig:  &envoyoauth2v3.CookieConfig{SameSite: envoyoauth2v3.CookieConfig_LAX},
+				IdTokenCookieConfig:      &envoyoauth2v3.CookieConfig{SameSite: envoyoauth2v3.CookieConfig_LAX},
+				OauthHmacCookieConfig:    &envoyoauth2v3.CookieConfig{SameSite: envoyoauth2v3.CookieConfig_LAX},
+				OauthExpiresCookieConfig: &envoyoauth2v3.CookieConfig{SameSite: envoyoauth2v3.CookieConfig_LAX},
+				RefreshTokenCookieConfig: &envoyoauth2v3.CookieConfig{SameSite: envoyoauth2v3.CookieConfig_LAX},
+				OauthNonceCookieConfig:   &envoyoauth2v3.CookieConfig{SameSite: envoyoauth2v3.CookieConfig_LAX, Path: "/oauth2/redirect"},
+				CodeVerifierCookieConfig: &envoyoauth2v3.CookieConfig{SameSite: envoyoauth2v3.CookieConfig_LAX, Path: "/oauth2/redirect"},
+			},
+		},
+		{
+			name:         "fragment is not part of the cookie path",
+			redirectPath: "/auth/callback#x",
+			want:         flowOnly("/auth/callback"),
+		},
+		{
+			name:         "a path Envoy rejects on a cookie is left unset",
+			redirectPath: "/auth;callback",
+			want:         nil,
+		},
+		{
+			name:         "a path with a format specifier is left unset",
+			redirectPath: "/%REQ(x-path)%",
+			want:         nil,
+		},
+		{
+			name:         "a percent-encoded path is left unset",
+			redirectPath: "/a%20b",
+			want:         nil,
+		},
+		{
+			name:         "a path with a space is left unset",
+			redirectPath: "/a b",
+			want:         nil,
+		},
+		{
+			name:         "a rejected path keeps the sameSite config",
+			cookies:      &kgwv1a1.OAuth2CookieConfig{SameSite: &lax},
+			redirectPath: "/a,b",
+			want: &envoyoauth2v3.CookieConfigs{
+				BearerTokenCookieConfig:  &envoyoauth2v3.CookieConfig{SameSite: envoyoauth2v3.CookieConfig_LAX},
+				IdTokenCookieConfig:      &envoyoauth2v3.CookieConfig{SameSite: envoyoauth2v3.CookieConfig_LAX},
+				OauthHmacCookieConfig:    &envoyoauth2v3.CookieConfig{SameSite: envoyoauth2v3.CookieConfig_LAX},
+				OauthExpiresCookieConfig: &envoyoauth2v3.CookieConfig{SameSite: envoyoauth2v3.CookieConfig_LAX},
+				RefreshTokenCookieConfig: &envoyoauth2v3.CookieConfig{SameSite: envoyoauth2v3.CookieConfig_LAX},
+				OauthNonceCookieConfig:   &envoyoauth2v3.CookieConfig{SameSite: envoyoauth2v3.CookieConfig_LAX},
+				CodeVerifierCookieConfig: &envoyoauth2v3.CookieConfig{SameSite: envoyoauth2v3.CookieConfig_LAX},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := buildOAuth2CookieConfigs(tt.cookies, tt.redirectPath)
+			if tt.want == nil {
+				assert.Nil(t, got)
+				return
+			}
+			require.NotNil(t, got)
+			assert.True(t, proto.Equal(tt.want, got), "got %v, want %v", got, tt.want)
+			require.NoError(t, got.ValidateAll())
+		})
+	}
 }
