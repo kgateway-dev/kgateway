@@ -528,6 +528,10 @@ func (ml *MergedListener) TranslateListener(
 		httpFilterChains = append(httpFilterChains, httpFilterChain)
 	}
 
+	// Gateway listeners that end up without a filter chain of their own. Their hostname must
+	// not fall through to the other listeners on the port; see rejectUnprogrammedHostnames.
+	var unprogrammed []ir.Listener
+
 	// Translate HTTPS filter chains. Index the slice so each chain's Listener points
 	// into it rather than at a per-iteration copy.
 	for i := range ml.httpsFilterChains {
@@ -541,19 +545,29 @@ func (ml *MergedListener) TranslateListener(
 		if err != nil {
 			// Log and skip invalid HTTPS filter chains
 			logger.Error("failed to translate HTTPS filter chain for listener", "listener", ml.name, "error", err)
+			unprogrammed = append(unprogrammed, ml.httpsFilterChains[i].listener)
 			continue
 		}
 
 		httpFilterChains = append(httpFilterChains, *httpsFilterChain)
 	}
 
-	// Translate TCP listeners (if any exist)
+	// Translate TCP listeners (if any exist). A TLS listener has one filter chain per
+	// route, so it is programmed when any of its filter chains is.
 	var matchedTcpListeners []ir.TcpIR
+	programmedTcpListeners := map[string]bool{}
 	for _, tfc := range ml.TcpFilterChains {
 		if tcpListener := tfc.translateTcpFilterChain(kctx, ctx, queries, ml.name, reporter, &ml.gateway); tcpListener != nil {
 			matchedTcpListeners = append(matchedTcpListeners, *tcpListener)
+			programmedTcpListeners[tfc.parents.gatewayListenerName] = true
 		}
 	}
+	for _, tfc := range ml.TcpFilterChains {
+		if !programmedTcpListeners[tfc.parents.gatewayListenerName] {
+			unprogrammed = append(unprogrammed, tfc.parents.listener)
+		}
+	}
+	rejectFilterChains := rejectUnprogrammedHostnames(unprogrammed, httpFilterChains, matchedTcpListeners)
 
 	// Only report errors if ALL TCP filter chains failed (port is not programmed)
 	if len(ml.TcpFilterChains) > 0 && len(matchedTcpListeners) == 0 {
@@ -583,9 +597,80 @@ func (ml *MergedListener) TranslateListener(
 		BindPort:          uint32(ml.port),       //nolint:gosec // G115: Gateway listener port is int32, always positive, safe to convert to uint32
 		AttachedPolicies:  ir.AttachedPolicies{}, // TODO: find policies attached to listener and attach them <- this might not be possible due to listener merging. also a gw listener ~= envoy filter chain; and i don't believe we need policies there
 		HttpFilterChain:   httpFilterChains,
-		TcpFilterChain:    matchedTcpListeners,
+		TcpFilterChain:    append(matchedTcpListeners, rejectFilterChains...),
 		PolicyAncestorRef: ml.listener.PolicyAncestorRef,
 	}
+}
+
+// rejectUnprogrammedHostnames returns filter chains that close the connections for the hostnames of
+// Gateway listeners that got no filter chain of their own, for example because their TLS config could
+// not be translated. Envoy picks the filter chain with the most specific SNI match, so without a chain
+// the hostname would not be refused: its connections would go to a wildcard or hostname-less listener on
+// the same port, and be served with that listener's certificate, client certificate validation and
+// routes. A hostname only gets a chain when one of the programmed filter chains on the port would
+// otherwise serve it, so a port without such a listener is translated as before.
+func rejectUnprogrammedHostnames(
+	unprogrammed []ir.Listener,
+	httpFilterChains []ir.HttpFilterChainIR,
+	tcpFilterChains []ir.TcpIR,
+) []ir.TcpIR {
+	if len(unprogrammed) == 0 {
+		return nil
+	}
+	matchers := make([]ir.FilterChainMatch, 0, len(httpFilterChains)+len(tcpFilterChains))
+	for _, fc := range httpFilterChains {
+		matchers = append(matchers, fc.Matcher)
+	}
+	for _, fc := range tcpFilterChains {
+		matchers = append(matchers, fc.Matcher)
+	}
+
+	var rejectFilterChains []ir.TcpIR
+	rejected := map[string]bool{}
+	for _, listener := range unprogrammed {
+		if listener.Hostname == nil || *listener.Hostname == "" {
+			// Nothing is less specific than a listener without a hostname.
+			continue
+		}
+		hostname := string(*listener.Hostname)
+		if rejected[hostname] || !sniServedByLessSpecificFilterChain(hostname, matchers) {
+			continue
+		}
+		rejected[hostname] = true
+		rejectFilterChains = append(rejectFilterChains, ir.TcpIR{
+			FilterChainCommon: ir.FilterChainCommon{
+				FilterChainName: query.GenerateRouteKey(listener.Parent, string(listener.Name)),
+				StatPrefix:      buildStatPrefix("rejected", listener.Port, listenerStatSegments(listener)...),
+				Matcher:         ir.FilterChainMatch{SniDomains: []string{hostname}},
+			},
+			// The blackhole cluster is never materialized, so Envoy closes the connection.
+			BackendRefs: []ir.BackendRefIR{{ClusterName: wellknown.BlackholeClusterName}},
+		})
+	}
+	return rejectFilterChains
+}
+
+// sniServedByLessSpecificFilterChain reports whether Envoy would give the connections for the SNI domain
+// to one of the filter chains because it matches a less specific wildcard, or any SNI. It is false when a
+// filter chain matches the very same domain, which then needs (and, as Envoy rejects duplicate matches,
+// allows) no other chain.
+func sniServedByLessSpecificFilterChain(sniDomain string, matchers []ir.FilterChainMatch) bool {
+	lessSpecific := false
+	for _, m := range matchers {
+		if len(m.SniDomains) == 0 {
+			lessSpecific = true
+			continue
+		}
+		for _, domain := range m.SniDomains {
+			if domain == sniDomain {
+				return false
+			}
+			if suffix, wildcard := strings.CutPrefix(domain, "*."); wildcard && strings.HasSuffix(sniDomain, "."+suffix) {
+				lessSpecific = true
+			}
+		}
+	}
+	return lessSpecific
 }
 
 // tcpFilterChain each one represents a Gateway listener that has been merged into a single kgateway Listener
@@ -1712,6 +1797,8 @@ func GenerateListenerNameFromPort(port gwv1.PortNumber) string {
 //	https_<port>_<lsNamespace>_<lsName>_<section>      HTTPS ListenerSet listener
 //	tcp_<port>_<routeNamespace>_<routeName>            TCPRoute
 //	tls_<port>_<routeNamespace>_<routeName>            TLSRoute
+//	rejected_<port>_<section>                          hostname of an unprogrammed HTTPS or TLS Gateway listener
+//	rejected_<port>_<lsNamespace>_<lsName>_<section>   hostname of an unprogrammed HTTPS or TLS ListenerSet listener
 //
 // Segments are joined with "_", which Kubernetes names never contain, and the
 // IR translator replaces "." with "_" so each prefix is a single stat segment.

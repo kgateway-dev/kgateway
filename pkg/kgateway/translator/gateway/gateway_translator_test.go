@@ -3591,6 +3591,17 @@ func TestBasic(t *testing.T) {
 		})
 	})
 
+	t.Run("HTTPS listener with invalid secret ref under a wildcard listener on the same port", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"invalid-filter-chains/https-invalid-secret-ref-under-wildcard.yaml"},
+			outputFile: "invalid-filter-chains/https-invalid-secret-ref-under-wildcard.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
 	t.Run("Gateway empty with ListenerSet TCP listener no routes", func(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"invalid-filter-chains/gateway-empty-listenerset-tcp-no-routes.yaml"},
