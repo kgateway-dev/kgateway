@@ -37,7 +37,10 @@ var logger = logging.New("translator/listener")
 
 const (
 	TcpTlsListenerNoBackendsMessage = "TCP/TLS listener has no valid backends or routes"
-	ResourceNotFoundMessageTemplate = "%s %s/%s not found."
+	// TcpTlsListenerSNIDomainsOwnedMessage is reported on a TLS listener of a port without
+	// TCP or TLS filter chains, when the listener has valid routes that SNI resolution dropped.
+	TcpTlsListenerSNIDomainsOwnedMessage = "TLS listener has no programmed routes: the SNI domains of its routes belong to more specific listeners of the port"
+	ResourceNotFoundMessageTemplate      = "%s %s/%s not found."
 )
 
 type ListenerTranslatorConfig struct {
@@ -707,6 +710,12 @@ func (ml *MergedListener) TranslateListener(
 		// Report to all TCP filter chains since the entire port failed
 		for _, tfc := range ml.TcpFilterChains {
 			tfc.listenerReporter.SetCondition(listenerCondition)
+		}
+		// A listener with a filter chain that translated has valid routes. With no filter chain
+		// left on the port, each of them lost its SNI domains to a more specific listener.
+		listenerCondition.Message = TcpTlsListenerSNIDomainsOwnedMessage
+		for _, c := range translated {
+			c.source.listenerReporter.SetCondition(listenerCondition)
 		}
 	}
 

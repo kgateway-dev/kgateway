@@ -15,8 +15,8 @@ Statuses:
       conditions:
       - lastTransitionTime: null
         message: 'Some listeners are not programmed: tls-a: TCP/TLS listener has no
-          valid backends or routes; tls-wildcard: TCP/TLS listener has no valid backends
-          or routes'
+          valid backends or routes; tls-wildcard: TLS listener has no programmed routes:
+          the SNI domains of its routes belong to more specific listeners of the port'
         reason: ListenersNotValid
         status: "True"
         type: Accepted
@@ -60,7 +60,8 @@ Statuses:
       - attachedRoutes: 1
         conditions:
         - lastTransitionTime: null
-          message: TCP/TLS listener has no valid backends or routes
+          message: 'TLS listener has no programmed routes: the SNI domains of its
+            routes belong to more specific listeners of the port'
           reason: Invalid
           status: "False"
           type: Programmed
