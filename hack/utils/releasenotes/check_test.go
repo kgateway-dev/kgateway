@@ -23,6 +23,7 @@ func TestCheckPRBody(t *testing.T) {
 		{name: "upper case and Windows line endings", body: "# Description\r\nExplains it.\r\n# Change Type\r\n/KIND Feature\r\n```release-note\r\nAdded it.\r\n```\r\n"},
 		{name: "test kind with NONE", body: desc + "/kind test\n" + note("NONE")},
 		{name: "test kind beside a changelog kind", body: desc + "/kind test\n/kind fix\n" + note("Fixed a test-visible bug.")},
+		{name: "bare /kind followed by prose", body: desc + "/kind\n\nfix the crash first.\n" + note("Fixed it."), wantErrs: []string{"No /kind line found"}},
 		{name: "closing fence on the note's line", body: desc + "/kind fix\n```release-note\nFixed it. ```\n"},
 		{name: "misspelled release-notes tag", body: desc + "/kind fix\n```release-notes\nFixed it.\n```\n", wantErrs: []string{"No release-note block found"}},
 		{name: "Description with subheadings", body: "# Description\n## Motivation\nWhy.\n# Change Type\n/kind fix\n" + note("NONE")},

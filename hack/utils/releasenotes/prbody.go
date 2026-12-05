@@ -35,13 +35,15 @@ var sectionTitles = map[string]string{
 var deprecatedKinds = map[string]string{"new_feature": "feature", "bug_fix": "fix"}
 
 // The patterns match kgateway-dev/pr-kind-labeler, which this check replaced,
-// except that the release-note tag must be followed by whitespace, so a
-// "release-notes" tag is not read as a note starting with "s". The closing
-// fence is deliberately not anchored to its own line: some merged PRs, such as
-// #13272, close it at the end of the note's last line.
+// with two exceptions. The kind must be on the same line as "/kind", so a bare
+// "/kind" line followed by prose is not read as a kind. The release-note tag
+// must be followed by whitespace, so a "release-notes" tag is not read as a
+// note starting with "s". The closing fence is deliberately not anchored to its
+// own line: some merged PRs, such as #13272, close it at the end of the note's
+// last line.
 var (
 	commentRE            = regexp.MustCompile(`(?s)<!--.*?-->`)
-	kindRE               = regexp.MustCompile(`(?im)^/kind\s+([a-z0-9_/-]+)`)
+	kindRE               = regexp.MustCompile(`(?im)^/kind[ \t]+([a-z0-9_/-]+)`)
 	releaseNoteRE        = regexp.MustCompile("(?s)```release-note\\s+(.*?)\\s*```")
 	descriptionRE        = regexp.MustCompile(`(?sm)^#[ \t]*Description[ \t]*\n(.*?)(?:^#[ \t]|\z)`)
 	descriptionHeadingRE = regexp.MustCompile(`(?m)^#[ \t]*Description[ \t]*$`)

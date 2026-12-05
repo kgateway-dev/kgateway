@@ -78,6 +78,8 @@ func TestGenerateNotes(t *testing.T) {
 		// No usable kind anywhere: kept under Other Changes.
 		10: newPR("grace", note("No kind at all.")),
 		11: newPR("grace", "/kind bogus\n"+note("Unknown kind.")),
+		// A bare /kind line is not a kind, even when the next paragraph starts with one.
+		22: newPR("grace", "/kind\n\nfix the docs later.\n"+note("Bare kind line.")),
 		// No note to publish.
 		12: newPR("heidi", "/kind fix\n"+note("NONE"), "kind/fix"),
 		13: newPR("heidi", "/kind fix\nno block"),
@@ -96,7 +98,7 @@ func TestGenerateNotes(t *testing.T) {
 	issues := map[int]pullRequest{18: newPR("alice", "An issue body.")}
 
 	var log strings.Builder
-	for n := range 22 {
+	for n := range 23 {
 		if n > 0 {
 			fmt.Fprintf(&log, "change %d (#%d)\n\n", n, n)
 		}
@@ -153,6 +155,7 @@ func TestGenerateNotes(t *testing.T) {
 		"",
 		"* No kind at all. " + link(10),
 		"* Unknown kind. " + link(11),
+		"* Bare kind line. " + link(22),
 		"",
 		"## Contributors",
 		"",
@@ -172,6 +175,7 @@ func TestGenerateNotes(t *testing.T) {
 		"Skipping PR #20: no release note",
 		"Skipping #19: no pull request or issue with that number",
 		"WARNING: PR #10 has a release note",
+		"WARNING: PR #22 has a release note",
 	} {
 		require.Contains(t, logs.String(), line)
 	}
