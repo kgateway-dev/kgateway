@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -75,10 +76,11 @@ const (
 // of the transition.
 //
 // Most requests go from the test process to the Gateway's Service through a port-forward, so the client
-// controls SNI, ALPN, client certificates and connection reuse. kubectl port-forward closes every
-// connection of a forward when the gateway resets one of them, which it does when it refuses a
-// connection, so connections the gateway may refuse use their own forward, and the probe that opens
-// such connections every probeInterval runs in a pod instead.
+// controls SNI, ALPN, client certificates and connection reuse. A port-forward ends when the gateway
+// resets one of its connections, which it does when it refuses a connection. So each connection the
+// gateway may refuse gets a forward of its own (getRefusable): on a shared forward, the request after
+// a refused one fails before it reaches the gateway, which would pass for another refusal. The probe
+// that opens such connections every probeInterval runs in a pod instead.
 type testingSuite struct {
 	*base.BaseTestingSuite
 
@@ -86,8 +88,6 @@ type testingSuite struct {
 	clientCert tls.Certificate
 	// forward carries the connections that the gateway is expected to answer.
 	forward *forwarder
-	// refusedForward carries the connections that the gateway may refuse.
-	refusedForward *forwarder
 }
 
 func NewTestingSuite(ctx context.Context, testInst *e2e.TestInstallation) suite.TestingSuite {
@@ -130,13 +130,11 @@ func (s *testingSuite) SetupSuite() {
 	s.Require().NoError(err)
 
 	s.forward = s.newForwarder()
-	s.refusedForward = s.newForwarder()
 }
 
 func (s *testingSuite) TearDownSuite() {
 	if s.forward != nil {
 		s.forward.close()
-		s.refusedForward.close()
 	}
 	s.BaseTestingSuite.TearDownSuite()
 }
@@ -153,8 +151,8 @@ func (s *testingSuite) BeforeTest(suiteName, testName string) {
 // client with a certificate (BeforeTest checks that it does answer one, and that the wildcard listener
 // answers its own hostname without one).
 func (s *testingSuite) TestClientCertificateRequired() {
-	r := s.getOnce(s.refusedForward, adminHost, false, adminHost)
-	s.Require().Zero(r.status, "a connection for %s without a client certificate must fail, got %s", adminHost, r)
+	r := s.getRefusable(adminHost, false, adminHost)
+	s.Require().True(r.refused(), "the gateway must refuse a connection for %s without a client certificate, got %s", adminHost, r)
 }
 
 // TestReusedConnection sends a request for the admin hostname on a connection that SNI gave to the
@@ -228,18 +226,19 @@ func (s *testingSuite) assertFailsClosedDuringRemoval(manifest string) {
 		s.Require().NoError(s.TestInstallation.ClusterContext.IstioClient.ApplyYAMLFiles("", manifest))
 		s.eventuallyListenerProgrammed(metav1.ConditionTrue)
 		s.eventuallyServed(s.newClient(s.forward, adminHost, true, true), adminHost, adminCertCN)
-		r := s.getOnce(s.refusedForward, adminHost, false, adminHost)
-		s.Require().Zero(r.status, "a connection for %s without a client certificate must fail after %s is restored, got %s", adminHost, name, r)
+		r := s.getRefusable(adminHost, false, adminHost)
+		s.Require().True(r.refused(), "the gateway must refuse a connection for %s without a client certificate after %s is restored, got %s", adminHost, name, r)
 	}()
 	s.Require().NoError(s.TestInstallation.ClusterContext.IstioClient.DeleteYAMLFiles("", manifest))
 	s.eventuallyListenerProgrammed(metav1.ConditionFalse)
 
-	// Envoy has applied the removal once a client with a valid certificate is refused too.
+	// Envoy has applied the removal once it refuses a client with a valid certificate too. A probe
+	// that did not reach the gateway says nothing, and is tried again.
 	var last result
 	converged := false
 	for deadline := time.Now().Add(convergenceTimeout); time.Now().Before(deadline); time.Sleep(probeInterval) {
-		last = s.getOnce(s.refusedForward, adminHost, true, adminHost)
-		if last.status == 0 {
+		last = s.getRefusable(adminHost, true, adminHost)
+		if last.refused() {
 			converged = true
 			// Keep probing while Envoy drains the replaced filter chains.
 			time.Sleep(3 * time.Second)
@@ -263,7 +262,7 @@ func (s *testingSuite) assertFailsClosedDuringRemoval(manifest string) {
 		len(served), len(codes), adminHost, name, first(served))
 	s.Zero(len(failures), "%d requests for %s on a %s connection answered with other than 421 while %s was removed; the first: %v",
 		len(failures), adminHost, siteHost, name, first(failures))
-	s.True(converged, "%s with a client certificate is still served %s after %s was removed: %s", adminHost, convergenceTimeout, name, last)
+	s.True(converged, "the gateway did not refuse %s with a client certificate within %s of removing %s; the last probe: %s", adminHost, convergenceTimeout, name, last)
 	s.Greater(len(codes), 10, "connections for %s probed from the probe pod", adminHost)
 	s.Positive(misdirected, "requests for %s on the reused %s connection that got 421", adminHost, siteHost)
 }
@@ -309,13 +308,30 @@ func (s *testingSuite) getOnce(fwd *forwarder, sni string, withCert bool, author
 	return c.get(s.Ctx, authority)
 }
 
-// result is what one request got. status is 0 when no HTTP response came back, for example because
-// the gateway closed the connection or refused the TLS handshake.
+// getRefusable sends one HTTP/2 request for authority on a new connection with SNI sni that the
+// gateway may refuse, through a port-forward of its own, which a refusal ends.
+func (s *testingSuite) getRefusable(sni string, withCert bool, authority string) result {
+	fwd := s.newForwarder()
+	defer fwd.close()
+	return s.getOnce(fwd, sni, withCert, authority)
+}
+
+// errForward marks a request that did not reach the gateway, because its port-forward could not be
+// set up or dialed. It says nothing about the gateway.
+var errForward = errors.New("port-forward failed")
+
+// result is what one request got. status is 0 when no HTTP response came back: the gateway closed
+// the connection or refused the TLS handshake, or the request did not reach it (errForward).
 type result struct {
 	status     int
 	protocol   string
 	serverCert string
 	err        error
+}
+
+// refused reports whether the request reached the gateway and got no HTTP response from it.
+func (r result) refused() bool {
+	return r.status == 0 && !errors.Is(r.err, errForward)
 }
 
 func (r result) String() string {
@@ -520,14 +536,15 @@ func (s *testingSuite) newForwarder() *forwarder {
 func (f *forwarder) dial(ctx context.Context) (net.Conn, error) {
 	fwd, err := f.get(ctx)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errForward, err)
 	}
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "tcp", fwd.Address())
 	if err != nil {
 		f.drop(fwd)
+		return nil, fmt.Errorf("%w: %w", errForward, err)
 	}
-	return conn, err
+	return conn, nil
 }
 
 func (f *forwarder) get(ctx context.Context) (portforward.PortForwarder, error) {
