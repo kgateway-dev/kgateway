@@ -106,6 +106,36 @@ type PolicyAtt struct {
 	MergeOrigins MergeOrigins
 }
 
+// ComparePolicyAtts orders policies attached to one target from highest to lowest priority:
+// by PrecedenceWeight for the same kind if the weights are different, then by creation time.
+func ComparePolicyAtts(a, b PolicyAtt) int {
+	if a.GroupKind == b.GroupKind {
+		if a.PrecedenceWeight > b.PrecedenceWeight {
+			return -1
+		} else if a.PrecedenceWeight < b.PrecedenceWeight {
+			return 1
+		}
+	}
+	if c := a.PolicyIr.CreationTime().Compare(b.PolicyIr.CreationTime()); c != 0 {
+		return c
+	}
+	// Kubernetes creationTimestamp only has second granularity, so policies applied
+	// together (e.g. via a single `kubectl apply`) routinely tie on weight and creation
+	// time. Without a final deterministic tiebreaker the order would depend on upstream
+	// map iteration, which is randomized per process and produces nondeterministic merge
+	// results across control-plane restarts. Break ties on the policy identity.
+	return strings.Compare(policyAttSortKey(a), policyAttSortKey(b))
+}
+
+// policyAttSortKey returns a stable identity key for a PolicyAtt, used as the final
+// tiebreaker when ordering policies that are otherwise equal (same weight and creation time).
+func policyAttSortKey(a PolicyAtt) string {
+	if a.PolicyRef != nil {
+		return a.PolicyRef.IDWithSectionName()
+	}
+	return a.GroupKind.String()
+}
+
 func (c PolicyAtt) FormatErrors() string {
 	errs := make([]string, len(c.Errors))
 	for i, err := range c.Errors {

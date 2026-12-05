@@ -21,6 +21,11 @@ const (
 
 	PolicyOverriddenMsg = "Overridden due to conflict with higher priority policy in target(s)"
 
+	// PolicyAttachedSharedPortMsg and PolicyMergedSharedPortMsg replace PolicyAttachedMsg and
+	// PolicyMergedMsg for a policy in PolicyAttachmentStateSharedPort.
+	PolicyAttachedSharedPortMsg = "Attached to all targets, and to the other listeners on their port, which share the settings it configures"
+	PolicyMergedSharedPortMsg   = "Merged with other policies in target(s) and attached, also to the other listeners on their port, which share the settings it configures"
+
 	// PolicyTargetNotFoundMsg is the Attached message reported on a policy whose targetRefs
 	// name objects that do not exist.
 	PolicyTargetNotFoundMsg = "Policy is not attached to targets that could not be resolved"
@@ -67,6 +72,12 @@ const (
 	// PolicyAttachmentStateOverridden indicates that the policy conflicts with higher priority policies
 	// and was fully overridden
 	PolicyAttachmentStateOverridden
+
+	// PolicyAttachmentStateSharedPort indicates that the policy also applies to listeners it does
+	// not target, because they share a port with a listener it targets and Envoy applies the
+	// policy's settings to the whole port. It qualifies PolicyAttachmentStateAttached and
+	// PolicyAttachmentStateMerged and is not an attachment on its own.
+	PolicyAttachmentStateSharedPort
 )
 
 // Has checks if the existing state has the given state

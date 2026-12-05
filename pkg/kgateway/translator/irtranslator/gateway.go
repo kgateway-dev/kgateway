@@ -233,7 +233,8 @@ func (t *Translator) runListenerPlugins(
 // It is invoked once per FilterChain on the listener: section-specific policies attached to
 // an HttpFilterChain or TcpFilterChain are merged with gateway-wide policies before the hook
 // fires, and ListenerContext.FilterChainName carries the target chain name so plugins can
-// mutate only the matching FilterChain.
+// mutate only the matching FilterChain. The listener's own policies are left out: they
+// configure the whole listener and are applied by runListenerPlugins.
 func (t *Translator) runPostListenerPlugins(
 	pass TranslationPassPlugins,
 	gw ir.GatewayIR,
@@ -259,7 +260,7 @@ func (t *Translator) runPostListenerPlugins(
 
 	for _, chain := range chains {
 		var attachedPolicies ir.AttachedPolicies
-		attachedPolicies.Append(chain.attachedPolicies, l.AttachedPolicies, gw.AttachedHttpPolicies)
+		attachedPolicies.Append(chain.attachedPolicies, gw.AttachedHttpPolicies)
 		applyPolicies(pass, &attachedPolicies, &policyApplyOptions{}, func(pass *TranslationPass, pol *ir.PolicyAtt) error {
 			pass.ApplyPostListener(&ir.ListenerContext{
 				Port:              l.BindPort,
