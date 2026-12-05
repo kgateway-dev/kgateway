@@ -2,17 +2,19 @@ package envoyinit
 
 import (
 	"errors"
+	"fmt"
+	"io/fs"
 	"log"
 	"os"
+	"path/filepath"
+	"strings"
 	"syscall"
+	"time"
 
-	envoybootstrapv3 "github.com/envoyproxy/go-control-plane/envoy/config/bootstrap/v3"
-	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
-	envoytlsv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/tls/v3"
+	"sigs.k8s.io/yaml"
 
 	"github.com/kgateway-dev/kgateway/v2/internal/envoyinit/pkg/locality"
 	"github.com/kgateway-dev/kgateway/v2/internal/envoyinit/pkg/utils"
-	"github.com/kgateway-dev/kgateway/v2/pkg/utils/protoutils"
 )
 
 const (
@@ -32,6 +34,7 @@ const (
 // RunEnvoy run Envoy with bootstrap configuration injected from a file
 func RunEnvoy(envoyExecutable, inputPath, outputPath string) {
 	// 1. Read the configuration and add the node locality to it
+	waitForInputConfig(inputPath, filepath.Dir(defaultInputConfigPath))
 	bootstrapConfig, err := os.ReadFile(inputPath)
 	if err != nil {
 		// The "initializer failed" prefix is asserted by the envoy-wrapper
@@ -50,28 +53,9 @@ func RunEnvoy(envoyExecutable, inputPath, outputPath string) {
 	}
 	if caPath != "" {
 		log.Printf("Using OS CA certificate for proxy: %s", caPath)
-		// If the CA cert path is set, we need to set the CA cert path in the bootstrap config
-		var bootstrap envoybootstrapv3.Bootstrap
-		err := protoutils.UnmarshalYaml(bootstrapConfig, &bootstrap)
+		bootstrapConfig, err = addSystemCASecret(bootstrapConfig, caPath)
 		if err != nil {
-			log.Fatalf("failed to unmarshal bootstrap config: %v", err)
-		}
-		bootstrap.GetStaticResources().Secrets = append(bootstrap.GetStaticResources().GetSecrets(), &envoytlsv3.Secret{
-			Name: utils.SystemCaSecretName,
-			Type: &envoytlsv3.Secret_ValidationContext{
-				ValidationContext: &envoytlsv3.CertificateValidationContext{
-					TrustedCa: &envoycorev3.DataSource{
-						Specifier: &envoycorev3.DataSource_Filename{
-							Filename: caPath,
-						},
-					},
-				},
-			},
-		})
-
-		bootstrapConfig, err = protoutils.MarshalBytes(&bootstrap)
-		if err != nil {
-			log.Fatalf("failed to marshal bootstrap config: %v", err)
+			log.Fatalf("failed to add the system CA secret to the bootstrap: %v", err)
 		}
 	}
 
@@ -139,4 +123,102 @@ func getOSRootFilePath() (string, error) {
 		}
 	}
 	return "", errors.New("OS CA Cert could not be found for agent")
+}
+
+// addSystemCASecret appends a static secret named SYSTEM_CA_CERT to the bootstrap's
+// static_resources.secrets, and returns the bootstrap as YAML. The secret trusts the CA
+// bundle at caPath.
+//
+// It edits the bootstrap as a generic map, not as an Envoy Bootstrap proto. A field or
+// extension type this binary does not know reaches Envoy unchanged, and Envoy alone
+// decides whether the bootstrap is valid. Re-encoding can change key order and number
+// formatting, but integers are not rounded through float64.
+//
+// A bootstrap may spell the field static_resources or staticResources. The secret goes
+// into whichever is present. When neither is present, a new static_resources is added.
+func addSystemCASecret(bootstrapYAML []byte, caPath string) ([]byte, error) {
+	// Decode the bootstrap into a generic map without rounding integers.
+	bootstrap, err := locality.DecodeYAMLMap(bootstrapYAML)
+	if err != nil {
+		return nil, fmt.Errorf("the bootstrap %w", err)
+	}
+
+	// Find static_resources under either spelling, creating it when neither is set.
+	key := "static_resources"
+	if _, ok := bootstrap[key]; !ok {
+		if _, ok := bootstrap["staticResources"]; ok {
+			key = "staticResources"
+		}
+	}
+	staticResources, ok := bootstrap[key].(map[string]any)
+	if !ok {
+		if bootstrap[key] != nil {
+			return nil, fmt.Errorf("the bootstrap's %s is not a mapping", key)
+		}
+		staticResources = map[string]any{}
+		bootstrap[key] = staticResources
+	}
+
+	// Append the secret to the existing secrets.
+	secrets, ok := staticResources["secrets"].([]any)
+	if !ok && staticResources["secrets"] != nil {
+		return nil, fmt.Errorf("the bootstrap's %s.secrets is not a list", key)
+	}
+	staticResources["secrets"] = append(secrets, map[string]any{
+		"name": utils.SystemCaSecretName,
+		"validation_context": map[string]any{
+			"trusted_ca": map[string]any{
+				"filename": caPath,
+			},
+		},
+	})
+
+	// Encode the result as YAML.
+	out, err := yaml.Marshal(bootstrap)
+	if err != nil {
+		return nil, fmt.Errorf("failed to encode the bootstrap: %w", err)
+	}
+	return out, nil
+}
+
+// inputConfigPollInterval is how often envoyinit checks for a missing bootstrap file
+// that INPUT_CONF names.
+const inputConfigPollInterval = time.Second
+
+// waitForInputConfig blocks until path exists. It waits only when INPUT_CONF is set and
+// path is inside configDir, where the generated bootstrap ConfigMap is mounted.
+// Otherwise it returns at once, and the read that follows fails on a missing file.
+//
+// The controller sets INPUT_CONF to the file of the ConfigMap key that holds the pod's
+// bootstrap revision. kubelet fills ConfigMap volumes from a watch-based cache. A pod
+// created right after the ConfigMap is updated can briefly see the previous content,
+// which does not have that key. The wait has no time limit of its own. The pod's
+// startup probe limits how long it can last.
+func waitForInputConfig(path, configDir string) {
+	// Only a key of the generated ConfigMap can be waited for.
+	if os.Getenv(inputConfigPathEnv) == "" || !strings.HasPrefix(filepath.Clean(path), filepath.Clean(configDir)+string(filepath.Separator)) {
+		return
+	}
+
+	waitForFile(path, inputConfigPollInterval, os.Stat, log.Printf)
+}
+
+// waitForFile calls stat on path every interval until stat stops reporting that path
+// does not exist. It returns at once on any other stat error, so the read that follows
+// reports it.
+func waitForFile(path string, interval time.Duration, stat func(string) (fs.FileInfo, error), logf func(string, ...any)) {
+	// Return at once when the file is there, or when stat fails for another reason.
+	_, err := stat(path)
+	if !errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+
+	// Poll until the file appears.
+	logf("Waiting for the bootstrap file %s to appear in the mounted ConfigMap", path)
+	start := time.Now()
+	for errors.Is(err, fs.ErrNotExist) {
+		time.Sleep(interval)
+		_, err = stat(path)
+	}
+	logf("The bootstrap file %s appeared after %s", path, time.Since(start).Round(time.Millisecond))
 }
