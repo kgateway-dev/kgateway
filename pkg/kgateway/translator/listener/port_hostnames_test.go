@@ -33,18 +33,18 @@ func TestLessSpecificHostname(t *testing.T) {
 }
 
 func TestPortHostnames(t *testing.T) {
-	sniTestListeners := func(hostnames ...string) []sniListener {
-		var listeners []sniListener
+	portTestListeners := func(hostnames ...string) []portListener {
+		var listeners []portListener
 		for _, hostname := range hostnames {
 			l := ir.Listener{Listener: gwv1.Listener{Name: gwv1.SectionName(hostname)}}
 			if hostname != "" {
 				l.Hostname = new(gwv1.Hostname(hostname))
 			}
-			listeners = append(listeners, sniListener{name: "listener " + hostname, listener: l})
+			listeners = append(listeners, portListener{name: "listener " + hostname, listener: l})
 		}
 		return listeners
 	}
-	listeners := sniTestListeners("", "*.example.com", "a.example.com", "*.b.example.com", "other.org")
+	listeners := portTestListeners("", "*.example.com", "a.example.com", "*.b.example.com", "other.org")
 	hostnames := newPortHostnames(listeners)
 
 	owners := map[string]string{
@@ -67,7 +67,7 @@ func TestPortHostnames(t *testing.T) {
 			assert.Equal(t, "listener "+want, owner.name, "owner of %q", hostname)
 		}
 	}
-	assert.Nil(t, newPortHostnames(sniTestListeners("*.example.com")).owner("other.org"), "no listener covers the hostname")
+	assert.Nil(t, newPortHostnames(portTestListeners("*.example.com")).owner("other.org"), "no listener covers the hostname")
 
 	// The hostnames each listener answers 421 Misdirected Request for.
 	assert.Equal(t, map[string][]string{

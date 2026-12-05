@@ -159,7 +159,6 @@ func (ml *MergedListeners) appendHttpListener(
 		gatewayListenerName: query.GenerateRouteKey(listener.Parent, string(listener.Name)),
 		gatewayListener:     listener,
 		routesWithHosts:     routesWithHosts,
-		attachedPolicies:    listener.AttachedPolicies,
 		listenerReporter:    reporter,
 	}
 	merged := ml.mergedListenerForPort(listener)
@@ -192,7 +191,7 @@ func (ml *MergedListeners) appendHttpsListener(
 
 	merged := ml.mergedListenerForPort(listener)
 	merged.httpsFilterChains = append(merged.httpsFilterChains, mfc)
-	merged.sniListeners = append(merged.sniListeners, sniListener{name: mfc.gatewayListenerName, listener: listener})
+	merged.sniListeners = append(merged.sniListeners, portListener{name: mfc.gatewayListenerName, listener: listener})
 }
 
 func (ml *MergedListeners) AppendTcpListener(
@@ -263,7 +262,7 @@ func (ml *MergedListeners) AppendTlsListener(
 
 	merged := ml.mergedListenerForPort(listener)
 	merged.TcpFilterChains = append(merged.TcpFilterChains, filterChains...)
-	merged.sniListeners = append(merged.sniListeners, sniListener{
+	merged.sniListeners = append(merged.sniListeners, portListener{
 		name:     query.GenerateRouteKey(listener.Parent, string(listener.Name)),
 		listener: listener,
 	})
@@ -452,35 +451,36 @@ func resolvePortSNIDomains(translated []translatedTcpChain, hostnames *portHostn
 	return conflicts
 }
 
-// sniListener is an HTTPS or TLS Gateway listener of a port. Its hostname selects
-// its filter chains by SNI.
-type sniListener struct {
+// portListener is a Gateway listener of a port that it shares with other
+// listeners by hostname: the HTTP listeners of a port, or its HTTPS and TLS
+// listeners.
+type portListener struct {
 	// name is the listener's key, as in query.GenerateRouteKey.
 	name     string
 	listener ir.Listener
 }
 
-func (l sniListener) hostname() string {
+func (l portListener) hostname() string {
 	return string(ptr.Deref(l.listener.Hostname, ""))
 }
 
-// portHostnames indexes the HTTPS and TLS Gateway listeners of a port by
-// hostname, to answer which listener a hostname belongs to under listener
+// portHostnames indexes the Gateway listeners that share a port by hostname,
+// to answer which listener a hostname belongs to under listener
 // isolation: the one with the most specific hostname that covers it. Lookups
 // walk the hostname's less specific forms (lessSpecificHostname), so they cost
 // its number of labels, not the number of listeners of the port.
 type portHostnames struct {
 	// byHostname has the listener of each listener hostname; "" for the
 	// listener without one. The hostnames of the listeners of a port are unique.
-	byHostname map[string]*sniListener
+	byHostname map[string]*portListener
 	// moreSpecific has, by listener name, the hostnames of the more specific
 	// listeners of the port within the listener's own hostname.
 	moreSpecific map[string][]string
 }
 
-func newPortHostnames(listeners []sniListener) *portHostnames {
+func newPortHostnames(listeners []portListener) *portHostnames {
 	p := &portHostnames{
-		byHostname:   make(map[string]*sniListener, len(listeners)),
+		byHostname:   make(map[string]*portListener, len(listeners)),
 		moreSpecific: map[string][]string{},
 	}
 	for i := range listeners {
@@ -502,7 +502,7 @@ func newPortHostnames(listeners []sniListener) *portHostnames {
 
 // owner returns the listener the hostname belongs to: the one with the most
 // specific hostname that covers it, or nil if none does.
-func (p *portHostnames) owner(hostname string) *sniListener {
+func (p *portHostnames) owner(hostname string) *portListener {
 	for h, ok := hostname, true; ok; h, ok = lessSpecificHostname(h) {
 		if l := p.byHostname[h]; l != nil {
 			return l
@@ -516,6 +516,19 @@ func (p *portHostnames) owner(hostname string) *sniListener {
 func (p *portHostnames) ownedByMoreSpecificListener(listener ir.Listener, hostname string) bool {
 	owner := p.owner(hostname)
 	return owner != nil && listenerHostnamePrecedes(listener.Hostname, owner.listener.Hostname)
+}
+
+// ownedHostnames returns the route hostnames of the listener that it serves
+// under listener isolation: those that do not belong to a more specific
+// listener of the port.
+func (p *portHostnames) ownedHostnames(listener ir.Listener, routeHostnames []string) []string {
+	owned := make([]string, 0, len(routeHostnames))
+	for _, hostname := range routeHostnames {
+		if !p.ownedByMoreSpecificListener(listener, hostname) {
+			owned = append(owned, hostname)
+		}
+	}
+	return owned
 }
 
 // lessSpecificHostname returns the next less specific hostname that covers the
@@ -581,7 +594,7 @@ func sniServedByLessSpecificFilterChain(sniDomain string, sniDomains map[string]
 // The rejecting filter chain's tcp_proxy points at the blackhole cluster, which
 // is never materialized. A hostname that no filter chain would serve needs
 // nothing: Envoy closes connections that match no filter chain.
-func rejectFilterChains(listeners []sniListener, sniDomains map[string]struct{}) []ir.TcpIR {
+func rejectFilterChains(listeners []portListener, sniDomains map[string]struct{}) []ir.TcpIR {
 	var filterChains []ir.TcpIR
 	for _, l := range listeners {
 		hostname := l.hostname()
@@ -622,7 +635,7 @@ type MergedListener struct {
 	TcpFilterChains   []tcpFilterChain
 	// sniListeners are the HTTPS and TLS Gateway listeners of the port, whose
 	// hostnames select a filter chain by SNI.
-	sniListeners []sniListener
+	sniListeners []portListener
 	listener     ir.Listener
 	gateway      ir.Gateway
 	settings     ListenerTranslatorConfig
@@ -1026,63 +1039,11 @@ type httpFilterChain struct {
 	parents []httpFilterChainParent
 }
 
-func isHostContained(host string, maybeLhost *gwv1.Hostname) bool {
-	if maybeLhost == nil {
-		return true
-	}
-	listenerHostname := string(*maybeLhost)
-	if strings.HasPrefix(listenerHostname, "*.") {
-		if strings.HasSuffix(host, listenerHostname[1:]) {
-			return true
-		}
-	}
-	return host == listenerHostname
-}
-
 type httpFilterChainParent struct {
 	gatewayListenerName string
 	gatewayListener     ir.Listener
 	routesWithHosts     []*query.RouteInfo
-	attachedPolicies    ir.AttachedPolicies
 	listenerReporter    reports.ListenerReporter
-}
-
-func filterHTTPListenerIsolationHostnames(parent httpFilterChainParent, parents []httpFilterChainParent, hostnames []string) []string {
-	filteredHostnames := make([]string, 0, len(hostnames))
-	for _, hostname := range hostnames {
-		if hostnameOwnedByMoreSpecificHTTPListener(parent, parents, hostname) {
-			continue
-		}
-		filteredHostnames = append(filteredHostnames, hostname)
-	}
-	return filteredHostnames
-}
-
-func hostnameOwnedByMoreSpecificHTTPListener(parent httpFilterChainParent, parents []httpFilterChainParent, routeHostname string) bool {
-	for _, candidate := range parents {
-		if candidate.gatewayListenerName == parent.gatewayListenerName {
-			continue
-		}
-		if !listenerHostnameCoversRouteHostname(candidate.gatewayListener.Hostname, routeHostname) {
-			continue
-		}
-		if listenerHostnamePrecedes(parent.gatewayListener.Hostname, candidate.gatewayListener.Hostname) {
-			return true
-		}
-	}
-	return false
-}
-
-func listenerHostnameCoversRouteHostname(listenerHostname *gwv1.Hostname, routeHostname string) bool {
-	if listenerHostname == nil || *listenerHostname == "" {
-		return true
-	}
-	if routeHostname == "*" {
-		return false
-	}
-
-	intersection, ok := query.IntersectHostnames(string(*listenerHostname), routeHostname)
-	return ok && intersection == routeHostname
 }
 
 func listenerHostnamePrecedes(current, candidate *gwv1.Hostname) bool {
@@ -1112,6 +1073,15 @@ func (httpFilterChain *httpFilterChain) translateHttpFilterChain(
 	parentName string,
 	reporter reports.Reporter,
 ) ir.HttpFilterChainIR {
+	// The HTTP listeners of a port share the filter chain, and the authority of each request
+	// selects the virtual host. A hostname belongs to the listener with the most specific
+	// hostname that covers it, which is the only one to serve its routes for it.
+	listeners := make([]portListener, 0, len(httpFilterChain.parents))
+	for _, parent := range httpFilterChain.parents {
+		listeners = append(listeners, portListener{name: parent.gatewayListenerName, listener: parent.gatewayListener})
+	}
+	hostnames := newPortHostnames(listeners)
+
 	routesByHost := map[string]routeutils.SortableRoutes{}
 	for _, parent := range httpFilterChain.parents {
 		buildRoutesPerHostWithHostnamesFilter(
@@ -1119,8 +1089,8 @@ func (httpFilterChain *httpFilterChain) translateHttpFilterChain(
 			routesByHost,
 			parent.routesWithHosts,
 			reporter,
-			func(hostnames []string) []string {
-				return filterHTTPListenerIsolationHostnames(parent, httpFilterChain.parents, hostnames)
+			func(routeHostnames []string) []string {
+				return hostnames.ownedHostnames(parent.gatewayListener, routeHostnames)
 			},
 		)
 	}
@@ -1130,27 +1100,10 @@ func (httpFilterChain *httpFilterChain) translateHttpFilterChain(
 		virtualHosts     = []*ir.VirtualHost{}
 	)
 	for host, vhostRoutes := range routesByHost {
-		// find the parent this host belongs to, and use its policies
-		var (
-			attachedPolicies ir.AttachedPolicies
-			listenerRef      ir.Listener
-		)
-		maxHostnameLen := -1
-		for _, p := range httpFilterChain.parents {
-			// does this listener's hostname match our host?
-			if !isHostContained(host, p.gatewayListener.Hostname) {
-				continue
-			}
-			// calculate the length of the hostname; most specific match wins
-			var hostnameLen int
-			if p.gatewayListener.Hostname != nil {
-				hostnameLen = len(string(*p.gatewayListener.Hostname))
-			}
-			if hostnameLen > maxHostnameLen {
-				attachedPolicies = p.attachedPolicies
-				listenerRef = p.gatewayListener
-				maxHostnameLen = hostnameLen
-			}
+		// the virtual host reports to the listener the host belongs to, and uses its policies
+		var listenerRef ir.Listener
+		if owner := hostnames.owner(host); owner != nil {
+			listenerRef = owner.listener
 		}
 
 		// ensure we sort the routes before creating the vhost
@@ -1169,7 +1122,7 @@ func (httpFilterChain *httpFilterChain) translateHttpFilterChain(
 			Name:             vhostName,
 			Hostname:         host,
 			Rules:            vhostRoutes.ToRoutes(),
-			AttachedPolicies: attachedPolicies,
+			AttachedPolicies: listenerRef.AttachedPolicies,
 			ParentRef:        listenerRef,
 		})
 	}
@@ -1230,13 +1183,7 @@ func (hfc *httpsFilterChain) translateHttpsFilterChain(
 		hfc.routesWithHosts,
 		reporter,
 		func(routeHostnames []string) []string {
-			owned := make([]string, 0, len(routeHostnames))
-			for _, hostname := range routeHostnames {
-				if !hostnames.ownedByMoreSpecificListener(hfc.listener, hostname) {
-					owned = append(owned, hostname)
-				}
-			}
-			return owned
+			return hostnames.ownedHostnames(hfc.listener, routeHostnames)
 		},
 	)
 
