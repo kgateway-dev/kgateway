@@ -357,6 +357,32 @@ func TestBackendObjectIREqualsIsSymmetricOnObjIr(t *testing.T) {
 	assert.False(t, moved.Equals(&with))
 }
 
+// TestEqualsIgnoresGenerationOfSecretsAndServices pins that a Secret or Service created with a
+// non-zero metadata.generation is still compared by resourceVersion. The API server keeps that
+// generation as the creator sent it and never increments it for these kinds, so trusting it
+// drops every later edit (a revoked key, a rotated certificate) as "unchanged".
+func TestEqualsIgnoresGenerationOfSecretsAndServices(t *testing.T) {
+	secret := func(rv string, data string) Secret {
+		return Secret{
+			ObjectSource: ObjectSource{Kind: "Secret", Namespace: "ns", Name: "keys"},
+			Obj: &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+				Namespace: "ns", Name: "keys", UID: "secret-uid", ResourceVersion: rv, Generation: 1,
+			}},
+			Data: map[string][]byte{"key": []byte(data)},
+		}
+	}
+	created, edited := secret("1", "old"), secret("2", "new")
+	assert.True(t, created.Equals(secret("1", "old")), "the same version of a Secret is equal")
+	assert.False(t, created.Equals(edited), "an edited Secret is a change even when its generation stays the same")
+	assert.False(t, edited.Equals(created))
+
+	svc, editedSvc := serviceBackedIR("1", nil, 1), serviceBackedIR("2", nil, 1)
+	same := serviceBackedIR("1", nil, 1)
+	assert.True(t, svc.Equals(&same), "the same version of a Service is equal")
+	assert.False(t, svc.Equals(&editedSvc), "an edited Service is a change even when its generation stays the same")
+	assert.False(t, editedSvc.Equals(&svc))
+}
+
 // TestBackendObjectIRKrtEqualUsesEquals pins that krt compares backends with
 // Equals, for both value and pointer collections. Without an Equaler for the
 // element type, krt falls back to reflect.DeepEqual, which reads attached policy
