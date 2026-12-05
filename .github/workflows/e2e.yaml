@@ -17,6 +17,13 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref_name }}
   cancel-in-progress: true
 
+# The merge queue runs this workflow with the base repository's token and
+# secrets, so keep the token read-only. actions: read is for prep-go-runner's
+# cancel step and for the e2e image waiter, which read this repo's workflow runs.
+permissions:
+  contents: read
+  actions: read
+
 jobs:
   build_e2e_images:
     name: Build End-to-End Images
