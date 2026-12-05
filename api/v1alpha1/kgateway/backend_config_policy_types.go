@@ -583,6 +583,8 @@ type TCPKeepalive struct {
 // set wellKnownCACertificates to System.
 //
 // +kubebuilder:validation:ExactlyOneOf=secretRef;files;insecureSkipVerify;wellKnownCACertificates
+// +kubebuilder:validation:XValidation:rule="!has(self.insecureSkipVerify) || !has(self.verifySubjectAltNames) || size(self.verifySubjectAltNames) == 0",message="verifySubjectAltNames cannot be used with insecureSkipVerify"
+// +kubebuilder:validation:XValidation:rule="!has(self.files) || has(self.files.rootCA) || !has(self.verifySubjectAltNames) || size(self.verifySubjectAltNames) == 0",message="verifySubjectAltNames requires files.rootCA when files is set"
 type TLS struct {
 	// Reference to a Secret in the same namespace as the policy. The following data keys are read:
 	//   - tls.crt: the client certificate chain, used for mTLS.
@@ -626,7 +628,8 @@ type TLS struct {
 	Sni *string `json:"sni,omitempty"`
 
 	// Verify that the Subject Alternative Name in the peer certificate is one of the specified values.
-	// When using secretRef or files, a root CA (ca.crt or rootCA) must be provided if this option is used.
+	// With secretRef, the Secret must contain ca.crt. With files, rootCA must be set.
+	// Cannot be used with insecureSkipVerify.
 	// When validating against the system CA certificates and this is empty, the certificate must be valid for sni.
 	// +optional
 	VerifySubjectAltNames []string `json:"verifySubjectAltNames,omitempty"`

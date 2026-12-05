@@ -1349,7 +1349,8 @@ spec:
                   verifySubjectAltNames:
                     description: |-
                       Verify that the Subject Alternative Name in the peer certificate is one of the specified values.
-                      When using secretRef or files, a root CA (ca.crt or rootCA) must be provided if this option is used.
+                      With secretRef, the Secret must contain ca.crt. With files, rootCA must be set.
+                      Cannot be used with insecureSkipVerify.
                       When validating against the system CA certificates and this is empty, the certificate must be valid for sni.
                     items:
                       type: string
@@ -1374,6 +1375,13 @@ spec:
                       rule: self == 'System'
                 type: object
                 x-kubernetes-validations:
+                - message: verifySubjectAltNames cannot be used with insecureSkipVerify
+                  rule: '!has(self.insecureSkipVerify) || !has(self.verifySubjectAltNames)
+                    || size(self.verifySubjectAltNames) == 0'
+                - message: verifySubjectAltNames requires files.rootCA when files
+                    is set
+                  rule: '!has(self.files) || has(self.files.rootCA) || !has(self.verifySubjectAltNames)
+                    || size(self.verifySubjectAltNames) == 0'
                 - message: exactly one of the fields in [secretRef files insecureSkipVerify
                     wellKnownCACertificates] must be set
                   rule: '[has(self.secretRef),has(self.files),has(self.insecureSkipVerify),has(self.wellKnownCACertificates)].filter(x,x==true).size()
