@@ -19,6 +19,7 @@ var (
 	tlsInsecureManifest           = filepath.Join(fsutils.MustGetThisDir(), "testdata", "tls-insecure.yaml")
 	simpleTLSManifest             = filepath.Join(fsutils.MustGetThisDir(), "testdata", "simple-tls.yaml")
 	systemCAManifest              = filepath.Join(fsutils.MustGetThisDir(), "testdata", "system-ca.yaml")
+	systemCASNIManifest           = filepath.Join(fsutils.MustGetThisDir(), "testdata", "system-ca-sni.yaml")
 	outlierDetectionManifest      = filepath.Join(fsutils.MustGetThisDir(), "testdata", "outlierdetection.yaml")
 	missingTargetManifest         = filepath.Join(fsutils.MustGetThisDir(), "testdata", "missing-target.yaml")
 	upstreamProxyProtocolManifest = filepath.Join(fsutils.MustGetThisDir(), "testdata", "upstream-proxy-protocol.yaml")
@@ -27,6 +28,11 @@ var (
 	// objects
 	proxyObjectMeta = metav1.ObjectMeta{
 		Name:      "gateway",
+		Namespace: "kgateway-base",
+	}
+	// systemCAGatewayObjectMeta is the Gateway in systemCASNIManifest, whose proxy trusts the test CA.
+	systemCAGatewayObjectMeta = metav1.ObjectMeta{
+		Name:      "system-ca-gw",
 		Namespace: "kgateway-base",
 	}
 )
