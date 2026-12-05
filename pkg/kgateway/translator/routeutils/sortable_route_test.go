@@ -88,13 +88,13 @@ var _ = DescribeTable("SortableRoute CompareTo()",
 		"equal will not swap",
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				Match: defaultMatcher(),
 			},
 		},
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				Match: defaultMatcher(),
 			},
 		},
@@ -104,13 +104,13 @@ var _ = DescribeTable("SortableRoute CompareTo()",
 		"Exact paths will take precedence over prefix",
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				Match: prefixMatcher("/exact"),
 			},
 		},
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				Match: exactMatcher(),
 			},
 		},
@@ -120,13 +120,13 @@ var _ = DescribeTable("SortableRoute CompareTo()",
 		"Exact paths will take precedence over Regex",
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				Match: regexMatcher("/exact"),
 			},
 		},
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				Match: exactMatcher(),
 			},
 		},
@@ -136,13 +136,13 @@ var _ = DescribeTable("SortableRoute CompareTo()",
 		"Regex paths will take precedence over Prefix",
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				Match: regexMatcher("/regex.*"),
 			},
 		},
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				Match: prefixMatcher("/prefix"),
 			},
 		},
@@ -152,13 +152,13 @@ var _ = DescribeTable("SortableRoute CompareTo()",
 		"Regex paths will not take precedence over Regex regardless of their lengths",
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				Match: regexMatcher("/regex.*"),
 			},
 		},
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				Match: regexMatcher("/re.*"),
 			},
 		},
@@ -168,13 +168,13 @@ var _ = DescribeTable("SortableRoute CompareTo()",
 		"Regex paths will not take precedence over Regex regardless of their lengths",
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				Match: regexMatcher("/re.*"),
 			},
 		},
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				Match: regexMatcher("/regex.*"),
 			},
 		},
@@ -184,13 +184,13 @@ var _ = DescribeTable("SortableRoute CompareTo()",
 		"PrefixPaths check length",
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				Match: prefixMatcher("/exact"),
 			},
 		},
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				Match: prefixMatcher("/exact/2"),
 			},
 		},
@@ -200,13 +200,13 @@ var _ = DescribeTable("SortableRoute CompareTo()",
 		"matching paths will check method",
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				Match: defaultMatcher(),
 			},
 		},
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				Match: gwv1.HTTPRouteMatch{
 					Path:   prefixMatch("/"),
 					Method: new(gwv1.HTTPMethod("GET")),
@@ -219,13 +219,13 @@ var _ = DescribeTable("SortableRoute CompareTo()",
 		"matching paths and method will check headers",
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				Match: defaultMatcher(),
 			},
 		},
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				Match: gwv1.HTTPRouteMatch{
 					Path: prefixMatch("/"),
 					Headers: []gwv1.HTTPHeaderMatch{{
@@ -241,7 +241,7 @@ var _ = DescribeTable("SortableRoute CompareTo()",
 		"different name same ns",
 		&SortableRoute{
 			RouteObject: defaultRtB(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				Match: gwv1.HTTPRouteMatch{
 					Path: prefixMatch("/"),
 					Headers: []gwv1.HTTPHeaderMatch{{
@@ -253,7 +253,7 @@ var _ = DescribeTable("SortableRoute CompareTo()",
 		},
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				Match: gwv1.HTTPRouteMatch{
 					Path: prefixMatch("/"),
 					Headers: []gwv1.HTTPHeaderMatch{{
@@ -269,7 +269,7 @@ var _ = DescribeTable("SortableRoute CompareTo()",
 		"one has more headers",
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				Match: gwv1.HTTPRouteMatch{
 					Path: prefixMatch("/"),
 					Headers: []gwv1.HTTPHeaderMatch{{
@@ -281,7 +281,7 @@ var _ = DescribeTable("SortableRoute CompareTo()",
 		},
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				Match: gwv1.HTTPRouteMatch{
 					Path: prefixMatch("/"),
 					Headers: []gwv1.HTTPHeaderMatch{{
@@ -301,7 +301,7 @@ var _ = DescribeTable("SortableRoute CompareTo()",
 		&SortableRoute{
 			RouteObject: defaultRt(),
 			Idx:         1,
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				Match: gwv1.HTTPRouteMatch{
 					Path: prefixMatch("/"),
 					Headers: []gwv1.HTTPHeaderMatch{{
@@ -314,7 +314,7 @@ var _ = DescribeTable("SortableRoute CompareTo()",
 		&SortableRoute{
 			RouteObject: defaultRt(),
 			Idx:         0,
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				Match: gwv1.HTTPRouteMatch{
 					Path: prefixMatch("/"),
 					Headers: []gwv1.HTTPHeaderMatch{{
@@ -330,13 +330,13 @@ var _ = DescribeTable("SortableRoute CompareTo()",
 		"All else fails use query",
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				Match: defaultMatcher(),
 			},
 		},
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				Match: gwv1.HTTPRouteMatch{
 					Path: prefixMatch("/"),
 					QueryParams: []gwv1.HTTPQueryParamMatch{
@@ -355,13 +355,13 @@ var _ = DescribeTable("SortableRoute CompareTo()",
 		"Higher PrecedenceWeights will always take precedence: preserve order",
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				PrecedenceWeight: 1,
 			},
 		},
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				PrecedenceWeight: -1,
 			},
 		},
@@ -371,13 +371,13 @@ var _ = DescribeTable("SortableRoute CompareTo()",
 		"Higher PrecedenceWeights will always take precedence: swap",
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				PrecedenceWeight: -1,
 			},
 		},
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				PrecedenceWeight: 1,
 			},
 		},
@@ -387,13 +387,13 @@ var _ = DescribeTable("SortableRoute CompareTo()",
 		"Same PrecedenceWeights will defer to Gateway API precedence rules (prefer exact over regex)",
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				Match: regexMatcher("/exact"),
 			},
 		},
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				Match: exactMatcher(),
 			},
 		},
@@ -403,14 +403,14 @@ var _ = DescribeTable("SortableRoute CompareTo()",
 		"Higher PrecedenceWeight will override Gateway API precedence rules (use regex over exact)",
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				Match:            regexMatcher("/exact"),
 				PrecedenceWeight: 1,
 			},
 		},
 		&SortableRoute{
 			RouteObject: defaultRt(),
-			Route: ir.HttpRouteRuleMatchIR{
+			Route: &ir.HttpRouteRuleMatchIR{
 				Match:            exactMatcher(),
 				PrecedenceWeight: 0,
 			},
