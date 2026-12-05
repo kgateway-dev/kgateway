@@ -82,7 +82,7 @@ spec:
     enableTrailers: true
 ---
 # BackendConfigPolicy: invalid target reference
-_err: TargetRefs must reference either a Kubernetes Service, a Backend, or an Istio Hostname
+_err: TargetRefs must reference either a Kubernetes Service, a Backend, an Istio Hostname, or an Istio ServiceEntry
 apiVersion: gateway.kgateway.dev/v1alpha1
 kind: BackendConfigPolicy
 metadata:
@@ -94,7 +94,7 @@ spec:
     name: test-deployment
 ---
 # BackendConfigPolicy: invalid target selector
-_err: TargetSelectors must reference either a Kubernetes Service, a Backend, or an Istio Hostname
+_err: TargetSelectors must reference either a Kubernetes Service, a Backend, an Istio Hostname, or an Istio ServiceEntry
 apiVersion: gateway.kgateway.dev/v1alpha1
 kind: BackendConfigPolicy
 metadata:
@@ -103,6 +103,47 @@ spec:
   targetSelectors:
   - group: apps
     kind: Deployment
+    matchLabels:
+      app: myapp
+---
+# BackendConfigPolicy: Istio ServiceEntry target reference and selector are accepted
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: backend-config-serviceentry-target
+spec:
+  targetRefs:
+  - group: networking.istio.io
+    kind: ServiceEntry
+    name: test-serviceentry
+  targetSelectors:
+  - group: networking.istio.io
+    kind: ServiceEntry
+    matchLabels:
+      app: myapp
+---
+# BackendConfigPolicy: ServiceEntry target reference with the wrong group is rejected
+_err: TargetRefs must reference either a Kubernetes Service, a Backend, an Istio Hostname, or an Istio ServiceEntry
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: backend-config-serviceentry-wrong-group
+spec:
+  targetRefs:
+  - group: gateway.kgateway.dev
+    kind: ServiceEntry
+    name: test-serviceentry
+---
+# BackendConfigPolicy: ServiceEntry target selector with the wrong group is rejected
+_err: TargetSelectors must reference either a Kubernetes Service, a Backend, an Istio Hostname, or an Istio ServiceEntry
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: backend-config-serviceentry-selector-wrong-group
+spec:
+  targetSelectors:
+  - group: gateway.kgateway.dev
+    kind: ServiceEntry
     matchLabels:
       app: myapp
 ---
