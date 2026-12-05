@@ -28,6 +28,8 @@ var (
 	ErrNotAllowedByListeners      = errors.New("not allowed by listeners")
 	ErrLocalObjRefMissingKind     = errors.New("localObjRef provided with empty kind")
 	ErrCyclicReference            = errors.New("cyclic reference detected while evaluating delegated routes")
+	ErrDelegationDepthExceeded    = errors.New("delegation chain exceeds the maximum depth")
+	ErrDelegationBudgetExceeded   = errors.New("delegation resolution budget exhausted for this pass")
 	ErrUnresolvedReference        = errors.New("unresolved reference")
 )
 
