@@ -189,11 +189,7 @@ func (ml *MergedListeners) appendHttpsListener(
 
 	merged := ml.mergedListenerForPort(listener)
 	merged.httpsFilterChains = append(merged.httpsFilterChains, mfc)
-	merged.sniListeners = append(merged.sniListeners, httpFilterChainParent{
-		gatewayListenerName: mfc.gatewayListenerName,
-		gatewayListener:     listener,
-		routesWithHosts:     routesWithHosts,
-	})
+	merged.sniListeners = append(merged.sniListeners, sniListener{name: mfc.gatewayListenerName, listener: listener})
 }
 
 func (ml *MergedListeners) AppendTcpListener(
@@ -264,10 +260,9 @@ func (ml *MergedListeners) AppendTlsListener(
 
 	merged := ml.mergedListenerForPort(listener)
 	merged.TcpFilterChains = append(merged.TcpFilterChains, filterChains...)
-	merged.sniListeners = append(merged.sniListeners, httpFilterChainParent{
-		gatewayListenerName: query.GenerateRouteKey(listener.Parent, string(listener.Name)),
-		gatewayListener:     listener,
-		routesWithHosts:     routeInfos,
+	merged.sniListeners = append(merged.sniListeners, sniListener{
+		name:     query.GenerateRouteKey(listener.Parent, string(listener.Name)),
+		listener: listener,
 	})
 }
 
@@ -352,8 +347,8 @@ func (c translatedTcpChain) programmed() (ir.TcpIR, bool) {
 // The HTTPS and TLS listeners of a port share one Envoy listener, which Envoy
 // rejects when two of its filter chains share an SNI domain.
 //
-// An SNI domain belongs to the listener of the port (listeners) with the most
-// specific hostname that covers it, as under listener isolation. A filter
+// An SNI domain belongs to the listener of the port with the most specific
+// hostname that covers it (portHostnames.owner), as under listener isolation. A filter
 // chain of a less specific listener loses it, whether or not that listener
 // can serve it; rejectFilterChains then makes sure it is not served by
 // a less specific filter chain. Since the hostnames of the listeners of a
@@ -365,7 +360,7 @@ func (c translatedTcpChain) programmed() (ir.TcpIR, bool) {
 // A domain that the same route wins on the listener that owns it is not a
 // conflict, as the route serves it there. The routes that lost other domains
 // are returned as conflicts, one per parentRef.
-func resolvePortSNIDomains(translated []translatedTcpChain, listeners []httpFilterChainParent) []conflictedRoute {
+func resolvePortSNIDomains(translated []translatedTcpChain, hostnames *portHostnames) []conflictedRoute {
 	type candidate struct {
 		idx           int
 		routeHostname string
@@ -405,8 +400,8 @@ func resolvePortSNIDomains(translated []translatedTcpChain, listeners []httpFilt
 		}
 		routeHostnames := specHostnames(routes[i])
 		for _, domain := range domains {
-			if owner := owningListener(listeners, domain); domain != "" && owner != nil && owner.gatewayListenerName != c.parents.gatewayListenerName {
-				domainsOf[i] = append(domainsOf[i], sniDomain{domain: domain, owner: owner.gatewayListenerName})
+			if owner := hostnames.owner(domain); domain != "" && owner != nil && owner.name != c.parents.gatewayListenerName {
+				domainsOf[i] = append(domainsOf[i], sniDomain{domain: domain, owner: owner.name})
 				continue
 			}
 			domainsOf[i] = append(domainsOf[i], sniDomain{domain: domain})
@@ -454,21 +449,84 @@ func resolvePortSNIDomains(translated []translatedTcpChain, listeners []httpFilt
 	return conflicts
 }
 
-// owningListener returns the listener that serves the hostname under listener
-// isolation: the one with the most specific hostname that covers it, or nil if
-// none does.
-func owningListener(listeners []httpFilterChainParent, hostname string) *httpFilterChainParent {
-	var owner *httpFilterChainParent
+// sniListener is an HTTPS or TLS Gateway listener of a port. Its hostname selects
+// its filter chains by SNI.
+type sniListener struct {
+	// name is the listener's key, as in query.GenerateRouteKey.
+	name     string
+	listener ir.Listener
+}
+
+func (l sniListener) hostname() string {
+	return string(ptr.Deref(l.listener.Hostname, ""))
+}
+
+// portHostnames indexes the HTTPS and TLS Gateway listeners of a port by
+// hostname, to answer which listener a hostname belongs to under listener
+// isolation: the one with the most specific hostname that covers it. Lookups
+// walk the hostname's less specific forms (lessSpecificHostname), so they cost
+// its number of labels, not the number of listeners of the port.
+type portHostnames struct {
+	// byHostname has the listener of each listener hostname; "" for the
+	// listener without one. The hostnames of the listeners of a port are unique.
+	byHostname map[string]*sniListener
+	// moreSpecific has, by listener name, the hostnames of the more specific
+	// listeners of the port within the listener's own hostname.
+	moreSpecific map[string][]string
+}
+
+func newPortHostnames(listeners []sniListener) *portHostnames {
+	p := &portHostnames{
+		byHostname:   make(map[string]*sniListener, len(listeners)),
+		moreSpecific: map[string][]string{},
+	}
 	for i := range listeners {
 		l := &listeners[i]
-		if !listenerHostnameCoversRouteHostname(l.gatewayListener.Hostname, hostname) {
-			continue
-		}
-		if owner == nil || listenerHostnamePrecedes(owner.gatewayListener.Hostname, l.gatewayListener.Hostname) {
-			owner = l
+		if _, ok := p.byHostname[l.hostname()]; !ok {
+			p.byHostname[l.hostname()] = l
 		}
 	}
-	return owner
+	for _, l := range listeners {
+		hostname := l.hostname()
+		for h, ok := lessSpecificHostname(hostname); ok; h, ok = lessSpecificHostname(h) {
+			if wider := p.byHostname[h]; wider != nil {
+				p.moreSpecific[wider.name] = append(p.moreSpecific[wider.name], hostname)
+			}
+		}
+	}
+	return p
+}
+
+// owner returns the listener the hostname belongs to: the one with the most
+// specific hostname that covers it, or nil if none does.
+func (p *portHostnames) owner(hostname string) *sniListener {
+	for h, ok := hostname, true; ok; h, ok = lessSpecificHostname(h) {
+		if l := p.byHostname[h]; l != nil {
+			return l
+		}
+	}
+	return nil
+}
+
+// ownedByMoreSpecificListener reports whether the hostname belongs to a
+// listener of the port that is more specific than the given one.
+func (p *portHostnames) ownedByMoreSpecificListener(listener ir.Listener, hostname string) bool {
+	owner := p.owner(hostname)
+	return owner != nil && listenerHostnamePrecedes(listener.Hostname, owner.listener.Hostname)
+}
+
+// lessSpecificHostname returns the next less specific hostname that covers the
+// given one: a.example.com, *.example.com, *.com, then "" for any hostname. It
+// returns false for "", which nothing covers.
+func lessSpecificHostname(hostname string) (string, bool) {
+	if hostname == "" {
+		return "", false
+	}
+	_, parent, ok := strings.Cut(strings.TrimPrefix(hostname, "*."), ".")
+	if !ok {
+		return "", true
+	}
+	return "*." + parent, true
 }
 
 // routeKey identifies a route regardless of the parentRef it is attached through.
@@ -495,19 +553,16 @@ func (p tcpFilterChainParent) programmedRoute() *query.RouteInfo {
 // matching sniDomains ("" for any SNI), because it matches a less specific
 // wildcard, or any SNI. It is false when a filter chain matches the very same
 // domain.
-func sniServedByLessSpecificFilterChain(sniDomain string, sniDomains []string) bool {
-	lessSpecific := false
-	for _, domain := range sniDomains {
-		if domain == sniDomain {
-			return false
-		}
-		if domain == "" {
-			lessSpecific = true
-		} else if suffix, wildcard := strings.CutPrefix(domain, "*."); wildcard && strings.HasSuffix(sniDomain, "."+suffix) {
-			lessSpecific = true
+func sniServedByLessSpecificFilterChain(sniDomain string, sniDomains map[string]struct{}) bool {
+	if _, ok := sniDomains[sniDomain]; ok {
+		return false
+	}
+	for h, ok := lessSpecificHostname(sniDomain); ok; h, ok = lessSpecificHostname(h) {
+		if _, ok := sniDomains[h]; ok {
+			return true
 		}
 	}
-	return lessSpecific
+	return false
 }
 
 // rejectFilterChains returns a filter chain that closes the connections for the
@@ -523,18 +578,18 @@ func sniServedByLessSpecificFilterChain(sniDomain string, sniDomains []string) b
 // The rejecting filter chain's tcp_proxy points at the blackhole cluster, which
 // is never materialized. A hostname that no filter chain would serve needs
 // nothing: Envoy closes connections that match no filter chain.
-func rejectFilterChains(listeners []httpFilterChainParent, sniDomains []string) []ir.TcpIR {
+func rejectFilterChains(listeners []sniListener, sniDomains map[string]struct{}) []ir.TcpIR {
 	var filterChains []ir.TcpIR
 	for _, l := range listeners {
-		hostname := ptr.Deref(l.gatewayListener.Hostname, "")
-		if hostname == "" || !sniServedByLessSpecificFilterChain(string(hostname), sniDomains) {
+		hostname := l.hostname()
+		if hostname == "" || !sniServedByLessSpecificFilterChain(hostname, sniDomains) {
 			continue
 		}
 		filterChains = append(filterChains, ir.TcpIR{
 			FilterChainCommon: ir.FilterChainCommon{
-				FilterChainName: l.gatewayListenerName,
-				StatPrefix:      buildStatPrefix("rejected", l.gatewayListener.Port, listenerStatSegments(l.gatewayListener)...),
-				Matcher:         ir.FilterChainMatch{SniDomains: []string{string(hostname)}},
+				FilterChainName: l.name,
+				StatPrefix:      buildStatPrefix("rejected", l.listener.Port, listenerStatSegments(l.listener)...),
+				Matcher:         ir.FilterChainMatch{SniDomains: []string{hostname}},
 			},
 			BackendRefs: []ir.BackendRefIR{{ClusterName: wellknown.BlackholeClusterName}},
 		})
@@ -564,7 +619,7 @@ type MergedListener struct {
 	TcpFilterChains   []tcpFilterChain
 	// sniListeners are the HTTPS and TLS Gateway listeners of the port, whose
 	// hostnames select a filter chain by SNI.
-	sniListeners []httpFilterChainParent
+	sniListeners []sniListener
 	listener     ir.Listener
 	gateway      ir.Gateway
 	settings     ListenerTranslatorConfig
@@ -587,8 +642,10 @@ func (ml *MergedListener) TranslateListener(
 		httpFilterChains = append(httpFilterChains, httpFilterChain)
 	}
 
+	// Which listener of the port each hostname belongs to.
+	hostnames := newPortHostnames(ml.sniListeners)
 	// The SNI domains that select the filter chains of the port; "" matches any SNI.
-	var sniDomains []string
+	sniDomains := map[string]struct{}{}
 
 	// Translate HTTPS filter chains. Index the slice so each chain's Listener points
 	// into it rather than at a per-iteration copy.
@@ -599,7 +656,7 @@ func (ml *MergedListener) TranslateListener(
 			queries,
 			reporter,
 			&ml.gateway,
-			ml.sniListeners,
+			hostnames,
 		)
 		if err != nil {
 			// Log and skip invalid HTTPS filter chains
@@ -608,7 +665,7 @@ func (ml *MergedListener) TranslateListener(
 		}
 
 		httpFilterChains = append(httpFilterChains, *httpsFilterChain)
-		sniDomains = append(sniDomains, string(ptr.Deref(ml.httpsFilterChains[i].sniDomain, "")))
+		sniDomains[string(ptr.Deref(ml.httpsFilterChains[i].sniDomain, ""))] = struct{}{}
 	}
 
 	// Translate TCP listeners (if any exist). Every filter chain is translated, so that its
@@ -620,7 +677,7 @@ func (ml *MergedListener) TranslateListener(
 			translated = append(translated, translatedTcpChain{source: tfc, filterChain: *fc})
 		}
 	}
-	for _, c := range resolvePortSNIDomains(translated, ml.sniListeners) {
+	for _, c := range resolvePortSNIDomains(translated, hostnames) {
 		rejectConflictingRoute(c.routeInfo, c.message, reporter)
 	}
 	var tcpFilterChains []ir.TcpIR
@@ -631,9 +688,11 @@ func (ml *MergedListener) TranslateListener(
 		}
 		tcpFilterChains = append(tcpFilterChains, fc)
 		if len(fc.Matcher.SniDomains) == 0 {
-			sniDomains = append(sniDomains, "")
+			sniDomains[""] = struct{}{}
 		}
-		sniDomains = append(sniDomains, fc.Matcher.SniDomains...)
+		for _, domain := range fc.Matcher.SniDomains {
+			sniDomains[domain] = struct{}{}
+		}
 	}
 
 	// The port is not programmed for its TCP and TLS listeners when none of their filter chains
@@ -1145,15 +1204,14 @@ func (hfc *httpsFilterChain) translateHttpsFilterChain(
 	queries query.GatewayQueries,
 	reporter reports.Reporter,
 	gateway *ir.Gateway,
-	sniListeners []httpFilterChainParent,
+	hostnames *portHostnames,
 ) (*ir.HttpFilterChainIR, error) {
 	// SNI matching only selects the filter chain. The virtual host is selected by the
 	// authority of each request, and a client may reuse a connection for any authority
 	// that the certificate covers. So the filter chain does not serve the route hostnames
-	// that belong to a more specific listener of the port (sniListeners), and answers 421
+	// that belong to a more specific listener of the port (hostnames), and answers 421
 	// Misdirected Request for those listeners' hostnames, which makes the client retry on
 	// a new connection.
-	self := httpFilterChainParent{gatewayListenerName: hfc.gatewayListenerName, gatewayListener: hfc.listener}
 
 	// process routes first, so any route related errors are reported on the httproute.
 	routesByHost := map[string]routeutils.SortableRoutes{}
@@ -1162,8 +1220,14 @@ func (hfc *httpsFilterChain) translateHttpsFilterChain(
 		routesByHost,
 		hfc.routesWithHosts,
 		reporter,
-		func(hostnames []string) []string {
-			return filterHTTPListenerIsolationHostnames(self, sniListeners, hostnames)
+		func(routeHostnames []string) []string {
+			owned := make([]string, 0, len(routeHostnames))
+			for _, hostname := range routeHostnames {
+				if !hostnames.ownedByMoreSpecificListener(hfc.listener, hostname) {
+					owned = append(owned, hostname)
+				}
+			}
+			return owned
 		},
 	)
 
@@ -1190,7 +1254,14 @@ func (hfc *httpsFilterChain) translateHttpsFilterChain(
 	for host, vhostRoutes := range routesByHost {
 		addVirtualHost(host, vhostRoutes, false)
 	}
-	for _, host := range misdirectedHostnames(self, sniListeners) {
+	// The hostnames of the more specific listeners of the port within the chain's own hostname,
+	// whose connections SNI matching gives to another filter chain, or refuses. Without a
+	// virtual host of their own, a wildcard virtual host of the chain would match them.
+	//
+	// The chain does not answer 421 for authorities outside its own hostname that another
+	// listener serves, which the Gateway API Listener hostname rules ask for too: requests for
+	// them get 404.
+	for _, host := range hostnames.moreSpecific[hfc.gatewayListenerName] {
 		addVirtualHost(host, nil, true)
 	}
 
@@ -1230,30 +1301,6 @@ func (hfc *httpsFilterChain) translateHttpsFilterChain(
 		AttachedPolicies: hfc.attachedPolicies,
 		Vhosts:           virtualHosts,
 	}, nil
-}
-
-// misdirectedHostnames returns the hostnames that the HTTPS filter chain of self answers with 421
-// Misdirected Request: those of the more specific listeners of the port (sniListeners) within
-// its own hostname, whose connections SNI matching gives to another filter chain, or refuses.
-// Without them, a wildcard virtual host of the chain would match these hostnames; route hostnames
-// within them are left out of the chain by filterHTTPListenerIsolationHostnames.
-//
-// The chain does not answer 421 for authorities outside its own hostname that another listener
-// serves, which the Gateway API Listener hostname rules ask for too: requests for them get 404.
-func misdirectedHostnames(self httpFilterChainParent, sniListeners []httpFilterChainParent) []string {
-	var hostnames []string
-	for _, candidate := range sniListeners {
-		if candidate.gatewayListenerName == self.gatewayListenerName ||
-			!listenerHostnamePrecedes(self.gatewayListener.Hostname, candidate.gatewayListener.Hostname) {
-			continue
-		}
-		// a listener that precedes another one always has a hostname
-		hostname := string(*candidate.gatewayListener.Hostname)
-		if listenerHostnameCoversRouteHostname(self.gatewayListener.Hostname, hostname) {
-			hostnames = append(hostnames, hostname)
-		}
-	}
-	return hostnames
 }
 
 type routeHostnamesFilter func([]string) []string

@@ -160,20 +160,22 @@ func TestUnprogrammedListenerKeepsItsHostname(t *testing.T) {
 
 func TestSNIServedByLessSpecificFilterChain(t *testing.T) {
 	// filterChains returns the SNI domains of filter chains, "" for one that matches any SNI.
-	filterChains := func(sniDomains ...[]string) []string {
-		var domains []string
+	filterChains := func(sniDomains ...[]string) map[string]struct{} {
+		domains := map[string]struct{}{}
 		for _, d := range sniDomains {
 			if len(d) == 0 {
-				domains = append(domains, "")
+				domains[""] = struct{}{}
 			}
-			domains = append(domains, d...)
+			for _, domain := range d {
+				domains[domain] = struct{}{}
+			}
 		}
 		return domains
 	}
 	tests := []struct {
 		name         string
 		sniDomain    string
-		filterChains []string
+		filterChains map[string]struct{}
 		want         bool
 	}{
 		{name: "no filter chains", sniDomain: "a.example.com"},

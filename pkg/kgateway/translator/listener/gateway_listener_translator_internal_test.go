@@ -552,7 +552,7 @@ func TestResolvePortSNIDomains(t *testing.T) {
 					translated = append(translated, translatedTcpChain{source: c})
 				}
 			}
-			conflicts := resolvePortSNIDomains(translated, ml.Listeners[0].sniListeners)
+			conflicts := resolvePortSNIDomains(translated, newPortHostnames(ml.Listeners[0].sniListeners))
 			var gotChains []string
 			for _, c := range translated {
 				fc, ok := c.programmed()
