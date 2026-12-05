@@ -313,6 +313,9 @@ type RateLimitProvider struct {
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:Maximum=100
 	PercentEnforced *int32 `json:"percentEnforced,omitempty"`
+	// RetryAfterHeader emits a Retry-After header on rate-limited responses. Disabled by default.
+	// +optional
+	RetryAfterHeader *bool `json:"retryAfterHeader,omitempty"`
 }
 
 // XRateLimitHeadersStandard controls how XRateLimit headers will emitted.

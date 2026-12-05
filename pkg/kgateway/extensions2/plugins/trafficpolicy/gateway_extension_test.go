@@ -8,6 +8,7 @@ import (
 	typev3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/utils/ptr"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
@@ -164,4 +165,40 @@ func TestBuildRateLimitFilterRuntimeKeysAreScopedByProviderNotDomain(t *testing.
 
 	assert.NotEqual(t, filterA.FilterEnforced.RuntimeKey, filterB.FilterEnforced.RuntimeKey,
 		"same-domain providers must still get distinct runtime keys so one provider's override can't clobber another's")
+}
+
+func TestBuildRateLimitFilterRetryAfterHeader(t *testing.T) {
+	tests := []struct {
+		name             string
+		retryAfterHeader *bool
+		want             bool
+	}{
+		{
+			name:             "unset defaults to false",
+			retryAfterHeader: nil,
+			want:             false,
+		},
+		{
+			name:             "explicitly enabled",
+			retryAfterHeader: ptr.To(true),
+			want:             true,
+		},
+		{
+			name:             "explicitly disabled",
+			retryAfterHeader: ptr.To(false),
+			want:             false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			provider := &kgateway.RateLimitProvider{
+				Domain:           "api-gateway",
+				Timeout:          metav1.Duration{Duration: 100 * time.Millisecond},
+				RetryAfterHeader: tt.retryAfterHeader,
+			}
+			got := buildRateLimitFilter("default/full-ratelimit", &envoycorev3.GrpcService{}, provider)
+			assert.Equal(t, tt.want, got.EnableRetryAfterHeader)
+		})
+	}
 }
