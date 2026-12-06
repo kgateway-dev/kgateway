@@ -246,6 +246,12 @@ func addAttachmentCondition(conditions []metav1.Condition, attachmentState repor
 		// no attachment state set, return the conditions as is
 		return conditions
 	}
+	// Preserve an explicit Attached=False (Invalid) condition reported for an unsupported target
+	// (e.g., a ListenerPolicy targeting both an HTTP and an HTTPS section of the same Gateway).
+	if cond := meta.FindStatusCondition(conditions, string(shared.PolicyConditionAttached)); cond != nil &&
+		cond.Status == metav1.ConditionFalse && cond.Reason == string(shared.PolicyReasonInvalid) {
+		return conditions
+	}
 
 	// avoid modifying the existing Conditions on the report
 	existing := slices.Clone(conditions)

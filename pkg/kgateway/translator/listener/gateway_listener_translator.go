@@ -717,6 +717,7 @@ func (tc *tcpFilterChain) translateTcpFilterChain(
 			// and we should continue to translate the listener after writing the error to status
 			reportTLSConfigError(err, tc.listenerReporter, tlsConfig != nil)
 			if tlsConfig == nil {
+				reportErroredListenerPolicies(reporter, tc.parents.listener)
 				return nil
 			}
 		}
@@ -793,6 +794,7 @@ func (tc *tcpFilterChain) translateTcpFilterChain(
 			// and we should continue to translate the listener after writing the error to status
 			reportTLSConfigError(err, tc.listenerReporter, tlsConfig != nil)
 			if tlsConfig == nil {
+				reportErroredListenerPolicies(reporter, tc.parents.listener)
 				return nil
 			}
 		}
@@ -973,6 +975,31 @@ func listenerHostnamePrecedence(hostname *gwv1.Hostname) (int, int) {
 	}
 
 	return 2, 0
+}
+
+func reportErroredListenerPolicies(reporter reports.Reporter, listener ir.Listener) {
+	if reporter == nil {
+		return
+	}
+	gk := wellknown.ListenerPolicyGVK.GroupKind()
+	for _, pol := range listener.AttachedPolicies.Policies[gk] {
+		if pol.PolicyRef == nil || len(pol.Errors) == 0 {
+			continue
+		}
+		key := reports.PolicyKey{
+			Group:     pol.PolicyRef.Group,
+			Kind:      pol.PolicyRef.Kind,
+			Namespace: pol.PolicyRef.Namespace,
+			Name:      pol.PolicyRef.Name,
+		}
+		reporter.Policy(key, pol.Generation).AncestorRef(listener.PolicyAncestorRef).SetCondition(reports.PolicyCondition{
+			Type:               string(shared.PolicyConditionAccepted),
+			Status:             metav1.ConditionFalse,
+			Reason:             string(shared.PolicyReasonInvalid),
+			Message:            pol.FormatErrors(),
+			ObservedGeneration: pol.Generation,
+		})
+	}
 }
 
 func reportUnsupportedHttpSectionListenerPolicies(reporter reports.Reporter, parent httpFilterChainParent) {
@@ -1186,6 +1213,7 @@ func (hfc *httpsFilterChain) translateHttpsFilterChain(
 		// and we should continue to translate the listener after writing the error to status
 		reportTLSConfigError(err, hfc.listenerReporter, tlsConfig != nil)
 		if tlsConfig == nil {
+			reportErroredListenerPolicies(reporter, hfc.listener)
 			return nil, err
 		}
 	}
@@ -1551,10 +1579,8 @@ func listenerPolicyCertSource(attachedPolicies ir.AttachedPolicies) *clientCertS
 	seen := make(map[refKey]bool)
 	var refs []caCertRef
 	var require bool
+	var refErr error
 	for _, polAtt := range attachedPolicies.Policies[wellknown.ListenerPolicyGVK.GroupKind()] {
-		if len(polAtt.Errors) > 0 {
-			continue
-		}
 		listenerPol, ok := polAtt.PolicyIr.(*listenerpolicy.ListenerPolicyIR)
 		if !ok || listenerPol == nil || polAtt.PolicyRef == nil {
 			// Every ListenerPolicy attachment records its policy; only global policies, which are never
@@ -1563,6 +1589,16 @@ func listenerPolicyCertSource(attachedPolicies ir.AttachedPolicies) *clientCertS
 		}
 		certVal := listenerPol.GetClientCertificateValidation()
 		if certVal == nil {
+			continue
+		}
+		if len(polAtt.Errors) > 0 {
+			policyErr := fmt.Errorf("ListenerPolicy %s/%s: %w", polAtt.PolicyRef.Namespace, polAtt.PolicyRef.Name, errors.Join(polAtt.Errors...))
+			refErr = errors.Join(refErr, policyErr)
+			if certVal.RequireClientCertificate {
+				// Fail closed: an invalid policy requiring client authentication must not be
+				// silently bypassed by dropping its validation requirement.
+				return &clientCertSource{name: "ListenerPolicy", require: true, refErr: refErr}
+			}
 			continue
 		}
 		policyNamespace := polAtt.PolicyRef.Namespace
@@ -1588,9 +1624,12 @@ func listenerPolicyCertSource(attachedPolicies ir.AttachedPolicies) *clientCertS
 		require = require || certVal.RequireClientCertificate
 	}
 	if len(refs) == 0 {
+		if refErr != nil {
+			return &clientCertSource{name: "ListenerPolicy", require: false, refErr: refErr}
+		}
 		return nil
 	}
-	return &clientCertSource{name: "ListenerPolicy", refs: refs, require: require}
+	return &clientCertSource{name: "ListenerPolicy", refs: refs, require: require, refErr: refErr}
 }
 
 // buildCaCertificateReference fetches and extracts a CA certificate from either a ConfigMap or Secret

@@ -3861,6 +3861,28 @@ func TestBasic(t *testing.T) {
 		})
 	})
 
+	t.Run("ListenerPolicy targeting TLS Terminate sectionName with invalid mTLS policy fails closed", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/tls-terminate-section-name-mtls-invalid.yaml"},
+			outputFile: "listener-policy/tls-terminate-section-name-mtls-invalid.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("ListenerPolicy targeting both HTTP and HTTPS sectionNames preserves Attached=False Invalid", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/mixed-http-https-section-name.yaml"},
+			outputFile: "listener-policy/mixed-http-https-section-name.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
 	t.Run("ListenerPolicy per-port entry keeps the gateway-wide transport socket connect timeout", func(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"listener-policy/transport-socket-connect-timeout-per-port-entry.yaml"},
