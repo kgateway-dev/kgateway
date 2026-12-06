@@ -162,12 +162,13 @@ Statuses:
           namespace: default
         conditions:
         - lastTransitionTime: null
-          message: 'perConnectionBufferLimitBytes not applied: such settings configure
-            a whole port, and a policy that targets an HTTPS, TLS or TCP listener
-            by sectionName applies to that listener only. Set them in a policy that
-            targets the Gateway, under perPort to limit them to one port'
-          reason: PartiallyValid
-          status: "True"
+          message: 'Not applied: perConnectionBufferLimitBytes on listener tcp. Such
+            settings configure a whole port, and a policy that targets an HTTPS, TLS
+            or TCP listener by sectionName applies to that listener only. Set them
+            in a policy that targets the Gateway, under perPort to limit them to one
+            port'
+          reason: Invalid
+          status: "False"
           type: Accepted
         - lastTransitionTime: null
           message: ""
@@ -203,12 +204,13 @@ Statuses:
           namespace: default
         conditions:
         - lastTransitionTime: null
-          message: 'perConnectionBufferLimitBytes not applied: such settings configure
-            a whole port, and a policy that targets an HTTPS, TLS or TCP listener
-            by sectionName applies to that listener only. Set them in a policy that
-            targets the Gateway, under perPort to limit them to one port'
-          reason: PartiallyValid
-          status: "True"
+          message: 'Not applied: perConnectionBufferLimitBytes on listener tcp-2.
+            Such settings configure a whole port, and a policy that targets an HTTPS,
+            TLS or TCP listener by sectionName applies to that listener only. Set
+            them in a policy that targets the Gateway, under perPort to limit them
+            to one port'
+          reason: Invalid
+          status: "False"
           type: Accepted
         - lastTransitionTime: null
           message: ""

@@ -20,7 +20,6 @@ import (
 
 	"github.com/kgateway-dev/kgateway/v2/api/annotations"
 	"github.com/kgateway-dev/kgateway/v2/api/conditions"
-	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/shared"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/extensions2/plugins/listenerpolicy"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/query"
 	route "github.com/kgateway-dev/kgateway/v2/pkg/kgateway/translator/httproute"
@@ -101,6 +100,8 @@ type MergedListeners struct {
 	Listeners []*MergedListener
 	Queries   query.GatewayQueries
 	settings  ListenerTranslatorConfig
+	// portScoped collects what each listener makes of the port-scoped settings of its policies.
+	portScoped portScopedReport
 }
 
 func (ml *MergedListeners) AppendListener(
@@ -128,11 +129,12 @@ func (ml *MergedListeners) AppendListener(
 // newMergedListener returns a MergedListener for listener on port, without filter chains.
 func (ml *MergedListeners) newMergedListener(listener ir.Listener, port gwv1.PortNumber) *MergedListener {
 	return &MergedListener{
-		name:     GenerateListenerName(listener),
-		port:     port,
-		listener: listener,
-		gateway:  ml.parentGw,
-		settings: ml.settings,
+		name:       GenerateListenerName(listener),
+		port:       port,
+		listener:   listener,
+		gateway:    ml.parentGw,
+		settings:   ml.settings,
+		portScoped: &ml.portScoped,
 	}
 }
 
@@ -499,6 +501,7 @@ func (ml *MergedListeners) translateListeners(
 		listener := mergedListener.TranslateListener(kctx, ctx, queries, reporter)
 		listeners = append(listeners, listener)
 	}
+	ml.portScoped.report(reporter, ml.parentGw)
 	return listeners
 }
 
@@ -511,6 +514,8 @@ type MergedListener struct {
 	listener          ir.Listener
 	gateway           ir.Gateway
 	settings          ListenerTranslatorConfig
+	// portScoped is the report of the MergedListeners this listener belongs to.
+	portScoped *portScopedReport
 }
 
 func (ml *MergedListener) TranslateListener(
@@ -535,6 +540,9 @@ func (ml *MergedListener) TranslateListener(
 		// ListenerPolicies of the HTTP filter chain configure the whole Envoy listener too.
 		attachedPolicies = httpFilterChain.AttachedPolicies
 		ml.httpFilterChain.reportSharedPolicies(reporter, ml.listener.PolicyAncestorRef, attachedPolicies.Policies[listenerPolicyGK])
+		for _, parent := range ml.httpFilterChain.parents {
+			ml.portScoped.addPortOwner(parent.attachedPolicies, ml.listener.PolicyAncestorRef)
+		}
 	}
 
 	// Translate HTTPS filter chains. Index the slice so each chain's Listener points
@@ -554,7 +562,8 @@ func (ml *MergedListener) TranslateListener(
 		}
 
 		httpFilterChains = append(httpFilterChains, *httpsFilterChain)
-		reportPortScopedSettings(reporter, ml.listener.PolicyAncestorRef, bindPort, ml.httpsFilterChains[i].attachedPolicies)
+		ml.portScoped.addPortSharer(ml.httpsFilterChains[i].attachedPolicies, ml.listener.PolicyAncestorRef,
+			string(ml.httpsFilterChains[i].listener.Name), bindPort, portScopedPolicy.AppliesToHTTPFilterChain)
 	}
 
 	// Translate TCP listeners (if any exist)
@@ -562,7 +571,8 @@ func (ml *MergedListener) TranslateListener(
 	for _, tfc := range ml.TcpFilterChains {
 		if tcpListener := tfc.translateTcpFilterChain(kctx, ctx, queries, ml.name, reporter, &ml.gateway); tcpListener != nil {
 			matchedTcpListeners = append(matchedTcpListeners, *tcpListener)
-			reportPortScopedSettings(reporter, ml.listener.PolicyAncestorRef, bindPort, tfc.parents.listener.AttachedPolicies)
+			ml.portScoped.addPortSharer(tfc.parents.listener.AttachedPolicies, ml.listener.PolicyAncestorRef,
+				string(tfc.parents.listener.Name), bindPort, portScopedPolicy.AppliesToTCPFilterChain)
 		}
 	}
 
@@ -1240,87 +1250,6 @@ func (hfc *httpsFilterChain) translateHttpsFilterChain(
 		AttachedPolicies: withoutPortScopedSettings(hfc.attachedPolicies, uint32(hfc.listener.Port), portScopedPolicy.AppliesToHTTPFilterChain), //nolint:gosec // G115: Gateway listener port is int32, always positive, safe to convert to uint32
 		Vhosts:           virtualHosts,
 	}, nil
-}
-
-// portScopedPolicy is implemented by the IR of a policy that has settings Envoy applies to a whole
-// port, whichever listener on the port the policy targets.
-type portScopedPolicy interface {
-	// PortScopedSettings returns the names of such settings the policy has for a listener on port.
-	PortScopedSettings(port uint32) []string
-	// WithoutPortScoped returns the policy without such settings.
-	WithoutPortScoped() ir.PolicyIR
-	// AppliesToHTTPFilterChain and AppliesToTCPFilterChain report whether the policy has any
-	// setting that configures an HTTP or a TCP filter chain of a listener on port.
-	AppliesToHTTPFilterChain(port uint32) bool
-	AppliesToTCPFilterChain(port uint32) bool
-}
-
-// portScopedSettingsNotAppliedMsg is the message of the Accepted condition of a policy that targets
-// an HTTPS, TLS or TCP listener and has port-scoped settings. It starts with their names.
-const portScopedSettingsNotAppliedMsg = "%s not applied: such settings configure a whole port, and a policy that targets " +
-	"an HTTPS, TLS or TCP listener by sectionName applies to that listener only. Set them in a policy that targets the " +
-	"Gateway, under perPort to limit them to one port"
-
-// reportPortScopedSettings reports, in their status, the valid ListenerPolicies in attached whose
-// port-scoped settings are not applied. attached holds the policies that target an HTTPS, TLS or TCP
-// listener on port. Unlike the filter chain of HTTP listeners, its filter chain does not have the
-// port to itself, so the policy cannot configure the port.
-func reportPortScopedSettings(reporter reports.Reporter, ancestorRef gwv1.ParentReference, port uint32, attached ir.AttachedPolicies) {
-	for _, pol := range attached.Policies[listenerPolicyGK] {
-		scoped, ok := pol.PolicyIr.(portScopedPolicy)
-		if !ok || pol.PolicyRef == nil || len(pol.Errors) > 0 {
-			continue
-		}
-		names := scoped.PortScopedSettings(port)
-		if len(names) == 0 {
-			continue
-		}
-		reporter.Policy(reports.PolicyKey{
-			Group:     pol.PolicyRef.Group,
-			Kind:      pol.PolicyRef.Kind,
-			Namespace: pol.PolicyRef.Namespace,
-			Name:      pol.PolicyRef.Name,
-		}, pol.Generation).AncestorRef(ancestorRef).SetCondition(reports.PolicyCondition{
-			Type:               string(shared.PolicyConditionAccepted),
-			Status:             metav1.ConditionTrue,
-			Reason:             string(shared.PolicyReasonPartiallyValid),
-			Message:            fmt.Sprintf(portScopedSettingsNotAppliedMsg, strings.Join(names, ", ")),
-			ObservedGeneration: pol.Generation,
-		})
-	}
-}
-
-// withoutPortScopedSettings returns attached as the filter chain of a listener that shares its port
-// takes it: without the port-scoped settings of its valid ListenerPolicies, which are not applied
-// and so must not win over other policies when the chain's policies are merged. A policy that has
-// such settings and nothing for the chain, as applies reports, is left out.
-func withoutPortScopedSettings(attached ir.AttachedPolicies, port uint32, applies func(portScopedPolicy, uint32) bool) ir.AttachedPolicies {
-	pols := attached.Policies[listenerPolicyGK]
-	hasPortScoped := func(pol ir.PolicyAtt) (portScopedPolicy, bool) {
-		scoped, ok := pol.PolicyIr.(portScopedPolicy)
-		return scoped, ok && len(pol.Errors) == 0 && len(scoped.PortScopedSettings(port)) > 0
-	}
-	if !slices.ContainsFunc(pols, func(pol ir.PolicyAtt) bool { _, ok := hasPortScoped(pol); return ok }) {
-		return attached
-	}
-	chainPols := make([]ir.PolicyAtt, 0, len(pols))
-	for _, pol := range pols {
-		if scoped, ok := hasPortScoped(pol); ok {
-			if !applies(scoped, port) {
-				continue
-			}
-			pol.PolicyIr = scoped.WithoutPortScoped()
-		}
-		chainPols = append(chainPols, pol)
-	}
-	// attached is shared with other translations: build a new map.
-	out := ir.AttachedPolicies{Policies: maps.Clone(attached.Policies)}
-	if len(chainPols) == 0 {
-		delete(out.Policies, listenerPolicyGK)
-	} else {
-		out.Policies[listenerPolicyGK] = chainPols
-	}
-	return out
 }
 
 func buildRoutesPerHost(

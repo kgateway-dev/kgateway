@@ -290,10 +290,10 @@ Statuses:
           namespace: default
         conditions:
         - lastTransitionTime: null
-          message: 'proxyProtocol not applied: such settings configure a whole port,
-            and a policy that targets an HTTPS, TLS or TCP listener by sectionName
-            applies to that listener only. Set them in a policy that targets the Gateway,
-            under perPort to limit them to one port'
+          message: 'Not applied: proxyProtocol on listener tenant-a-https. Such settings
+            configure a whole port, and a policy that targets an HTTPS, TLS or TCP
+            listener by sectionName applies to that listener only. Set them in a policy
+            that targets the Gateway, under perPort to limit them to one port'
           reason: PartiallyValid
           status: "True"
           type: Accepted

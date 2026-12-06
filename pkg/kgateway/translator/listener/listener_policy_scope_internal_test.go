@@ -157,33 +157,93 @@ func TestPortScopedSettingsOfListenerPolicies(t *testing.T) {
 		assert.Len(t, attached.Policies[listenerPolicyGK], 5, "the input is not changed")
 		assert.Equal(t, portAndChain, attached.Policies[listenerPolicyGK][1].PolicyIr, "nor are its policies")
 	})
+}
 
-	t.Run("their status names the settings that are not applied", func(t *testing.T) {
-		ancestor := gwv1.ParentReference{Name: "gw"}
-		rm := reports.NewReportMap()
-		reportPortScopedSettings(reports.NewReporter(&rm), ancestor, port, attached)
-
-		accepted := func(name string) *metav1.Condition {
-			pr := rm.PolicyReport(sdkreporter.PolicyKey{Group: listenerPolicyGK.Group, Kind: listenerPolicyGK.Kind, Namespace: "default", Name: name})
-			if pr == nil {
-				return nil
-			}
-			report, ok := pr.AncestorRef(ancestor).(*reports.AncestorRefReport)
-			require.True(t, ok)
-			return meta.FindStatusCondition(report.Conditions, string(shared.PolicyConditionAccepted))
+func TestPortScopedReport(t *testing.T) {
+	ancestor := gwv1.ParentReference{Kind: new(gwv1.Kind("Gateway")), Namespace: new(gwv1.Namespace("default")), Name: "gw"}
+	accepted := func(t *testing.T, rm reports.ReportMap, name string) *metav1.Condition {
+		t.Helper()
+		pr := rm.PolicyReport(sdkreporter.PolicyKey{Group: listenerPolicyGK.Group, Kind: listenerPolicyGK.Kind, Namespace: "default", Name: name})
+		if pr == nil {
+			return nil
 		}
-		for name, settings := range map[string]string{
-			"port-and-chain": "proxyProtocol not applied",
-			"port-and-tcp":   "tcpKeepalive not applied",
-			"port-only":      "proxyProtocol, tcpKeepalive not applied",
-		} {
-			cond := accepted(name)
-			require.NotNil(t, cond, "policy %s must be reported", name)
+		report, ok := pr.AncestorRef(ancestor).(*reports.AncestorRefReport)
+		require.True(t, ok)
+		return meta.FindStatusCondition(report.Conditions, string(shared.PolicyConditionAccepted))
+	}
+	portOnly := stubPolicyIR{portScoped: []string{"proxyProtocol", "tcpKeepalive"}}
+	portAndChain := stubPolicyIR{portScoped: []string{"proxyProtocol"}, http: true}
+	https := portScopedPolicy.AppliesToHTTPFilterChain
+
+	t.Run("names the settings and the listeners once, whatever order the listeners come in", func(t *testing.T) {
+		listeners := []string{"https-b", "https-a", "https-c"}
+		var messages []string
+		for range 2 {
+			var report portScopedReport
+			for _, listener := range listeners {
+				policy := portAndChain
+				if listener == "https-c" {
+					policy.portScoped = []string{"tcpKeepalive"}
+				}
+				report.addPortSharer(attachedListenerPolicies(listenerPolicyAtt("multi", listener, policy)), ancestor, listener, 8443, https)
+			}
+			rm := reports.NewReportMap()
+			report.report(reports.NewReporter(&rm), ir.Gateway{})
+			cond := accepted(t, rm, "multi")
+			require.NotNil(t, cond)
 			assert.Equal(t, metav1.ConditionTrue, cond.Status)
 			assert.Equal(t, string(shared.PolicyReasonPartiallyValid), cond.Reason)
-			assert.Contains(t, cond.Message, settings)
+			messages = append(messages, cond.Message)
+			slices.Reverse(listeners)
 		}
-		assert.Nil(t, accepted("chain-only"), "a policy without port-scoped settings is not reported")
-		assert.Nil(t, accepted("invalid-port-only"), "a policy with errors is reported as invalid, elsewhere")
+		assert.Equal(t, messages[0], messages[1])
+		assert.Contains(t, messages[0], "Not applied: proxyProtocol on listeners https-a, https-b; tcpKeepalive on listener https-c. ")
+	})
+
+	t.Run("a policy that a listener owning its port applies is partially valid", func(t *testing.T) {
+		var report portScopedReport
+		report.addPortSharer(attachedListenerPolicies(listenerPolicyAtt("both", "https", portOnly)), ancestor, "https", 8443, https)
+		report.addPortOwner(attachedListenerPolicies(listenerPolicyAtt("both", "http", portOnly)), ancestor)
+		rm := reports.NewReportMap()
+		report.report(reports.NewReporter(&rm), ir.Gateway{})
+		cond := accepted(t, rm, "both")
+		require.NotNil(t, cond)
+		assert.Equal(t, string(shared.PolicyReasonPartiallyValid), cond.Reason)
+		assert.Contains(t, cond.Message, "proxyProtocol, tcpKeepalive on listener https.")
+	})
+
+	t.Run("a policy of which nothing is applied is invalid", func(t *testing.T) {
+		var report portScopedReport
+		report.addPortSharer(attachedListenerPolicies(
+			listenerPolicyAtt("port-only", "https", portOnly),
+			listenerPolicyAtt("chain-only", "https", createdAt(100)),
+			listenerPolicyAtt("invalid", "https", portOnly, errors.New("broken")),
+		), ancestor, "https", 8443, https)
+		rm := reports.NewReportMap()
+		report.report(reports.NewReporter(&rm), ir.Gateway{})
+		cond := accepted(t, rm, "port-only")
+		require.NotNil(t, cond)
+		assert.Equal(t, metav1.ConditionFalse, cond.Status)
+		assert.Equal(t, string(shared.PolicyReasonInvalid), cond.Reason)
+		assert.Nil(t, accepted(t, rm, "chain-only"), "a policy without port-scoped settings is not reported")
+		assert.Nil(t, accepted(t, rm, "invalid"), "a policy with errors is reported as invalid, elsewhere")
+	})
+
+	t.Run("a policy that also targets the whole Gateway is not reported", func(t *testing.T) {
+		var report portScopedReport
+		att := listenerPolicyAtt("gateway-wide-too", "https", portAndChain)
+		report.addPortSharer(attachedListenerPolicies(att), ancestor, "https", 8443, https)
+		rm := reports.NewReportMap()
+		report.report(reports.NewReporter(&rm), ir.Gateway{AttachedListenerPolicies: attachedListenerPolicies(att)})
+		assert.Nil(t, accepted(t, rm, "gateway-wide-too"), "the Gateway-wide attachment applies its port-scoped settings")
+	})
+
+	t.Run("a nil report collects nothing", func(t *testing.T) {
+		var report *portScopedReport
+		report.addPortOwner(attachedListenerPolicies(listenerPolicyAtt("p", "a", portOnly)), ancestor)
+		report.addPortSharer(attachedListenerPolicies(listenerPolicyAtt("p", "a", portOnly)), ancestor, "a", 8443, https)
+		rm := reports.NewReportMap()
+		report.report(reports.NewReporter(&rm), ir.Gateway{})
+		assert.Nil(t, accepted(t, rm, "p"))
 	})
 }

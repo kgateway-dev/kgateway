@@ -44,6 +44,17 @@ spec:
       mode: Terminate
       certificateRefs:
       - name: server-cert-b
+  - name: https-c
+    protocol: HTTPS
+    port: 9443
+    hostname: c.example.com
+    tls:
+      mode: Terminate
+      certificateRefs:
+      - name: server-cert-a
+  - name: http
+    protocol: HTTP
+    port: 8080
 ---
 # The health check and gRPC stats filters go to the filter chain of https-a, and not to the one of
 # https-b on the same port.
@@ -84,8 +95,8 @@ spec:
     httpSettings:
       serverName: https-b
 ---
-# Sets nothing but port-wide settings, so nothing of it is applied: it is reported as partially
-# valid and is not attached.
+# Sets nothing but port-wide settings, so nothing of it is applied: it is reported as invalid and
+# is not attached.
 apiVersion: gateway.kgateway.dev/v1alpha1
 kind: ListenerPolicy
 metadata:
@@ -100,6 +111,55 @@ spec:
     perConnectionBufferLimitBytes: 4096
     tcpKeepalive:
       keepAliveProbes: 3
+---
+# Targets an HTTP and an HTTPS listener. The HTTP listener has port 8080 to itself, so proxyProtocol
+# is applied there. It is not applied to port 8443, and the status names https-a only.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: http-and-https
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+    sectionName: http
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+    sectionName: https-a
+  default:
+    proxyProtocol: {}
+    httpSettings:
+      xffNumTrustedHops: 1
+---
+# Targets HTTPS listeners on two ports and has a different port-wide setting for each. The status
+# names both, whatever order the ports are translated in.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: two-ports
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+    sectionName: https-a
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+    sectionName: https-c
+  default:
+    tcpKeepalive:
+      keepAliveProbes: 3
+    httpSettings:
+      streamIdleTimeout: 30s
+  perPort:
+  - port: 9443
+    listener:
+      perConnectionBufferLimitBytes: 2048
+      httpSettings:
+        streamIdleTimeout: 60s
 ---
 # The same settings in a policy that targets the Gateway are applied to the port.
 apiVersion: gateway.kgateway.dev/v1alpha1
@@ -126,6 +186,10 @@ spec:
     sectionName: https-a
   - name: example-gateway
     sectionName: https-b
+  - name: example-gateway
+    sectionName: https-c
+  - name: example-gateway
+    sectionName: http
   rules:
   - backendRefs:
     - name: example-svc
