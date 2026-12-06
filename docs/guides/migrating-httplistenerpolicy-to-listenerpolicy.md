@@ -232,7 +232,7 @@ All `HTTP` (not `HTTPS`) listeners on a port share one Envoy filter chain and
 `HttpConnectionManager`: Envoy cannot tell them apart before it reads a request's `Host`, and one
 connection can carry requests for several of them. A policy that targets one of them by
 `sectionName` therefore applies to all of them, including the listeners of ListenerSets on the
-port. When policies that target different listeners on the port set the same field, the oldest
+port, and its `Attached` condition says so. When policies that target different listeners on the port set the same field, the oldest
 policy wins, and between policies created in the same second, the one whose namespace and name
 sort first. Each `HTTPS` listener has its own filter chain, so a policy that targets it stays
 with it.

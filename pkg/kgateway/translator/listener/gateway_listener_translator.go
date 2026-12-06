@@ -531,6 +531,7 @@ func (ml *MergedListener) TranslateListener(
 		// Listeners of other protocols cannot share the port of an HTTP listener, so the
 		// ListenerPolicies of the HTTP filter chain configure the whole Envoy listener too.
 		attachedPolicies = httpFilterChain.AttachedPolicies
+		ml.httpFilterChain.reportSharedPolicies(reporter, ml.listener.PolicyAncestorRef, attachedPolicies.Policies[listenerPolicyGK])
 	}
 
 	// Translate HTTPS filter chains. Index the slice so each chain's Listener points
@@ -1096,6 +1097,31 @@ func (httpFilterChain *httpFilterChain) listenerPolicies() ir.AttachedPolicies {
 		return false
 	})
 	return ir.AttachedPolicies{Policies: map[schema.GroupKind][]ir.PolicyAtt{listenerPolicyGK: pols}}
+}
+
+// reportSharedPolicies marks, in their status, those of the chain's ListenerPolicies that apply to
+// listeners they do not target: the policies that do not target every listener the chain serves.
+func (httpFilterChain *httpFilterChain) reportSharedPolicies(reporter reports.Reporter, ancestorRef gwv1.ParentReference, policies []ir.PolicyAtt) {
+	for _, pol := range policies {
+		if pol.PolicyRef == nil {
+			continue
+		}
+		id := pol.PolicyRef.ID()
+		targets := func(parent httpFilterChainParent) bool {
+			return slices.ContainsFunc(parent.attachedPolicies.Policies[listenerPolicyGK], func(attached ir.PolicyAtt) bool {
+				return attached.PolicyRef != nil && attached.PolicyRef.ID() == id
+			})
+		}
+		if !slices.ContainsFunc(httpFilterChain.parents, func(parent httpFilterChainParent) bool { return !targets(parent) }) {
+			continue
+		}
+		reporter.Policy(reports.PolicyKey{
+			Group:     pol.PolicyRef.Group,
+			Kind:      pol.PolicyRef.Kind,
+			Namespace: pol.PolicyRef.Namespace,
+			Name:      pol.PolicyRef.Name,
+		}, pol.Generation).AncestorRef(ancestorRef).SetAttachmentState(reports.PolicyAttachmentStateSharedPort)
+	}
 }
 
 var listenerPolicyGK = wellknown.ListenerPolicyGVK.GroupKind()

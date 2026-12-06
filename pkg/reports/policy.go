@@ -264,7 +264,7 @@ func addAttachmentCondition(conditions []metav1.Condition, attachmentState repor
 			Type:    string(shared.PolicyConditionAttached),
 			Status:  metav1.ConditionTrue,
 			Reason:  string(shared.PolicyReasonMerged),
-			Message: reporter.PolicyMergedMsg,
+			Message: attachedMessage(reporter.PolicyMergedMsg, attachmentState),
 		})
 
 	case attachmentState.Has(reporter.PolicyAttachmentStateAttached):
@@ -272,9 +272,18 @@ func addAttachmentCondition(conditions []metav1.Condition, attachmentState repor
 			Type:    string(shared.PolicyConditionAttached),
 			Status:  metav1.ConditionTrue,
 			Reason:  string(shared.PolicyReasonAttached),
-			Message: reporter.PolicyAttachedMsg,
+			Message: attachedMessage(reporter.PolicyAttachedMsg, attachmentState),
 		})
 	}
 
 	return existing
+}
+
+// attachedMessage returns the message of an Attached condition that is true: message, followed by
+// what the states that qualify an attachment say about it.
+func attachedMessage(message string, attachmentState reporter.PolicyAttachmentState) string {
+	if attachmentState.Has(reporter.PolicyAttachmentStateSharedPort) {
+		message += ". " + reporter.PolicySharedPortMsg
+	}
+	return message
 }

@@ -670,7 +670,9 @@ Statuses:
           status: "True"
           type: Accepted
         - lastTransitionTime: null
-          message: Merged with other policies in target(s) and attached
+          message: Merged with other policies in target(s) and attached. Also applies
+            to the other HTTP listeners on the same port, which share its connection
+            manager
           reason: Merged
           status: "True"
           type: Attached
@@ -689,7 +691,9 @@ Statuses:
           status: "True"
           type: Accepted
         - lastTransitionTime: null
-          message: Merged with other policies in target(s) and attached
+          message: Merged with other policies in target(s) and attached. Also applies
+            to the other HTTP listeners on the same port, which share its connection
+            manager
           reason: Merged
           status: "True"
           type: Attached
@@ -727,7 +731,8 @@ Statuses:
           status: "True"
           type: Accepted
         - lastTransitionTime: null
-          message: Attached to all targets
+          message: Attached to all targets. Also applies to the other HTTP listeners
+            on the same port, which share its connection manager
           reason: Attached
           status: "True"
           type: Attached

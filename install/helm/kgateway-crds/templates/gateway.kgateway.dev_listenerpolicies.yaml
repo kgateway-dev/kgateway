@@ -10406,7 +10406,8 @@ spec:
 
                   A sectionName attaches the policy to one listener of the Gateway. All HTTP (not HTTPS)
                   listeners on a port share one Envoy filter chain and HTTP connection manager, so a policy
-                  that targets one of them applies to all of them, including those of ListenerSets.
+                  that targets one of them applies to all of them, including those of ListenerSets. The
+                  policy's status says so when it applies to listeners it does not target.
                 items:
                   description: |-
                     Select the object to attach the policy by Group, Kind, Name and SectionName.
