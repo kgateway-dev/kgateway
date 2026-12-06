@@ -43,7 +43,11 @@ type delegationBudget struct {
 }
 
 func newDelegationBudget() *delegationBudget {
-	return &delegationBudget{remaining: maxDelegationExpansions}
+	return newDelegationBudgetWithLimit(maxDelegationExpansions)
+}
+
+func newDelegationBudgetWithLimit(limit int) *delegationBudget {
+	return &delegationBudget{remaining: limit}
 }
 
 // take reports whether another expansion may run.
@@ -296,6 +300,10 @@ func (r *gatewayQueries) getDelegatedChildren(
 	defer visited.Delete(parentRef)
 
 	children := NewBackendMap[[]*RouteInfo]()
+	// Once the budget is exhausted, no later ref is expanded. The loop still
+	// records ErrDelegationBudgetExceeded for each of them, so callers report the
+	// real cause instead of falling back to ErrUnresolvedReference.
+	budgetExhausted := false
 	for _, parentRule := range parent.Rules {
 		for _, backendRef := range parentRule.Backends {
 			// Check if the backend reference is an HTTPRoute
@@ -303,6 +311,10 @@ func (r *gatewayQueries) getDelegatedChildren(
 				continue
 			}
 			ref := *backendRef.Delegate
+			if budgetExhausted {
+				children.AddError(ref, delegationBudgetExceededErr(ref, parentRef))
+				continue
+			}
 			var refChildren []*RouteInfo
 			// Fetch child routes based on the backend reference
 			referencedRoutes, err := r.fetchRoutesByRef(kctx, backendRef)
@@ -332,10 +344,9 @@ func (r *gatewayQueries) getDelegatedChildren(
 				}
 
 				if !budget.take() {
-					err := fmt.Errorf("ignoring child route %s of parent %s: %w", childRef, parentRef, ErrDelegationBudgetExceeded)
-					children.AddError(ref, err)
-					// Every later expansion would be refused as well, so stop walking the parents.
-					return children
+					budgetExhausted = true
+					children.AddError(ref, delegationBudgetExceededErr(ref, parentRef))
+					continue
 				}
 
 				// Recursively get the route chain for each child route
@@ -352,6 +363,12 @@ func (r *gatewayQueries) getDelegatedChildren(
 		}
 	}
 	return children
+}
+
+// delegationBudgetExceededErr is the error recorded for a delegate ref that the
+// exhausted budget refused to expand.
+func delegationBudgetExceededErr(ref ir.ObjectSource, parent types.NamespacedName) error {
+	return fmt.Errorf("ignoring delegate %s/%s of parent %s: %w", ref.Namespace, ref.Name, parent, ErrDelegationBudgetExceeded)
 }
 
 // childParentRef returns the ParentReference a delegatee (child) route is attached to its parent by,
