@@ -44,6 +44,10 @@ type ListenerPolicyList struct {
 type ListenerPolicySpec struct {
 	// TargetRefs specifies the target resources by reference to attach the policy to.
 	// Only supports `Gateway` resources
+	//
+	// A sectionName attaches the policy to one listener of the Gateway. All HTTP (not HTTPS)
+	// listeners on a port share one Envoy filter chain and HTTP connection manager, so a policy
+	// that targets one of them applies to all of them, including those of ListenerSets.
 	// +optional
 	//
 	// +kubebuilder:validation:MinItems=1
@@ -52,6 +56,7 @@ type ListenerPolicySpec struct {
 	TargetRefs []shared.LocalPolicyTargetReferenceWithSectionName `json:"targetRefs,omitempty"`
 
 	// TargetSelectors specifies the target selectors to select `Gateway` resources to attach the policy to.
+	// A sectionName works as in targetRefs.
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="self.all(r, r.kind == 'Gateway' && (!has(r.group) || r.group == 'gateway.networking.k8s.io'))",message="targetSelectors may only reference Gateway resource"
 	TargetSelectors []shared.LocalPolicyTargetSelectorWithSectionName `json:"targetSelectors,omitempty"`
@@ -117,6 +122,8 @@ type ListenerConfig struct {
 
 	// HTTPSettings is intended to be used for configuring the Envoy `HttpConnectionManager` and any other config or policy
 	// that should map 1-to-1 with a given HTTP listener, such as the Envoy health check HTTP filter.
+	// All HTTP (not HTTPS) listeners on a port share one `HttpConnectionManager`, so these settings apply to all of
+	// them, even in a policy that targets one of them.
 	// +optional
 	HTTPSettings *HTTPSettings `json:"httpSettings,omitempty"`
 

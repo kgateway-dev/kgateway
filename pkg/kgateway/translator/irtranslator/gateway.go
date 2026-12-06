@@ -259,7 +259,8 @@ func (t *Translator) runPostListenerPlugins(
 
 	for _, chain := range chains {
 		var attachedPolicies ir.AttachedPolicies
-		attachedPolicies.Append(chain.attachedPolicies, l.AttachedPolicies, gw.AttachedHttpPolicies)
+		// The listener's own policies configure the whole listener: runListenerPlugins applies them.
+		attachedPolicies.Append(chain.attachedPolicies, gw.AttachedHttpPolicies)
 		applyPolicies(pass, &attachedPolicies, &policyApplyOptions{}, func(pass *TranslationPass, pol *ir.PolicyAtt) error {
 			pass.ApplyPostListener(&ir.ListenerContext{
 				Port:              l.BindPort,

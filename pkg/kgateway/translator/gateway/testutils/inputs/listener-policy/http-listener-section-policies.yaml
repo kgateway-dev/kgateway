@@ -1,0 +1,242 @@
+# ListenerPolicies that target plain HTTP listeners by sectionName.
+#
+# HTTP listeners on one port share one Envoy filter chain and connection manager, so a policy
+# that targets one of them configures all of them. Its status says so when the port has other
+# HTTP listeners than the ones it targets.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: example-gateway
+spec:
+  gatewayClassName: kgateway
+  allowedListeners:
+    namespaces:
+      from: All
+  listeners:
+  # Has port 8080 to itself.
+  - name: sole
+    protocol: HTTP
+    port: 8080
+  # Share port 8081.
+  - name: shared-a
+    protocol: HTTP
+    port: 8081
+    hostname: a.example.com
+  - name: shared-b
+    protocol: HTTP
+    port: 8081
+    hostname: b.example.com
+  # Shares port 8090 with a ListenerSet listener in another namespace.
+  - name: with-listenerset
+    protocol: HTTP
+    port: 8090
+    hostname: gateway.example.com
+  # Has no routes.
+  - name: no-routes
+    protocol: HTTP
+    port: 8083
+---
+# Applied to listener~8080 in full, including the listener-scoped buffer limit and the health
+# check and gRPC stats filters.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: sole-policy
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+    sectionName: sole
+  default:
+    perConnectionBufferLimitBytes: 4096
+    httpSettings:
+      earlyRequestHeaderModifier:
+        remove:
+        - x-internal-user
+      healthCheck:
+        path: /health
+      grpcStats:
+        statsForAllMethods: true
+---
+# Applies to shared-b as well. It wins xffNumTrustedHops over shared-b-policy, which ties with it
+# on weight and creation time and loses on name.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: shared-a-policy
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+    sectionName: shared-a
+  default:
+    httpSettings:
+      xffNumTrustedHops: 1
+      serverName: shared-a
+---
+# Applies to shared-a as well, merged with shared-a-policy.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: shared-b-policy
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+    sectionName: shared-b
+  default:
+    httpSettings:
+      xffNumTrustedHops: 2
+      streamIdleTimeout: 30s
+---
+# Targets both listeners on port 8081: applied once, and its status does not mention other
+# listeners.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: both-shared-policy
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+    sectionName: shared-a
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+    sectionName: shared-b
+  default:
+    httpSettings:
+      maxRequestHeadersKb: 64
+---
+# The ListenerSet listener on port 8090 does not switch it off: it applies to that listener too.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: with-listenerset-policy
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+    sectionName: with-listenerset
+  default:
+    httpSettings:
+      earlyRequestHeaderModifier:
+        remove:
+        - x-internal-user
+---
+# Invalid: its access log service does not exist. It is not applied to port 8090, and only the
+# listener it targets is replaced with a 500 response.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: invalid-policy
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+    sectionName: with-listenerset
+  default:
+    httpSettings:
+      accessLog:
+      - openTelemetry:
+          grpcService:
+            backendRef:
+              name: missing-collector
+              port: 4317
+            logName: missing
+---
+# Applied to listener~8083 although the listener has no routes.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: no-routes-policy
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+    sectionName: no-routes
+  default:
+    httpSettings:
+      serverName: no-routes
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: ListenerSet
+metadata:
+  name: tenant-listenerset
+  namespace: tenant
+spec:
+  parentRef:
+    name: example-gateway
+    namespace: default
+    kind: Gateway
+    group: gateway.networking.k8s.io
+  listeners:
+  - name: tenant
+    protocol: HTTP
+    port: 8090
+    hostname: tenant.example.com
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: gateway-route
+spec:
+  parentRefs:
+  - name: example-gateway
+    sectionName: sole
+  - name: example-gateway
+    sectionName: shared-a
+  - name: example-gateway
+    sectionName: shared-b
+  - name: example-gateway
+    sectionName: with-listenerset
+  rules:
+  - backendRefs:
+    - name: example-svc
+      port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: tenant-route
+  namespace: tenant
+spec:
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: ListenerSet
+    name: tenant-listenerset
+    sectionName: tenant
+  rules:
+  - backendRefs:
+    - name: tenant-svc
+      port: 80
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: example-svc
+spec:
+  selector:
+    app: example
+  ports:
+  - port: 80
+    protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tenant-svc
+  namespace: tenant
+spec:
+  selector:
+    app: tenant
+  ports:
+  - port: 80
+    protocol: TCP
