@@ -270,11 +270,23 @@ func TestApplyTcpProxyPerPort(t *testing.T) {
 
 func TestAppliesToTcpFilterChain(t *testing.T) {
 	cases := []struct {
-		name   string
-		policy *ListenerPolicyIR
-		port   uint32
-		want   bool
+		name          string
+		policy        *ListenerPolicyIR
+		port          uint32
+		terminatesTLS bool
+		want          bool
 	}{
+		{
+			name:          "clientCertificateValidation on a filter chain that terminates TLS",
+			policy:        &ListenerPolicyIR{defaultPolicy: listenerPolicy{clientCertificateValidation: &ir.ClientCertificateValidationIR{}}},
+			terminatesTLS: true,
+			want:          true,
+		},
+		{
+			name:   "clientCertificateValidation on a filter chain that does not terminate TLS",
+			policy: &ListenerPolicyIR{defaultPolicy: listenerPolicy{clientCertificateValidation: &ir.ClientCertificateValidationIR{}}},
+			want:   false,
+		},
 		{
 			name:   "tcpSettings",
 			policy: &ListenerPolicyIR{defaultPolicy: listenerPolicy{tcp: &tcpListenerPolicyIR{}}},
@@ -315,7 +327,7 @@ func TestAppliesToTcpFilterChain(t *testing.T) {
 	pass := &listenerPolicyPluginGwPass{}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, pass.AppliesToTcpFilterChain(tc.policy, tc.port))
+			assert.Equal(t, tc.want, pass.AppliesToTcpFilterChain(tc.policy, tc.port, tc.terminatesTLS))
 		})
 	}
 }

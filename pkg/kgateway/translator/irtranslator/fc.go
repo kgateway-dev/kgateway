@@ -530,11 +530,12 @@ func (h *filterChainTranslator) applyTcpProxyPolicies(l ir.TcpIR, out *envoytcp.
 		}
 		// Gateway-wide policies get their status from runListenerPlugins. Policies attached to
 		// this chain's Gateway listener only get it here, and only when they have an effect on
-		// TCP filter chains. The others are left out of the merge as well, so that they do not
-		// show up in the merge origins of the policies that do apply.
+		// this filter chain, which includes its TLS context when it terminates TLS. The others
+		// are left out of the merge as well, so that they do not show up in the merge origins
+		// of the policies that do apply.
 		pols = nil
 		for _, pol := range l.AttachedPolicies.Policies[gk] {
-			if tcpPass.AppliesToTcpFilterChain(pol.PolicyIr, h.listener.BindPort) {
+			if tcpPass.AppliesToTcpFilterChain(pol.PolicyIr, h.listener.BindPort, l.TLS != nil) {
 				pols = append(pols, pol)
 			}
 		}
