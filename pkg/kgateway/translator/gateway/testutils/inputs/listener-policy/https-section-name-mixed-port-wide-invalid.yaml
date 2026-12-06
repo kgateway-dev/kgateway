@@ -32,8 +32,9 @@ spec:
       - name: server-cert-a
 ---
 # A sectionName ListenerPolicy mixing filter-chain-scoped fields (httpSettings,
-# clientCertificateValidation) with port-wide fields (proxyProtocol) must be rejected as
-# Accepted=False (Invalid) and fail closed without partially applying any fields.
+# clientCertificateValidation) with port-wide fields (proxyProtocol) is rejected by section
+# scope: none of its fields are applied, HTTPS routes keep serving (no 500 replacement),
+# and the policy reports Accepted=False (Invalid).
 apiVersion: gateway.kgateway.dev/v1alpha1
 kind: ListenerPolicy
 metadata:

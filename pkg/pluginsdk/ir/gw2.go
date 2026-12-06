@@ -72,6 +72,24 @@ type ListenerIR struct {
 	PolicyAncestorRef gwv1.ParentReference
 
 	AttachedPolicies AttachedPolicies
+
+	// RejectedSectionPolicies records sectionName-targeted ListenerPolicy attachments
+	// that were rejected during listener grouping (for example, targeting a plain HTTP
+	// listener or setting port-wide fields on a sectionName target). They are stripped
+	// from listener AttachedPolicies before filter-chain translation and reported once
+	// after listener translation.
+	RejectedSectionPolicies []RejectedSectionPolicy
+}
+
+// RejectedSectionPolicy records a sectionName-targeted ListenerPolicy attachment
+// rejected by scope validation during listener grouping.
+type RejectedSectionPolicy struct {
+	PolicyRef            *AttachedPolicyRef
+	Generation           int64
+	AncestorRef          gwv1.ParentReference
+	Message              string
+	ProtocolInapplicable bool
+	AppliedOnAncestor    bool
 }
 
 type VirtualHost struct {

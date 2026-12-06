@@ -84,8 +84,8 @@ func mergeGWListeners(
 		Queries:  queries,
 		settings: settings,
 	}
-	for _, listener := range listeners {
-		listener = resolveListenerSectionPolicyScope(listener)
+	resolvedListeners, rejectedByListener := resolveListenerSectionPolicies(parentGw, listeners)
+	for i, listener := range resolvedListeners {
 		result := routesForGw.GetListenerResult(listener.Parent, string(listener.Name))
 		parentReporter := listener.GetParentReporter(reporter)
 		listenerReporter := parentReporter.ListenerName(string(listener.Name))
@@ -94,42 +94,147 @@ func mergeGWListeners(
 			routes = result.Routes
 		}
 		ml.AppendListener(listener, routes, listenerReporter)
+		if len(rejectedByListener[i]) > 0 {
+			ml.appendRejectedSectionPolicies(getListenerPortNumber(listener), rejectedByListener[i])
+		}
 	}
 	return ml
 }
 
-// resolveListenerSectionPolicyScope validates sectionName-targeted ListenerPolicies once per
-// listener attachment so that a port-wide field error only invalidates the section attachment
-// and does not taint a valid Gateway-wide attachment of the same ListenerPolicy.
-func resolveListenerSectionPolicyScope(listener ir.Listener) ir.Listener {
+type policyAncestorKey struct {
+	policyKey   string
+	ancestorKey string
+}
+
+func makePolicyAncestorKey(ref *ir.AttachedPolicyRef, ancestor gwv1.ParentReference) policyAncestorKey {
+	policyKey := ""
+	if ref != nil {
+		policyKey = fmt.Sprintf("%s/%s/%s/%s", ref.Group, ref.Kind, ref.Namespace, ref.Name)
+	}
+	return policyAncestorKey{
+		policyKey:   policyKey,
+		ancestorKey: fmt.Sprintf("%s/%s/%s/%s", ptr.Deref(ancestor.Group, ""), ptr.Deref(ancestor.Kind, ""), ptr.Deref(ancestor.Namespace, ""), ancestor.Name),
+	}
+}
+
+// resolveListenerSectionPolicies resolves sectionName-targeted ListenerPolicy scope once per
+// listener attachment for both configuration and status. Scope-rejected attachments (plain HTTP
+// sectionName targets or sectionName targets setting port-wide fields) are stripped from
+// listener.AttachedPolicies so they never feed the HTTPS 500 path or TLS certificate selection,
+// and are returned for unified post-translation status reporting.
+func resolveListenerSectionPolicies(parentGw ir.Gateway, listeners []ir.Listener) ([]ir.Listener, [][]ir.RejectedSectionPolicy) {
 	gk := wellknown.ListenerPolicyGVK.GroupKind()
-	pols := listener.AttachedPolicies.Policies[gk]
-	if len(pols) == 0 {
-		return listener
+	appliedOnAncestor := make(map[policyAncestorKey]bool)
+
+	gwAncestor := gwv1.ParentReference{
+		Group:     new(gwv1.Group(wellknown.GatewayGVK.Group)),
+		Kind:      new(gwv1.Kind(wellknown.GatewayGVK.Kind)),
+		Name:      gwv1.ObjectName(parentGw.Name),
+		Namespace: new(gwv1.Namespace(parentGw.Namespace)),
 	}
-	var updated []ir.PolicyAtt
-	for i, pol := range pols {
-		listenerPol, ok := pol.PolicyIr.(*listenerpolicy.ListenerPolicyIR)
-		if !ok || listenerPol == nil {
+	for _, pols := range [][]ir.PolicyAtt{
+		parentGw.AttachedListenerPolicies.Policies[gk],
+		parentGw.AttachedHttpPolicies.Policies[gk],
+	} {
+		for _, pol := range pols {
+			if pol.PolicyRef != nil && len(pol.Errors) == 0 {
+				appliedOnAncestor[makePolicyAncestorKey(pol.PolicyRef, gwAncestor)] = true
+			}
+		}
+	}
+
+	resolved := make([]ir.Listener, len(listeners))
+	rejectedByListener := make([][]ir.RejectedSectionPolicy, len(listeners))
+
+	for i, listener := range listeners {
+		pols := listener.AttachedPolicies.Policies[gk]
+		if len(pols) == 0 {
+			resolved[i] = listener
 			continue
 		}
-		err := listenerPol.ValidateSectionNameScope()
-		if err == nil {
-			continue
+
+		var kept []ir.PolicyAtt
+		var rejected []ir.RejectedSectionPolicy
+		for _, pol := range pols {
+			if len(pol.Errors) > 0 {
+				if listener.Protocol == gwv1.HTTPProtocolType {
+					if pol.PolicyRef != nil {
+						rejected = append(rejected, ir.RejectedSectionPolicy{
+							PolicyRef:   pol.PolicyRef,
+							Generation:  pol.Generation,
+							AncestorRef: listener.PolicyAncestorRef,
+							Message:     pol.FormatErrors(),
+						})
+					}
+					continue
+				}
+				kept = append(kept, pol)
+				continue
+			}
+
+			if listenerPol, ok := pol.PolicyIr.(*listenerpolicy.ListenerPolicyIR); ok && listenerPol != nil {
+				if err := listenerPol.ValidateSectionNameScope(); err != nil {
+					if pol.PolicyRef != nil {
+						rejected = append(rejected, ir.RejectedSectionPolicy{
+							PolicyRef:   pol.PolicyRef,
+							Generation:  pol.Generation,
+							AncestorRef: listener.PolicyAncestorRef,
+							Message:     err.Error(),
+						})
+					}
+					continue
+				}
+			}
+
+			if listener.Protocol == gwv1.HTTPProtocolType {
+				if pol.PolicyRef != nil {
+					rejected = append(rejected, ir.RejectedSectionPolicy{
+						PolicyRef:            pol.PolicyRef,
+						Generation:           pol.Generation,
+						AncestorRef:          listener.PolicyAncestorRef,
+						Message:              HttpSectionNameListenerPolicyUnsupportedMessage,
+						ProtocolInapplicable: true,
+					})
+				}
+				continue
+			}
+
+			kept = append(kept, pol)
+			if pol.PolicyRef != nil {
+				appliedOnAncestor[makePolicyAncestorKey(pol.PolicyRef, listener.PolicyAncestorRef)] = true
+			}
 		}
-		if updated == nil {
-			updated = slices.Clone(pols)
+
+		if len(rejected) > 0 {
+			policies := maps.Clone(listener.AttachedPolicies.Policies)
+			if len(kept) == 0 {
+				delete(policies, gk)
+			} else {
+				policies[gk] = kept
+			}
+			listener.AttachedPolicies = ir.AttachedPolicies{Policies: policies}
+			rejectedByListener[i] = rejected
 		}
-		pol.Errors = append(slices.Clone(pol.Errors), err)
-		updated[i] = pol
+		resolved[i] = listener
 	}
-	if updated == nil {
-		return listener
+
+	for i := range rejectedByListener {
+		for j := range rejectedByListener[i] {
+			r := &rejectedByListener[i][j]
+			r.AppliedOnAncestor = appliedOnAncestor[makePolicyAncestorKey(r.PolicyRef, r.AncestorRef)]
+		}
 	}
-	policies := maps.Clone(listener.AttachedPolicies.Policies)
-	policies[gk] = updated
-	listener.AttachedPolicies = ir.AttachedPolicies{Policies: policies}
-	return listener
+
+	return resolved, rejectedByListener
+}
+
+func (ml *MergedListeners) appendRejectedSectionPolicies(port gwv1.PortNumber, rejected []ir.RejectedSectionPolicy) {
+	for _, lis := range ml.Listeners {
+		if lis.port == port {
+			lis.rejectedSectionPolicies = append(lis.rejectedSectionPolicies, rejected...)
+			return
+		}
+	}
 }
 
 type MergedListeners struct {
@@ -539,14 +644,15 @@ func (ml *MergedListeners) translateListeners(
 }
 
 type MergedListener struct {
-	name              string
-	port              gwv1.PortNumber
-	httpFilterChain   *httpFilterChain
-	httpsFilterChains []httpsFilterChain
-	TcpFilterChains   []tcpFilterChain
-	listener          ir.Listener
-	gateway           ir.Gateway
-	settings          ListenerTranslatorConfig
+	name                    string
+	port                    gwv1.PortNumber
+	httpFilterChain         *httpFilterChain
+	httpsFilterChains       []httpsFilterChain
+	TcpFilterChains         []tcpFilterChain
+	rejectedSectionPolicies []ir.RejectedSectionPolicy
+	listener                ir.Listener
+	gateway                 ir.Gateway
+	settings                ListenerTranslatorConfig
 }
 
 func (ml *MergedListener) TranslateListener(
@@ -616,13 +722,14 @@ func (ml *MergedListener) TranslateListener(
 
 	// Create and return the listener with all filter chains and TCP listeners
 	return ir.ListenerIR{
-		Name:              ml.name,
-		BindAddress:       bindAddress,
-		BindPort:          uint32(ml.port),       //nolint:gosec // G115: Gateway listener port is int32, always positive, safe to convert to uint32
-		AttachedPolicies:  ir.AttachedPolicies{}, // TODO: find policies attached to listener and attach them <- this might not be possible due to listener merging. also a gw listener ~= envoy filter chain; and i don't believe we need policies there
-		HttpFilterChain:   httpFilterChains,
-		TcpFilterChain:    matchedTcpListeners,
-		PolicyAncestorRef: ml.listener.PolicyAncestorRef,
+		Name:                    ml.name,
+		BindAddress:             bindAddress,
+		BindPort:                uint32(ml.port),       //nolint:gosec // G115: Gateway listener port is int32, always positive, safe to convert to uint32
+		AttachedPolicies:        ir.AttachedPolicies{}, // TODO: find policies attached to listener and attach them <- this might not be possible due to listener merging. also a gw listener ~= envoy filter chain; and i don't believe we need policies there
+		HttpFilterChain:         httpFilterChains,
+		TcpFilterChain:          matchedTcpListeners,
+		PolicyAncestorRef:       ml.listener.PolicyAncestorRef,
+		RejectedSectionPolicies: ml.rejectedSectionPolicies,
 	}
 }
 
@@ -1037,58 +1144,6 @@ func reportErroredListenerPolicies(reporter reports.Reporter, listener ir.Listen
 	}
 }
 
-func reportUnsupportedHttpSectionListenerPolicies(reporter reports.Reporter, parent httpFilterChainParent) {
-	if reporter == nil {
-		return
-	}
-	gk := wellknown.ListenerPolicyGVK.GroupKind()
-	for _, pol := range parent.attachedPolicies.Policies[gk] {
-		if pol.PolicyRef == nil {
-			continue
-		}
-		key := reports.PolicyKey{
-			Group:     pol.PolicyRef.Group,
-			Kind:      pol.PolicyRef.Kind,
-			Namespace: pol.PolicyRef.Namespace,
-			Name:      pol.PolicyRef.Name,
-		}
-		r := reporter.Policy(key, pol.Generation).AncestorRef(parent.gatewayListener.PolicyAncestorRef)
-		if len(pol.Errors) > 0 {
-			r.SetCondition(reports.PolicyCondition{
-				Type:               string(shared.PolicyConditionAccepted),
-				Status:             metav1.ConditionFalse,
-				Reason:             string(shared.PolicyReasonInvalid),
-				Message:            pol.FormatErrors(),
-				ObservedGeneration: pol.Generation,
-			})
-			continue
-		}
-		r.SetCondition(reports.PolicyCondition{
-			Type:               string(shared.PolicyConditionAccepted),
-			Status:             metav1.ConditionTrue,
-			Reason:             string(shared.PolicyReasonValid),
-			Message:            reports.PolicyAcceptedMsg,
-			ObservedGeneration: pol.Generation,
-		})
-		r.SetCondition(reports.PolicyCondition{
-			Type:               string(shared.PolicyConditionAttached),
-			Status:             metav1.ConditionFalse,
-			Reason:             string(shared.PolicyReasonInvalid),
-			Message:            HttpSectionNameListenerPolicyUnsupportedMessage,
-			ObservedGeneration: pol.Generation,
-		})
-	}
-}
-
-func withoutPolicyGK(policies ir.AttachedPolicies, gk schema.GroupKind) ir.AttachedPolicies {
-	if len(policies.Policies[gk]) == 0 {
-		return policies
-	}
-	filtered := maps.Clone(policies.Policies)
-	delete(filtered, gk)
-	return ir.AttachedPolicies{Policies: filtered}
-}
-
 func (httpFilterChain *httpFilterChain) translateHttpFilterChain(
 	ctx context.Context,
 	parentName string,
@@ -1096,7 +1151,6 @@ func (httpFilterChain *httpFilterChain) translateHttpFilterChain(
 ) ir.HttpFilterChainIR {
 	routesByHost := map[string]routeutils.SortableRoutes{}
 	for _, parent := range httpFilterChain.parents {
-		reportUnsupportedHttpSectionListenerPolicies(reporter, parent)
 		buildRoutesPerHostWithHostnamesFilter(
 			ctx,
 			routesByHost,
@@ -1148,15 +1202,11 @@ func (httpFilterChain *httpFilterChain) translateHttpFilterChain(
 		}
 		virtualHostNames[vhostName] = true
 
-		// ListenerPolicy does not apply at VirtualHost scope and cannot target plain HTTP
-		// listeners by sectionName; exclude it so runVhostPlugins does not falsely mark it Attached.
-		vhostPolicies := withoutPolicyGK(attachedPolicies, wellknown.ListenerPolicyGVK.GroupKind())
-
 		virtualHosts = append(virtualHosts, &ir.VirtualHost{
 			Name:             vhostName,
 			Hostname:         host,
 			Rules:            vhostRoutes.ToRoutes(),
-			AttachedPolicies: vhostPolicies,
+			AttachedPolicies: attachedPolicies,
 			ParentRef:        listenerRef,
 		})
 	}
@@ -1379,17 +1429,15 @@ func translateTLSConfig(
 	// specific value wins: a policy targeting the listener (via sectionName) replaces a policy targeting the
 	// whole Gateway. ListenerPolicies can only target Gateways, so a ListenerSet listener only has the
 	// Gateway-wide policy.
-	policySource, policyDiagErr := listenerPolicyCertSource(listener.AttachedPolicies)
+	policySource := listenerPolicyCertSource(listener.AttachedPolicies)
 	if policySource == nil {
-		var gwDiagErr error
-		policySource, gwDiagErr = listenerPolicyCertSource(gateway.AttachedListenerPolicies)
-		policyDiagErr = errors.Join(policyDiagErr, gwDiagErr)
+		policySource = listenerPolicyCertSource(gateway.AttachedListenerPolicies)
 	}
 	frontendSource := frontendCertSource(listener.Port, gateway.FrontendTLSConfig, gateway.Namespace)
 	// A frontend without a valid CA ref fails the listener even when the listener does not terminate TLS,
 	// unless a ListenerPolicy replaces it.
 	if policySource == nil && frontendSource != nil && len(frontendSource.refs) == 0 {
-		return nil, errors.Join(policyDiagErr, frontendSource.refErr)
+		return nil, frontendSource.refErr
 	}
 
 	if tls == nil {
@@ -1465,19 +1513,19 @@ func translateTLSConfig(
 	}
 	validation, ok, validationErr := selectClientCertValidation(listener, fetchCA, policySource, frontendSource)
 	if !ok {
-		return nil, errors.Join(certErr, policyDiagErr, validationErr)
+		return nil, errors.Join(certErr, validationErr)
 	}
 	tlsConfig.ClientCertificateValidation = validation
 
 	if !subjectAltNamesHaveCA(tlsConfig) {
 		// A failed CA lookup is the cause, so report it as the unresolved ref it is.
-		if err := errors.Join(policyDiagErr, validationErr); err != nil {
-			return nil, errors.Join(certErr, err)
+		if validationErr != nil {
+			return nil, errors.Join(certErr, validationErr)
 		}
 		return nil, sslutils.ErrVerifySubjectAltNamesRequiresCA
 	}
 
-	return tlsConfig, errors.Join(certErr, policyDiagErr, validationErr)
+	return tlsConfig, errors.Join(certErr, validationErr)
 }
 
 // subjectAltNamesHaveCA reports whether tlsConfig either does not verify subject alt names or has a
@@ -1608,17 +1656,14 @@ func frontendCertSource(port gwv1.PortNumber, frontendTLSConfig *ir.FrontendTLSC
 // Each ref is held by its own ListenerPolicy. That is not always in the namespace of the listener's parent: a
 // policy in the global policy namespace can select a Gateway by label, and a Gateway-wide policy applies to
 // ListenerSet listeners in other namespaces.
-// Returns nil source if no valid attached ListenerPolicy (and no errored required ListenerPolicy) configures
-// clientCertificateValidation; any diagnostic errors from errored optional policies are returned separately so
-// callers can still fall back to lower-precedence sources (such as a Gateway-wide ListenerPolicy).
-func listenerPolicyCertSource(attachedPolicies ir.AttachedPolicies) (*clientCertSource, error) {
+// Returns nil if no attached ListenerPolicy configures clientCertificateValidation.
+func listenerPolicyCertSource(attachedPolicies ir.AttachedPolicies) *clientCertSource {
 	type refKey struct {
 		fromNamespace, group, kind, name, namespace string
 	}
 	seen := make(map[refKey]bool)
 	var refs []caCertRef
 	var require bool
-	var diagErr error
 	for _, polAtt := range attachedPolicies.Policies[wellknown.ListenerPolicyGVK.GroupKind()] {
 		listenerPol, ok := polAtt.PolicyIr.(*listenerpolicy.ListenerPolicyIR)
 		if !ok || listenerPol == nil || polAtt.PolicyRef == nil {
@@ -1631,12 +1676,11 @@ func listenerPolicyCertSource(attachedPolicies ir.AttachedPolicies) (*clientCert
 			continue
 		}
 		if len(polAtt.Errors) > 0 {
-			policyErr := fmt.Errorf("ListenerPolicy %s/%s: %w", polAtt.PolicyRef.Namespace, polAtt.PolicyRef.Name, errors.Join(polAtt.Errors...))
-			diagErr = errors.Join(diagErr, policyErr)
 			if certVal.RequireClientCertificate {
-				// Fail closed: an invalid policy requiring client authentication must not be
+				// Fail closed: an errored policy requiring client authentication must not be
 				// silently bypassed by dropping its validation requirement.
-				return &clientCertSource{name: "ListenerPolicy", require: true, refErr: diagErr}, nil
+				policyErr := fmt.Errorf("ListenerPolicy %s/%s: %w", polAtt.PolicyRef.Namespace, polAtt.PolicyRef.Name, errors.Join(polAtt.Errors...))
+				return &clientCertSource{name: "ListenerPolicy", require: true, refErr: policyErr}
 			}
 			continue
 		}
@@ -1663,9 +1707,9 @@ func listenerPolicyCertSource(attachedPolicies ir.AttachedPolicies) (*clientCert
 		require = require || certVal.RequireClientCertificate
 	}
 	if len(refs) == 0 {
-		return nil, diagErr
+		return nil
 	}
-	return &clientCertSource{name: "ListenerPolicy", refs: refs, require: require}, diagErr
+	return &clientCertSource{name: "ListenerPolicy", refs: refs, require: require}
 }
 
 // buildCaCertificateReference fetches and extracts a CA certificate from either a ConfigMap or Secret

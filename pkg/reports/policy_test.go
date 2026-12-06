@@ -8,7 +8,6 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
@@ -506,92 +505,4 @@ func TestBuildPolicyStatusExcludesForeignAncestors(t *testing.T) {
 	require.NotNil(t, gotStatus)
 	require.Len(t, gotStatus.Ancestors, 1)
 	require.Equal(t, gwv1.GatewayController("example-controller"), gotStatus.Ancestors[0].ControllerName)
-}
-
-func TestBuildPolicyStatusPreservesAttachedInvalid(t *testing.T) {
-	rm := NewReportMap()
-	r := NewReporter(&rm)
-	key := reporter.PolicyKey{
-		Group:     "gateway.kgateway.dev",
-		Kind:      "ListenerPolicy",
-		Namespace: "default",
-		Name:      "mixed-policy",
-	}
-	gwRef := gwv1.ParentReference{
-		Group:     new(gwv1.Group("gateway.networking.k8s.io")),
-		Kind:      new(gwv1.Kind("Gateway")),
-		Namespace: new(gwv1.Namespace("default")),
-		Name:      gwv1.ObjectName("example-gateway"),
-	}
-	ancestor := r.Policy(key, 1).AncestorRef(gwRef)
-	ancestor.SetCondition(reporter.PolicyCondition{
-		Type:    string(shared.PolicyConditionAccepted),
-		Status:  metav1.ConditionTrue,
-		Reason:  string(shared.PolicyReasonValid),
-		Message: reporter.PolicyAcceptedMsg,
-	})
-	ancestor.SetCondition(reporter.PolicyCondition{
-		Type:    string(shared.PolicyConditionAttached),
-		Status:  metav1.ConditionFalse,
-		Reason:  string(shared.PolicyReasonInvalid),
-		Message: "ListenerPolicy targeting an HTTP listener by sectionName is not supported",
-	})
-	// Simulate another target on the same Gateway ancestor attaching successfully.
-	ancestor.SetAttachmentState(reporter.PolicyAttachmentStateAttached)
-
-	gotStatus := rm.BuildPolicyStatus(key, "kgateway", gwv1.PolicyStatus{})
-	require.NotNil(t, gotStatus)
-	require.Len(t, gotStatus.Ancestors, 1)
-	attached := meta.FindStatusCondition(gotStatus.Ancestors[0].Conditions, string(shared.PolicyConditionAttached))
-	require.NotNil(t, attached)
-	require.Equal(t, metav1.ConditionFalse, attached.Status)
-	require.Equal(t, string(shared.PolicyReasonInvalid), attached.Reason)
-	require.Equal(t, "ListenerPolicy targeting an HTTP listener by sectionName is not supported", attached.Message)
-}
-
-func TestBuildPolicyStatusPreservesAcceptedInvalid(t *testing.T) {
-	rm := NewReportMap()
-	r := NewReporter(&rm)
-	key := reporter.PolicyKey{
-		Group:     "gateway.kgateway.dev",
-		Kind:      "ListenerPolicy",
-		Namespace: "default",
-		Name:      "dual-target-policy",
-	}
-	gwRef := gwv1.ParentReference{
-		Group:     new(gwv1.Group("gateway.networking.k8s.io")),
-		Kind:      new(gwv1.Kind("Gateway")),
-		Namespace: new(gwv1.Namespace("default")),
-		Name:      gwv1.ObjectName("example-gateway"),
-	}
-	ancestor := r.Policy(key, 1).AncestorRef(gwRef)
-	// First target on the same Gateway ancestor is invalid.
-	ancestor.SetCondition(reporter.PolicyCondition{
-		Type:    string(shared.PolicyConditionAccepted),
-		Status:  metav1.ConditionFalse,
-		Reason:  string(shared.PolicyReasonInvalid),
-		Message: "perConnectionBufferLimitBytes cannot be set on a ListenerPolicy targeting a listener by sectionName",
-	})
-	// Second target on the same Gateway ancestor is valid and attaches.
-	ancestor.SetCondition(reporter.PolicyCondition{
-		Type:    string(shared.PolicyConditionAccepted),
-		Status:  metav1.ConditionTrue,
-		Reason:  string(shared.PolicyReasonValid),
-		Message: reporter.PolicyAcceptedMsg,
-	})
-	ancestor.SetAttachmentState(reporter.PolicyAttachmentStateAttached)
-
-	gotStatus := rm.BuildPolicyStatus(key, "kgateway", gwv1.PolicyStatus{})
-	require.NotNil(t, gotStatus)
-	require.Len(t, gotStatus.Ancestors, 1)
-
-	accepted := meta.FindStatusCondition(gotStatus.Ancestors[0].Conditions, string(shared.PolicyConditionAccepted))
-	require.NotNil(t, accepted)
-	require.Equal(t, metav1.ConditionFalse, accepted.Status)
-	require.Equal(t, string(shared.PolicyReasonInvalid), accepted.Reason)
-
-	attached := meta.FindStatusCondition(gotStatus.Ancestors[0].Conditions, string(shared.PolicyConditionAttached))
-	require.NotNil(t, attached)
-	require.Equal(t, metav1.ConditionFalse, attached.Status)
-	require.Equal(t, string(shared.PolicyReasonPending), attached.Reason)
 }

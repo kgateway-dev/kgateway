@@ -31,9 +31,9 @@ spec:
       certificateRefs:
       - name: server-cert
 ---
-# Invalid sectionName policy mixing required clientCertificateValidation with port-wide
-# proxyProtocol must fail closed: reject the terminating filter chain rather than serving
-# unauthenticated traffic, and report Accepted=False (Invalid) on the policy.
+# A sectionName policy setting port-wide proxyProtocol alongside clientCertificateValidation
+# is rejected by section scope uniformly with HTTP, HTTPS, and TCP: it is not applied and
+# reports Accepted=False (Invalid) without breaking the listener's ResolvedRefs.
 apiVersion: gateway.kgateway.dev/v1alpha1
 kind: ListenerPolicy
 metadata:

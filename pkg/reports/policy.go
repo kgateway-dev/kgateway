@@ -27,14 +27,6 @@ func (r *PolicyReport) AncestorRef(ref gwv1.ParentReference) reporter.AncestorRe
 }
 
 func (prr *AncestorRefReport) SetCondition(c reporter.PolicyCondition) {
-	// Do not let a later Accepted=True from a valid attachment overwrite an earlier
-	// Accepted=False (Invalid) recorded for an invalid attachment on the same ancestor.
-	if c.Type == string(shared.PolicyConditionAccepted) && c.Status == metav1.ConditionTrue {
-		if existing := meta.FindStatusCondition(prr.Conditions, c.Type); existing != nil &&
-			existing.Status == metav1.ConditionFalse && existing.Reason == string(shared.PolicyReasonInvalid) {
-			return
-		}
-	}
 	condition := metav1.Condition{
 		Type:               c.Type,
 		Status:             c.Status,
@@ -252,16 +244,6 @@ func ancestorRefConditionsWithDefaults(conditions []metav1.Condition) []metav1.C
 func addAttachmentCondition(conditions []metav1.Condition, attachmentState reporter.PolicyAttachmentState) []metav1.Condition {
 	if attachmentState == reporter.PolicyAttachmentStatePending {
 		// no attachment state set, return the conditions as is
-		return conditions
-	}
-	// Preserve an explicit Accepted=False (Invalid) or Attached=False (Invalid) condition so
-	// another valid target on the same ancestor does not falsely report "Attached to all targets".
-	if cond := meta.FindStatusCondition(conditions, string(shared.PolicyConditionAccepted)); cond != nil &&
-		cond.Status == metav1.ConditionFalse && cond.Reason == string(shared.PolicyReasonInvalid) {
-		return conditions
-	}
-	if cond := meta.FindStatusCondition(conditions, string(shared.PolicyConditionAttached)); cond != nil &&
-		cond.Status == metav1.ConditionFalse && cond.Reason == string(shared.PolicyReasonInvalid) {
 		return conditions
 	}
 

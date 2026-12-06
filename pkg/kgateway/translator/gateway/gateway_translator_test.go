@@ -3861,7 +3861,7 @@ func TestBasic(t *testing.T) {
 		})
 	})
 
-	t.Run("ListenerPolicy targeting TLS Terminate sectionName with invalid mTLS policy fails closed", func(t *testing.T) {
+	t.Run("ListenerPolicy targeting TLS Terminate sectionName with port-wide field is rejected without applying", func(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"listener-policy/tls-terminate-section-name-mtls-invalid.yaml"},
 			outputFile: "listener-policy/tls-terminate-section-name-mtls-invalid.yaml",
@@ -3872,7 +3872,7 @@ func TestBasic(t *testing.T) {
 		})
 	})
 
-	t.Run("ListenerPolicy targeting both HTTP and HTTPS sectionNames preserves Attached=False Invalid", func(t *testing.T) {
+	t.Run("ListenerPolicy targeting both HTTP and HTTPS sectionNames reports PartiallyValid and attaches to HTTPS", func(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"listener-policy/mixed-http-https-section-name.yaml"},
 			outputFile: "listener-policy/mixed-http-https-section-name.yaml",
