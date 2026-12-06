@@ -1,0 +1,165 @@
+package listener
+
+import (
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
+
+	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/shared"
+	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
+	sdkreporter "github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/reporter"
+	"github.com/kgateway-dev/kgateway/v2/pkg/reports"
+)
+
+// stubPolicyIR is a policy with the given port-scoped settings, and settings for a filter chain
+// if filterChain is set.
+type stubPolicyIR struct {
+	ct          time.Time
+	portScoped  []string
+	filterChain bool
+}
+
+func (s stubPolicyIR) CreationTime() time.Time { return s.ct }
+
+func (s stubPolicyIR) Equals(in any) bool {
+	other, ok := in.(stubPolicyIR)
+	return ok && s.ct.Equal(other.ct) && slices.Equal(s.portScoped, other.portScoped) && s.filterChain == other.filterChain
+}
+
+func (s stubPolicyIR) PortScopedSettings(uint32) []string { return s.portScoped }
+
+func (s stubPolicyIR) HasFilterChainScoped(uint32) bool { return s.filterChain }
+
+func listenerPolicyAtt(name, section string, policy stubPolicyIR, errs ...error) ir.PolicyAtt {
+	return ir.PolicyAtt{
+		GroupKind: listenerPolicyGK,
+		PolicyIr:  policy,
+		PolicyRef: &ir.AttachedPolicyRef{
+			Group:       listenerPolicyGK.Group,
+			Kind:        listenerPolicyGK.Kind,
+			Namespace:   "default",
+			Name:        name,
+			SectionName: section,
+		},
+		Errors: errs,
+	}
+}
+
+func createdAt(seconds int64) stubPolicyIR {
+	return stubPolicyIR{ct: time.Unix(seconds, 0), filterChain: true}
+}
+
+func attachedListenerPolicies(pols ...ir.PolicyAtt) ir.AttachedPolicies {
+	return ir.AttachedPolicies{Policies: map[schema.GroupKind][]ir.PolicyAtt{listenerPolicyGK: pols}}
+}
+
+func policyNames(attached ir.AttachedPolicies) []string {
+	pols := attached.Policies[listenerPolicyGK]
+	names := make([]string, 0, len(pols))
+	for _, pol := range pols {
+		if pol.PolicyRef == nil {
+			names = append(names, "")
+			continue
+		}
+		names = append(names, pol.PolicyRef.Name)
+	}
+	return names
+}
+
+func TestHTTPFilterChainListenerPolicies(t *testing.T) {
+	listenerA := httpFilterChainParent{attachedPolicies: attachedListenerPolicies(
+		listenerPolicyAtt("newer", "a", createdAt(200)),
+		listenerPolicyAtt("both", "a", createdAt(300)),
+		listenerPolicyAtt("invalid", "a", createdAt(50), errors.New("broken")),
+	)}
+	listenerB := httpFilterChainParent{attachedPolicies: attachedListenerPolicies(
+		listenerPolicyAtt("older", "b", createdAt(100)),
+		listenerPolicyAtt("both", "b", createdAt(300)),
+	)}
+
+	want := []string{"older", "newer", "both"}
+	chain := &httpFilterChain{parents: []httpFilterChainParent{listenerA, listenerB}}
+	assert.Equal(t, want, policyNames(chain.listenerPolicies()),
+		"valid policies are ordered oldest first, and a policy that targets both listeners is listed once")
+	chain = &httpFilterChain{parents: []httpFilterChainParent{listenerB, listenerA}}
+	assert.Equal(t, want, policyNames(chain.listenerPolicies()),
+		"the order of the listeners does not change the order of the policies")
+
+	withoutRef := ir.PolicyAtt{GroupKind: listenerPolicyGK, PolicyIr: createdAt(10)}
+	chain = &httpFilterChain{parents: []httpFilterChainParent{
+		{attachedPolicies: attachedListenerPolicies(withoutRef)},
+		{attachedPolicies: attachedListenerPolicies(withoutRef)},
+	}}
+	assert.Len(t, chain.listenerPolicies().Policies[listenerPolicyGK], 2,
+		"attachments that are not policy objects are all kept")
+}
+
+func TestWithoutValidListenerPolicies(t *testing.T) {
+	trafficPolicyGK := schema.GroupKind{Group: "gateway.kgateway.dev", Kind: "TrafficPolicy"}
+	attached := attachedListenerPolicies(
+		listenerPolicyAtt("valid", "a", createdAt(100)),
+		listenerPolicyAtt("invalid", "a", createdAt(200), errors.New("broken")),
+	)
+	attached.Policies[trafficPolicyGK] = []ir.PolicyAtt{{GroupKind: trafficPolicyGK, PolicyIr: createdAt(100)}}
+
+	got := withoutValidListenerPolicies(attached)
+	assert.Equal(t, []string{"invalid"}, policyNames(got),
+		"a ListenerPolicy with errors stays, to replace the listener's virtual hosts")
+	assert.Len(t, got.Policies[trafficPolicyGK], 1, "other policies stay")
+	assert.Len(t, attached.Policies[listenerPolicyGK], 2, "the input is not changed")
+}
+
+func TestPortScopedSettingsOfListenerPolicies(t *testing.T) {
+	const port = uint32(8443)
+	portOnly := stubPolicyIR{portScoped: []string{"proxyProtocol", "tcpKeepalive"}}
+	portAndChain := stubPolicyIR{portScoped: []string{"proxyProtocol"}, filterChain: true}
+	attached := attachedListenerPolicies(
+		listenerPolicyAtt("chain-only", "a", createdAt(100)),
+		listenerPolicyAtt("port-and-chain", "a", portAndChain),
+		listenerPolicyAtt("port-only", "a", portOnly),
+		listenerPolicyAtt("invalid-port-only", "a", portOnly, errors.New("broken")),
+	)
+
+	t.Run("policies with nothing for the filter chain are left out of it", func(t *testing.T) {
+		got := withoutPortScopedOnly(attached, port)
+		assert.Equal(t, []string{"chain-only", "port-and-chain", "invalid-port-only"}, policyNames(got),
+			"a policy with errors stays, to replace the listener")
+		assert.Len(t, attached.Policies[listenerPolicyGK], 4, "the input is not changed")
+	})
+
+	t.Run("their status names the settings that are not applied", func(t *testing.T) {
+		ancestor := gwv1.ParentReference{Name: "gw"}
+		rm := reports.NewReportMap()
+		reportPortScopedSettings(reports.NewReporter(&rm), ancestor, port, attached)
+
+		accepted := func(name string) *metav1.Condition {
+			pr := rm.PolicyReport(sdkreporter.PolicyKey{Group: listenerPolicyGK.Group, Kind: listenerPolicyGK.Kind, Namespace: "default", Name: name})
+			if pr == nil {
+				return nil
+			}
+			report, ok := pr.AncestorRef(ancestor).(*reports.AncestorRefReport)
+			require.True(t, ok)
+			return meta.FindStatusCondition(report.Conditions, string(shared.PolicyConditionAccepted))
+		}
+		for name, settings := range map[string]string{
+			"port-and-chain": "proxyProtocol not applied",
+			"port-only":      "proxyProtocol, tcpKeepalive not applied",
+		} {
+			cond := accepted(name)
+			require.NotNil(t, cond, "policy %s must be reported", name)
+			assert.Equal(t, metav1.ConditionTrue, cond.Status)
+			assert.Equal(t, string(shared.PolicyReasonPartiallyValid), cond.Reason)
+			assert.Contains(t, cond.Message, settings)
+		}
+		assert.Nil(t, accepted("chain-only"), "a policy without port-scoped settings is not reported")
+		assert.Nil(t, accepted("invalid-port-only"), "a policy with errors is reported as invalid, elsewhere")
+	})
+}
