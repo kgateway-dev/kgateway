@@ -637,7 +637,8 @@ type TLS struct {
 	Parameters *TLSParameters `json:"parameters,omitempty"`
 
 	// Set Application Level Protocol Negotiation
-	// If empty, defaults to ["h2", "http/1.1"].
+	// If empty, no ALPN protocols are sent to the backend.
+	// List only protocols that the upstream connection is configured to use.
 	// +optional
 	AlpnProtocols []string `json:"alpnProtocols,omitempty"`
 
