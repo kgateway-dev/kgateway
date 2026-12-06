@@ -353,6 +353,14 @@ jobs:
         with:
           fetch-depth: 0
 
+      # hack/utils/releasenotes imports only the standard library, so it needs Go
+      # but no module cache.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        if: ${{ needs.setup.outputs.needs_release == 'true' }}
+        with:
+          go-version-file: go.mod
+          cache: false
+
       - name: Generate release notes
         if: ${{ needs.setup.outputs.needs_release == 'true' }}
         # CURRENT_TAG defaults to HEAD because the release tag does not exist yet: the publish
