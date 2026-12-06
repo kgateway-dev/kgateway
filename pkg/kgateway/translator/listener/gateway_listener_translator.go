@@ -280,7 +280,15 @@ func tlsRouteSNIDomains(listener ir.Listener, routeInfo *query.RouteInfo) []stri
 	if routeInfo != nil {
 		if _, ok := routeInfo.Object.(*ir.TlsRouteIR); ok {
 			if hostnames := routeInfo.Hostnames(); len(hostnames) > 0 {
-				return slices.Clone(hostnames)
+				// A route can list a hostname twice, and Envoy rejects a listener with a
+				// filter chain that matches a server name twice.
+				domains := make([]string, 0, len(hostnames))
+				for _, hostname := range hostnames {
+					if !slices.Contains(domains, hostname) {
+						domains = append(domains, hostname)
+					}
+				}
+				return domains
 			}
 		}
 	}

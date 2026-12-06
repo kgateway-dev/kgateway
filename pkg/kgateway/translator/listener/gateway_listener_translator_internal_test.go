@@ -419,6 +419,14 @@ func TestResolvePortSNIDomains(t *testing.T) {
 			}},
 		},
 		{
+			// Without a listener hostname, the route hostnames are used as they are.
+			name: "route that repeats a hostname gets it once",
+			listeners: []tlsListenerRoutes{tls(nil,
+				tlsRouteInfo("route", tlsRouteInfoOpts{created: t0, hostnames: []string{"a.example.com", "a.example.com", "b.example.com"}, sni: []string{"a.example.com", "a.example.com", "b.example.com"}}),
+			)},
+			wantChains: []string{"default/route [a.example.com b.example.com] x1"},
+		},
+		{
 			name: "invalid route does not take domains from a valid route",
 			listeners: []tlsListenerRoutes{tls(listenerIsolationHostname("abc.example.com"),
 				tlsRouteInfo("invalid-exact-older", tlsRouteInfoOpts{created: t0, hostnames: []string{"abc.example.com"}, sni: []string{"abc.example.com"}, invalid: true}),

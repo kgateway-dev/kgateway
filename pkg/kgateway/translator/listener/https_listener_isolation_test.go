@@ -158,6 +158,15 @@ func TestTLSRouteUnderHTTPSListeners(t *testing.T) {
 	assertListenerIsolation(t, listener, "admin.example.com", "db.example.com", "x.example.com", "a.other.com", "c.net")
 }
 
+// TestTLSRouteWithRepeatedHostname checks the filter chain of a TLSRoute that lists a hostname twice,
+// on a listener without a hostname. translateSNIPort fails if a filter chain matches an SNI domain
+// twice, which makes Envoy reject the listener.
+func TestTLSRouteWithRepeatedHostname(t *testing.T) {
+	listener := translateSNIPort(t, tlsTestListener("any", "", "pay.example.com", "pay.example.com", "other.example.com"))
+	require.Len(t, listener.TcpFilterChain, 1, "the route has one filter chain")
+	assert.Equal(t, []string{"pay.example.com", "other.example.com"}, listener.TcpFilterChain[0].Matcher.SniDomains)
+}
+
 func TestHTTPSListenerIsolationWithoutOtherListeners(t *testing.T) {
 	listener := translateSNIPort(t, httpsTestListener("only", "only.example.com", "only.example.com"))
 	require.Len(t, listener.HttpFilterChain, 1, "the HTTPS listener should have one filter chain")
