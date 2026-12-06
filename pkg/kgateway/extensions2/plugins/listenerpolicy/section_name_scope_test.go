@@ -9,63 +9,20 @@ import (
 	envoyhttp "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/network/http_connection_manager/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
-	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/shared"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
 )
 
 func TestValidateSectionNameScope(t *testing.T) {
-	sectionName := gwv1.SectionName("https")
-
 	tests := []struct {
 		name        string
 		spec        *kgateway.ListenerPolicySpec
 		errContains []string
 	}{
 		{
-			name: "gateway-wide policy allows port-wide fields in default and perPort",
+			name: "filter-chain-scoped fields are allowed",
 			spec: &kgateway.ListenerPolicySpec{
-				TargetRefs: []shared.LocalPolicyTargetReferenceWithSectionName{
-					{
-						LocalPolicyTargetReference: shared.LocalPolicyTargetReference{
-							Group: gwv1.GroupName,
-							Kind:  "Gateway",
-							Name:  "gw",
-						},
-					},
-				},
-				Default: &kgateway.ListenerDefaultConfig{
-					ListenerConfig: kgateway.ListenerConfig{
-						ProxyProtocol:                 &kgateway.ProxyProtocolConfig{},
-						PerConnectionBufferLimitBytes: new(int32(4096)),
-						TCPKeepalive:                  &kgateway.TCPKeepalive{},
-					},
-				},
-				PerPort: []kgateway.ListenerPortConfig{
-					{
-						Port: 8443,
-						Listener: kgateway.ListenerConfig{
-							PerConnectionBufferLimitBytes: new(int32(8192)),
-						},
-					},
-				},
-			},
-		},
-		{
-			name: "sectionName policy allows filter-chain-scoped fields",
-			spec: &kgateway.ListenerPolicySpec{
-				TargetRefs: []shared.LocalPolicyTargetReferenceWithSectionName{
-					{
-						LocalPolicyTargetReference: shared.LocalPolicyTargetReference{
-							Group: gwv1.GroupName,
-							Kind:  "Gateway",
-							Name:  "gw",
-						},
-						SectionName: &sectionName,
-					},
-				},
 				Default: &kgateway.ListenerDefaultConfig{
 					ListenerConfig: kgateway.ListenerConfig{
 						HTTPSettings: &kgateway.HTTPSettings{
@@ -76,18 +33,8 @@ func TestValidateSectionNameScope(t *testing.T) {
 			},
 		},
 		{
-			name: "sectionName policy rejects port-wide fields in default",
+			name: "port-wide fields in default are rejected for sectionName scope",
 			spec: &kgateway.ListenerPolicySpec{
-				TargetRefs: []shared.LocalPolicyTargetReferenceWithSectionName{
-					{
-						LocalPolicyTargetReference: shared.LocalPolicyTargetReference{
-							Group: gwv1.GroupName,
-							Kind:  "Gateway",
-							Name:  "gw",
-						},
-						SectionName: &sectionName,
-					},
-				},
 				Default: &kgateway.ListenerDefaultConfig{
 					ListenerConfig: kgateway.ListenerConfig{
 						ProxyProtocol:                 &kgateway.ProxyProtocolConfig{},
@@ -99,18 +46,8 @@ func TestValidateSectionNameScope(t *testing.T) {
 			errContains: []string{"proxyProtocol", "tcpKeepalive", "perConnectionBufferLimitBytes", "sectionName"},
 		},
 		{
-			name: "sectionName policy rejects mixed filter-chain and port-wide fields",
+			name: "mixed filter-chain and port-wide fields are rejected for sectionName scope",
 			spec: &kgateway.ListenerPolicySpec{
-				TargetRefs: []shared.LocalPolicyTargetReferenceWithSectionName{
-					{
-						LocalPolicyTargetReference: shared.LocalPolicyTargetReference{
-							Group: gwv1.GroupName,
-							Kind:  "Gateway",
-							Name:  "gw",
-						},
-						SectionName: &sectionName,
-					},
-				},
 				Default: &kgateway.ListenerDefaultConfig{
 					ListenerConfig: kgateway.ListenerConfig{
 						HTTPSettings: &kgateway.HTTPSettings{
@@ -123,18 +60,8 @@ func TestValidateSectionNameScope(t *testing.T) {
 			errContains: []string{"proxyProtocol", "sectionName"},
 		},
 		{
-			name: "sectionName policy rejects port-wide field in perPort",
+			name: "port-wide field in perPort is rejected for sectionName scope",
 			spec: &kgateway.ListenerPolicySpec{
-				TargetRefs: []shared.LocalPolicyTargetReferenceWithSectionName{
-					{
-						LocalPolicyTargetReference: shared.LocalPolicyTargetReference{
-							Group: gwv1.GroupName,
-							Kind:  "Gateway",
-							Name:  "gw",
-						},
-						SectionName: &sectionName,
-					},
-				},
 				PerPort: []kgateway.ListenerPortConfig{
 					{
 						Port: 8443,
@@ -146,31 +73,13 @@ func TestValidateSectionNameScope(t *testing.T) {
 			},
 			errContains: []string{"perConnectionBufferLimitBytes", "sectionName"},
 		},
-		{
-			name: "targetSelector with sectionName rejects port-wide field",
-			spec: &kgateway.ListenerPolicySpec{
-				TargetSelectors: []shared.LocalPolicyTargetSelectorWithSectionName{
-					{
-						LocalPolicyTargetSelector: shared.LocalPolicyTargetSelector{
-							Group: gwv1.GroupName,
-							Kind:  "Gateway",
-						},
-						SectionName: &sectionName,
-					},
-				},
-				Default: &kgateway.ListenerDefaultConfig{
-					ListenerConfig: kgateway.ListenerConfig{
-						TCPKeepalive: &kgateway.TCPKeepalive{},
-					},
-				},
-			},
-			errContains: []string{"tcpKeepalive", "sectionName"},
-		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			err := validateSectionNameScope(tc.spec)
+			polIR, errs := newListenerPolicyIR(nil, nil, time.Now(), tc.spec, ir.ObjectSource{Namespace: "default", Name: "test-policy"})
+			require.Empty(t, errs, "newListenerPolicyIR must not taint Gateway-wide attachments with sectionName errors")
+			err := polIR.ValidateSectionNameScope()
 			if len(tc.errContains) == 0 {
 				assert.NoError(t, err)
 				return

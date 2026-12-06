@@ -3883,6 +3883,28 @@ func TestBasic(t *testing.T) {
 		})
 	})
 
+	t.Run("ListenerPolicy invalid optional mTLS section falls back to Gateway-wide required mTLS", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/tls-terminate-optional-section-falls-back-to-gw-mtls.yaml"},
+			outputFile: "listener-policy/tls-terminate-optional-section-falls-back-to-gw-mtls.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("ListenerPolicy with valid Gateway-wide and invalid sectionName targetRefs applies Gateway-wide buffer limit", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/dual-gateway-and-section-buffer-limit.yaml"},
+			outputFile: "listener-policy/dual-gateway-and-section-buffer-limit.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
 	t.Run("ListenerPolicy per-port entry keeps the gateway-wide transport socket connect timeout", func(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"listener-policy/transport-socket-connect-timeout-per-port-entry.yaml"},

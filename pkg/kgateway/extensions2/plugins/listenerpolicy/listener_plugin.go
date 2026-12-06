@@ -198,56 +198,38 @@ type listenerPolicyPluginGwPass struct {
 
 var _ ir.ProxyTranslationPass = &listenerPolicyPluginGwPass{}
 
-func hasSectionNameTarget(spec *kgateway.ListenerPolicySpec) bool {
-	for _, ref := range spec.TargetRefs {
-		if ref.SectionName != nil && *ref.SectionName != "" {
-			return true
-		}
-	}
-	for _, sel := range spec.TargetSelectors {
-		if sel.SectionName != nil && *sel.SectionName != "" {
-			return true
-		}
-	}
-	return false
-}
-
-func portWideFieldsOnConfig(cfg *kgateway.ListenerConfig) []string {
-	if cfg == nil {
+// ValidateSectionNameScope returns an error if the policy configures any port-wide Envoy
+// listener fields (proxyProtocol, tcpKeepalive, perConnectionBufferLimitBytes) in default
+// or perPort, which cannot be scoped to an individual listener via sectionName.
+func (d *ListenerPolicyIR) ValidateSectionNameScope() error {
+	if d == nil {
 		return nil
 	}
+	var hasProxyProtocol, hasTCPKeepalive, hasBufferLimit bool
+	check := func(p listenerPolicy) {
+		if p.proxyProtocol != nil {
+			hasProxyProtocol = true
+		}
+		if p.tcpKeepalive != nil {
+			hasTCPKeepalive = true
+		}
+		if p.perConnectionBufferLimitBytes != nil {
+			hasBufferLimit = true
+		}
+	}
+	check(d.defaultPolicy)
+	for _, p := range d.perPortPolicy {
+		check(p)
+	}
 	var fields []string
-	if cfg.ProxyProtocol != nil {
+	if hasProxyProtocol {
 		fields = append(fields, "proxyProtocol")
 	}
-	if cfg.TCPKeepalive != nil {
+	if hasTCPKeepalive {
 		fields = append(fields, "tcpKeepalive")
 	}
-	if cfg.PerConnectionBufferLimitBytes != nil {
+	if hasBufferLimit {
 		fields = append(fields, "perConnectionBufferLimitBytes")
-	}
-	return fields
-}
-
-func validateSectionNameScope(spec *kgateway.ListenerPolicySpec) error {
-	if !hasSectionNameTarget(spec) {
-		return nil
-	}
-	seen := map[string]struct{}{}
-	var fields []string
-	addFields := func(cfg *kgateway.ListenerConfig) {
-		for _, f := range portWideFieldsOnConfig(cfg) {
-			if _, ok := seen[f]; !ok {
-				seen[f] = struct{}{}
-				fields = append(fields, f)
-			}
-		}
-	}
-	if spec.Default != nil {
-		addFields(&spec.Default.ListenerConfig)
-	}
-	for i := range spec.PerPort {
-		addFields(&spec.PerPort[i].Listener)
 	}
 	if len(fields) == 0 {
 		return nil
@@ -266,9 +248,6 @@ func newListenerPolicyIR(
 		return nil, nil
 	}
 	errs := []error{}
-	if err := validateSectionNameScope(spec); err != nil {
-		errs = append(errs, err)
-	}
 	perPort := map[uint32]listenerPolicy{}
 	for _, portConfig := range spec.PerPort {
 		pol, errs2 := newListenerPolicy(krtctx, commoncol, objSrc, &portConfig.Listener)

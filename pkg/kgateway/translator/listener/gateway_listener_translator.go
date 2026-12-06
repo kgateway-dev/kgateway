@@ -85,6 +85,7 @@ func mergeGWListeners(
 		settings: settings,
 	}
 	for _, listener := range listeners {
+		listener = resolveListenerSectionPolicyScope(listener)
 		result := routesForGw.GetListenerResult(listener.Parent, string(listener.Name))
 		parentReporter := listener.GetParentReporter(reporter)
 		listenerReporter := parentReporter.ListenerName(string(listener.Name))
@@ -95,6 +96,40 @@ func mergeGWListeners(
 		ml.AppendListener(listener, routes, listenerReporter)
 	}
 	return ml
+}
+
+// resolveListenerSectionPolicyScope validates sectionName-targeted ListenerPolicies once per
+// listener attachment so that a port-wide field error only invalidates the section attachment
+// and does not taint a valid Gateway-wide attachment of the same ListenerPolicy.
+func resolveListenerSectionPolicyScope(listener ir.Listener) ir.Listener {
+	gk := wellknown.ListenerPolicyGVK.GroupKind()
+	pols := listener.AttachedPolicies.Policies[gk]
+	if len(pols) == 0 {
+		return listener
+	}
+	var updated []ir.PolicyAtt
+	for i, pol := range pols {
+		listenerPol, ok := pol.PolicyIr.(*listenerpolicy.ListenerPolicyIR)
+		if !ok || listenerPol == nil {
+			continue
+		}
+		err := listenerPol.ValidateSectionNameScope()
+		if err == nil {
+			continue
+		}
+		if updated == nil {
+			updated = slices.Clone(pols)
+		}
+		pol.Errors = append(slices.Clone(pol.Errors), err)
+		updated[i] = pol
+	}
+	if updated == nil {
+		return listener
+	}
+	policies := maps.Clone(listener.AttachedPolicies.Policies)
+	policies[gk] = updated
+	listener.AttachedPolicies = ir.AttachedPolicies{Policies: policies}
+	return listener
 }
 
 type MergedListeners struct {
@@ -1344,15 +1379,17 @@ func translateTLSConfig(
 	// specific value wins: a policy targeting the listener (via sectionName) replaces a policy targeting the
 	// whole Gateway. ListenerPolicies can only target Gateways, so a ListenerSet listener only has the
 	// Gateway-wide policy.
-	policySource := listenerPolicyCertSource(listener.AttachedPolicies)
+	policySource, policyDiagErr := listenerPolicyCertSource(listener.AttachedPolicies)
 	if policySource == nil {
-		policySource = listenerPolicyCertSource(gateway.AttachedListenerPolicies)
+		var gwDiagErr error
+		policySource, gwDiagErr = listenerPolicyCertSource(gateway.AttachedListenerPolicies)
+		policyDiagErr = errors.Join(policyDiagErr, gwDiagErr)
 	}
 	frontendSource := frontendCertSource(listener.Port, gateway.FrontendTLSConfig, gateway.Namespace)
 	// A frontend without a valid CA ref fails the listener even when the listener does not terminate TLS,
 	// unless a ListenerPolicy replaces it.
 	if policySource == nil && frontendSource != nil && len(frontendSource.refs) == 0 {
-		return nil, frontendSource.refErr
+		return nil, errors.Join(policyDiagErr, frontendSource.refErr)
 	}
 
 	if tls == nil {
@@ -1428,19 +1465,19 @@ func translateTLSConfig(
 	}
 	validation, ok, validationErr := selectClientCertValidation(listener, fetchCA, policySource, frontendSource)
 	if !ok {
-		return nil, errors.Join(certErr, validationErr)
+		return nil, errors.Join(certErr, policyDiagErr, validationErr)
 	}
 	tlsConfig.ClientCertificateValidation = validation
 
 	if !subjectAltNamesHaveCA(tlsConfig) {
 		// A failed CA lookup is the cause, so report it as the unresolved ref it is.
-		if validationErr != nil {
-			return nil, errors.Join(certErr, validationErr)
+		if err := errors.Join(policyDiagErr, validationErr); err != nil {
+			return nil, errors.Join(certErr, err)
 		}
 		return nil, sslutils.ErrVerifySubjectAltNamesRequiresCA
 	}
 
-	return tlsConfig, errors.Join(certErr, validationErr)
+	return tlsConfig, errors.Join(certErr, policyDiagErr, validationErr)
 }
 
 // subjectAltNamesHaveCA reports whether tlsConfig either does not verify subject alt names or has a
@@ -1571,15 +1608,17 @@ func frontendCertSource(port gwv1.PortNumber, frontendTLSConfig *ir.FrontendTLSC
 // Each ref is held by its own ListenerPolicy. That is not always in the namespace of the listener's parent: a
 // policy in the global policy namespace can select a Gateway by label, and a Gateway-wide policy applies to
 // ListenerSet listeners in other namespaces.
-// Returns nil if no attached ListenerPolicy configures clientCertificateValidation.
-func listenerPolicyCertSource(attachedPolicies ir.AttachedPolicies) *clientCertSource {
+// Returns nil source if no valid attached ListenerPolicy (and no errored required ListenerPolicy) configures
+// clientCertificateValidation; any diagnostic errors from errored optional policies are returned separately so
+// callers can still fall back to lower-precedence sources (such as a Gateway-wide ListenerPolicy).
+func listenerPolicyCertSource(attachedPolicies ir.AttachedPolicies) (*clientCertSource, error) {
 	type refKey struct {
 		fromNamespace, group, kind, name, namespace string
 	}
 	seen := make(map[refKey]bool)
 	var refs []caCertRef
 	var require bool
-	var refErr error
+	var diagErr error
 	for _, polAtt := range attachedPolicies.Policies[wellknown.ListenerPolicyGVK.GroupKind()] {
 		listenerPol, ok := polAtt.PolicyIr.(*listenerpolicy.ListenerPolicyIR)
 		if !ok || listenerPol == nil || polAtt.PolicyRef == nil {
@@ -1593,11 +1632,11 @@ func listenerPolicyCertSource(attachedPolicies ir.AttachedPolicies) *clientCertS
 		}
 		if len(polAtt.Errors) > 0 {
 			policyErr := fmt.Errorf("ListenerPolicy %s/%s: %w", polAtt.PolicyRef.Namespace, polAtt.PolicyRef.Name, errors.Join(polAtt.Errors...))
-			refErr = errors.Join(refErr, policyErr)
+			diagErr = errors.Join(diagErr, policyErr)
 			if certVal.RequireClientCertificate {
 				// Fail closed: an invalid policy requiring client authentication must not be
 				// silently bypassed by dropping its validation requirement.
-				return &clientCertSource{name: "ListenerPolicy", require: true, refErr: refErr}
+				return &clientCertSource{name: "ListenerPolicy", require: true, refErr: diagErr}, nil
 			}
 			continue
 		}
@@ -1624,12 +1663,9 @@ func listenerPolicyCertSource(attachedPolicies ir.AttachedPolicies) *clientCertS
 		require = require || certVal.RequireClientCertificate
 	}
 	if len(refs) == 0 {
-		if refErr != nil {
-			return &clientCertSource{name: "ListenerPolicy", require: false, refErr: refErr}
-		}
-		return nil
+		return nil, diagErr
 	}
-	return &clientCertSource{name: "ListenerPolicy", refs: refs, require: require, refErr: refErr}
+	return &clientCertSource{name: "ListenerPolicy", refs: refs, require: require}, diagErr
 }
 
 // buildCaCertificateReference fetches and extracts a CA certificate from either a ConfigMap or Secret
