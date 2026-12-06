@@ -166,6 +166,44 @@ spec:
     httpSettings:
       serverName: no-routes
 ---
+# Invalid, like invalid-policy, but its listener has no routes and so no virtual host to replace:
+# the policy is still reported as invalid.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: invalid-no-routes-policy
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+    sectionName: no-routes
+  default:
+    httpSettings:
+      accessLog:
+      - openTelemetry:
+          grpcService:
+            backendRef:
+              name: missing-collector
+              port: 4317
+            logName: missing
+---
+# Targets the whole Gateway. A policy that targets a listener wins the fields both set on that
+# listener's port: the buffer limit on port 8080, and the server name on ports 8081 and 8083.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: gateway-wide-policy
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+  default:
+    perConnectionBufferLimitBytes: 1024
+    httpSettings:
+      serverName: gateway-wide
+---
 apiVersion: gateway.networking.k8s.io/v1
 kind: ListenerSet
 metadata:

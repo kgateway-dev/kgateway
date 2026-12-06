@@ -196,6 +196,30 @@ func notAppliedMessage(notApplied map[string][]string) string {
 	return "Not applied: " + strings.Join(parts, "; ") + ". " + portScopedSettingsNotAppliedMsg
 }
 
+// reportInvalidListenerPolicies reports the ListenerPolicies in attached that have errors as not
+// accepted. They stay on the virtual hosts of the HTTP listener they target, which they replace
+// with a 500 response, and are reported there; a listener without virtual hosts, such as one
+// without routes, would leave them without a status.
+func reportInvalidListenerPolicies(reporter reports.Reporter, ancestorRef gwv1.ParentReference, attached ir.AttachedPolicies) {
+	for _, pol := range attached.Policies[listenerPolicyGK] {
+		if pol.PolicyRef == nil || len(pol.Errors) == 0 {
+			continue
+		}
+		reporter.Policy(reports.PolicyKey{
+			Group:     pol.PolicyRef.Group,
+			Kind:      pol.PolicyRef.Kind,
+			Namespace: pol.PolicyRef.Namespace,
+			Name:      pol.PolicyRef.Name,
+		}, pol.Generation).AncestorRef(ancestorRef).SetCondition(reports.PolicyCondition{
+			Type:               string(shared.PolicyConditionAccepted),
+			Status:             metav1.ConditionFalse,
+			Reason:             string(shared.PolicyReasonInvalid),
+			Message:            pol.FormatErrors(),
+			ObservedGeneration: pol.Generation,
+		})
+	}
+}
+
 // portScopedListenerPolicies returns the valid ListenerPolicies in attached that have port-scoped
 // settings for a listener on port. They are the policies of a TCP listener that configure the
 // Envoy listener; the others only configure its filter chain.

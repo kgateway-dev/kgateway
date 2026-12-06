@@ -272,3 +272,24 @@ func TestPortScopedListenerPolicies(t *testing.T) {
 		"only valid policies with port-scoped settings configure the Envoy listener")
 	assert.Empty(t, portScopedListenerPolicies(attachedListenerPolicies(), 8000).Policies)
 }
+
+func TestReportInvalidListenerPolicies(t *testing.T) {
+	ancestor := gwv1.ParentReference{Name: "gw"}
+	rm := reports.NewReportMap()
+	reportInvalidListenerPolicies(reports.NewReporter(&rm), ancestor, attachedListenerPolicies(
+		listenerPolicyAtt("valid", "a", createdAt(100)),
+		listenerPolicyAtt("invalid", "a", createdAt(200), errors.New("broken")),
+	))
+
+	assert.Nil(t, rm.PolicyReport(sdkreporter.PolicyKey{Group: listenerPolicyGK.Group, Kind: listenerPolicyGK.Kind, Namespace: "default", Name: "valid"}),
+		"a valid policy is reported where it is applied")
+	pr := rm.PolicyReport(sdkreporter.PolicyKey{Group: listenerPolicyGK.Group, Kind: listenerPolicyGK.Kind, Namespace: "default", Name: "invalid"})
+	require.NotNil(t, pr)
+	report, ok := pr.AncestorRef(ancestor).(*reports.AncestorRefReport)
+	require.True(t, ok)
+	cond := meta.FindStatusCondition(report.Conditions, string(shared.PolicyConditionAccepted))
+	require.NotNil(t, cond)
+	assert.Equal(t, metav1.ConditionFalse, cond.Status)
+	assert.Equal(t, string(shared.PolicyReasonInvalid), cond.Reason)
+	assert.Equal(t, "broken", cond.Message)
+}

@@ -542,6 +542,7 @@ func (ml *MergedListener) TranslateListener(
 		ml.httpFilterChain.reportSharedPolicies(reporter, ml.listener.PolicyAncestorRef, attachedPolicies.Policies[listenerPolicyGK])
 		for _, parent := range ml.httpFilterChain.parents {
 			ml.portScoped.addPortOwner(parent.attachedPolicies, ml.listener.PolicyAncestorRef, bindPort, portScopedPolicy.AppliesToHTTPFilterChain)
+			reportInvalidListenerPolicies(reporter, ml.listener.PolicyAncestorRef, parent.attachedPolicies)
 		}
 	}
 
