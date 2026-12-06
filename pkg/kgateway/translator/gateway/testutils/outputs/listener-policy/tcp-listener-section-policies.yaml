@@ -153,6 +153,29 @@ Statuses:
         - group: gateway.networking.k8s.io
           kind: TCPRoute
   policies:
+    ListenerPolicy/default/buffer-limit-only:
+      ancestors:
+      - ancestorRef:
+          group: gateway.networking.k8s.io
+          kind: Gateway
+          name: example-gateway
+          namespace: default
+        conditions:
+        - lastTransitionTime: null
+          message: 'Not applied: perConnectionBufferLimitBytes on listener tcp. A
+            policy that targets a listener by sectionName only configures that listener''s
+            filter chain. Port-wide settings do not belong to one listener, and the
+            HTTP listeners on a port share one filter chain. Set these in a policy
+            that targets the Gateway, under default or perPort'
+          reason: Invalid
+          status: "False"
+          type: Accepted
+        - lastTransitionTime: null
+          message: ""
+          reason: Pending
+          status: "False"
+          type: Attached
+        controllerName: kgateway.dev/kgateway
     ListenerPolicy/default/gateway-wide-access-log:
       ancestors:
       - ancestorRef:
@@ -169,6 +192,29 @@ Statuses:
         - lastTransitionTime: null
           message: Overridden due to conflict with higher priority policy in target(s)
           reason: Overridden
+          status: "False"
+          type: Attached
+        controllerName: kgateway.dev/kgateway
+    ListenerPolicy/default/per-port-buffer-limit-only:
+      ancestors:
+      - ancestorRef:
+          group: gateway.networking.k8s.io
+          kind: Gateway
+          name: example-gateway
+          namespace: default
+        conditions:
+        - lastTransitionTime: null
+          message: 'Not applied: perConnectionBufferLimitBytes on listener tcp-2.
+            A policy that targets a listener by sectionName only configures that listener''s
+            filter chain. Port-wide settings do not belong to one listener, and the
+            HTTP listeners on a port share one filter chain. Set these in a policy
+            that targets the Gateway, under default or perPort'
+          reason: Invalid
+          status: "False"
+          type: Accepted
+        - lastTransitionTime: null
+          message: ""
+          reason: Pending
           status: "False"
           type: Attached
         controllerName: kgateway.dev/kgateway

@@ -1,0 +1,145 @@
+# ListenerPolicies that target plain HTTP listeners by sectionName.
+#
+# The HTTP listeners on a port share one Envoy filter chain and connection manager, so a policy
+# cannot configure one of them. It is not applied, and its status says so and points to a policy
+# that targets the Gateway.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: example-gateway
+spec:
+  gatewayClassName: kgateway
+  listeners:
+  # Share port 8080.
+  - name: http-a
+    protocol: HTTP
+    port: 8080
+    hostname: a.example.com
+  - name: http-b
+    protocol: HTTP
+    port: 8080
+    hostname: b.example.com
+  # Has no routes.
+  - name: no-routes
+    protocol: HTTP
+    port: 8083
+---
+# Not applied: it is reported as invalid and is not attached.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: http-a-policy
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+    sectionName: http-a
+  default:
+    perConnectionBufferLimitBytes: 1024
+    httpSettings:
+      serverName: http-a
+      healthCheck:
+        path: /health
+---
+# The supported way to configure the HTTP listeners of port 8080: its server name and buffer limit
+# are applied.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: gateway-per-port
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+  perPort:
+  - port: 8080
+    listener:
+      perConnectionBufferLimitBytes: 4096
+      httpSettings:
+        serverName: port-8080
+---
+# Invalid: its access log service does not exist. As before, it replaces the listener it targets
+# with a 500 response, and only that one.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: invalid-policy
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+    sectionName: http-b
+  default:
+    httpSettings:
+      accessLog:
+      - openTelemetry:
+          grpcService:
+            backendRef:
+              name: missing-collector
+              port: 4317
+            logName: missing
+---
+# Invalid like invalid-policy, but its listener has no routes and so no virtual host to replace:
+# the policy is still reported as invalid.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: invalid-no-routes-policy
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+    sectionName: no-routes
+  default:
+    httpSettings:
+      accessLog:
+      - openTelemetry:
+          grpcService:
+            backendRef:
+              name: missing-collector
+              port: 4317
+            logName: missing
+---
+# Other policies that target an HTTP listener still apply to its virtual hosts.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: http-a-traffic-policy
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+    sectionName: http-a
+  timeouts:
+    request: 5s
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: example-route
+spec:
+  parentRefs:
+  - name: example-gateway
+    sectionName: http-a
+  - name: example-gateway
+    sectionName: http-b
+  rules:
+  - backendRefs:
+    - name: example-svc
+      port: 80
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: example-svc
+spec:
+  selector:
+    app: example
+  ports:
+  - port: 80
+    protocol: TCP
