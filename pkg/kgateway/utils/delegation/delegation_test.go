@@ -669,6 +669,48 @@ func TestIsDelegatedRouteMatch(t *testing.T) {
 			expected: true,
 		},
 		{
+			name:     "child regex for the prefix or a path under it is delegated",
+			parent:   gwv1.HTTPRouteMatch{Path: pathMatch(gwv1.PathMatchPathPrefix, "/a")},
+			child:    gwv1.HTTPRouteMatch{Path: pathMatch(gwv1.PathMatchRegularExpression, `/a(/.*)?`)},
+			expected: true,
+		},
+		{
+			name:     "child regex alternating the prefix and a path under it is delegated",
+			parent:   gwv1.HTTPRouteMatch{Path: pathMatch(gwv1.PathMatchPathPrefix, "/a")},
+			child:    gwv1.HTTPRouteMatch{Path: pathMatch(gwv1.PathMatchRegularExpression, `/a|/a/.*`)},
+			expected: true,
+		},
+		{
+			name:     "child regex with an optional trailing slash is delegated",
+			parent:   gwv1.HTTPRouteMatch{Path: pathMatch(gwv1.PathMatchPathPrefix, "/a")},
+			child:    gwv1.HTTPRouteMatch{Path: pathMatch(gwv1.PathMatchRegularExpression, `/a/?`)},
+			expected: true,
+		},
+		{
+			name:     "child regex with an optional element under the prefix is delegated",
+			parent:   gwv1.HTTPRouteMatch{Path: pathMatch(gwv1.PathMatchPathPrefix, "/api")},
+			child:    gwv1.HTTPRouteMatch{Path: pathMatch(gwv1.PathMatchRegularExpression, `/api(/v1)?/.*`)},
+			expected: true,
+		},
+		{
+			name:     "child regex anchored at the prefix is delegated",
+			parent:   gwv1.HTTPRouteMatch{Path: pathMatch(gwv1.PathMatchPathPrefix, "/a")},
+			child:    gwv1.HTTPRouteMatch{Path: pathMatch(gwv1.PathMatchRegularExpression, `/a$`)},
+			expected: true,
+		},
+		{
+			name:     "child regex whose optional slash can be skipped is not delegated",
+			parent:   gwv1.HTTPRouteMatch{Path: pathMatch(gwv1.PathMatchPathPrefix, "/a")},
+			child:    gwv1.HTTPRouteMatch{Path: pathMatch(gwv1.PathMatchRegularExpression, `/a/?b`)},
+			expected: false,
+		},
+		{
+			name:     "child regex whose optional group can extend the element is not delegated",
+			parent:   gwv1.HTTPRouteMatch{Path: pathMatch(gwv1.PathMatchPathPrefix, "/a")},
+			child:    gwv1.HTTPRouteMatch{Path: pathMatch(gwv1.PathMatchRegularExpression, `/a(b|/c)?`)},
+			expected: false,
+		},
+		{
 			name:     "child regex with no leading literal is not delegated",
 			parent:   gwv1.HTTPRouteMatch{Path: pathMatch(gwv1.PathMatchPathPrefix, "/a")},
 			child:    gwv1.HTTPRouteMatch{Path: pathMatch(gwv1.PathMatchRegularExpression, ".*")},
