@@ -73,6 +73,14 @@ spec:
       mode: Terminate
       certificateRefs:
       - name: server-cert-b
+  - name: tls-terminate
+    protocol: TLS
+    port: 9446
+    hostname: terminate.example.com
+    tls:
+      mode: Terminate
+      certificateRefs:
+      - name: server-cert-a
   # Does not terminate TLS.
   - name: tls-passthrough
     protocol: TLS
@@ -220,6 +228,27 @@ spec:
   default:
     proxyProtocol: {}
 ---
+# A TLS listener that terminates TLS applies the client certificate validation, so the policy is
+# attached to it although proxyProtocol is not applied.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: tls-terminate-mtls-and-port
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+    sectionName: tls-terminate
+  default:
+    proxyProtocol: {}
+    clientCertificateValidation:
+      mode: Require
+      caCertificateRefs:
+      - name: tenant-a-ca-cert
+        kind: Secret
+        group: ""
+---
 # Client certificate validation needs a listener that terminates TLS, so this policy has nothing
 # for a passthrough listener: it is reported as invalid, and not as partially valid.
 apiVersion: gateway.kgateway.dev/v1alpha1
@@ -338,6 +367,21 @@ spec:
     sectionName: tls-passthrough
   hostnames:
   - "passthrough.example.com"
+  rules:
+  - backendRefs:
+    - name: example-tls-svc
+      port: 443
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: TLSRoute
+metadata:
+  name: terminate-route
+spec:
+  parentRefs:
+  - name: example-gateway
+    sectionName: tls-terminate
+  hostnames:
+  - "terminate.example.com"
   rules:
   - backendRefs:
     - name: example-tls-svc
