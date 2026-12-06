@@ -27,6 +27,14 @@ func (r *PolicyReport) AncestorRef(ref gwv1.ParentReference) reporter.AncestorRe
 }
 
 func (prr *AncestorRefReport) SetCondition(c reporter.PolicyCondition) {
+	// Each point of the translation that applies a policy reports it as accepted. A report that
+	// some of its settings have no effect says more than those do, so they do not replace it.
+	if c.Type == string(shared.PolicyConditionAccepted) && c.Reason == string(shared.PolicyReasonValid) {
+		existing := meta.FindStatusCondition(prr.Conditions, c.Type)
+		if existing != nil && existing.Reason == string(shared.PolicyReasonPartiallyValid) {
+			return
+		}
+	}
 	condition := metav1.Condition{
 		Type:               c.Type,
 		Status:             c.Status,

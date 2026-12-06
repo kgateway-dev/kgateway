@@ -137,6 +137,46 @@ func (d *ListenerPolicyIR) GetClientCertificateValidation() *ir.ClientCertificat
 	return d.defaultPolicy.clientCertificateValidation
 }
 
+// PortScopedSettings returns the names of the settings the policy has, for a listener on port, that
+// Envoy applies to a whole port: proxyProtocol, tcpKeepalive and perConnectionBufferLimitBytes.
+func (d *ListenerPolicyIR) PortScopedSettings(port uint32) []string {
+	if d == nil {
+		return nil
+	}
+	cfg := d.forPort(port)
+	var names []string
+	if cfg.proxyProtocol != nil {
+		names = append(names, "proxyProtocol")
+	}
+	if cfg.tcpKeepalive != nil {
+		names = append(names, "tcpKeepalive")
+	}
+	if cfg.perConnectionBufferLimitBytes != nil {
+		names = append(names, "perConnectionBufferLimitBytes")
+	}
+	return names
+}
+
+// HasFilterChainScoped reports whether the policy has, for a listener on port, any setting other
+// than those PortScopedSettings names: the settings that apply to a filter chain.
+func (d *ListenerPolicyIR) HasFilterChainScoped(port uint32) bool {
+	if d == nil {
+		return false
+	}
+	cfg := d.forPort(port)
+	return cfg.http != nil || cfg.tcp != nil || cfg.transportSocketConnectTimeout != nil ||
+		d.defaultPolicy.clientCertificateValidation != nil
+}
+
+// forPort returns the configuration that applies to a listener on port: the policy's entry for
+// the port if it has one, which replaces the default, and the default otherwise.
+func (d *ListenerPolicyIR) forPort(port uint32) listenerPolicy {
+	if pol, ok := d.perPortPolicy[port]; ok {
+		return pol
+	}
+	return d.defaultPolicy
+}
+
 // clone returns a copy of d that can be merged into without changing d. Merging assigns
 // fields, except for httpSettings, whose fields are merged into the struct in place.
 func (d listenerPolicy) clone() listenerPolicy {
@@ -298,10 +338,7 @@ func (p *listenerPolicyPluginGwPass) getPolicy(policy ir.PolicyIR, port uint32) 
 		return listenerPolicy{}
 	}
 
-	if perPortCfg, found := pol.perPortPolicy[port]; found {
-		return perPortCfg
-	}
-	return pol.defaultPolicy
+	return pol.forPort(port)
 }
 
 func (p *listenerPolicyPluginGwPass) ApplyListenerPlugin(

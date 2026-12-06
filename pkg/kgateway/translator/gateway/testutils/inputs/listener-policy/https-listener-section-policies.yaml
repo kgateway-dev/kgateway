@@ -1,7 +1,8 @@
 # ListenerPolicies that target HTTPS listeners by sectionName.
 #
 # Each HTTPS listener has its own Envoy filter chain and connection manager, so a policy that
-# targets one of them configures only that one, although they share a port.
+# targets one of them configures only that one, although they share a port. For the same reason
+# it cannot set what Envoy configures per port.
 apiVersion: v1
 kind: Secret
 metadata:
@@ -62,6 +63,55 @@ spec:
         path: /health
       grpcStats:
         statsForAllMethods: true
+---
+# proxyProtocol configures the whole port, which https-a shares with https-b, so it is not applied:
+# the policy is reported as partially valid. Its serverName is applied to https-b.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: https-b-port-and-chain
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+    sectionName: https-b
+  default:
+    proxyProtocol: {}
+    httpSettings:
+      serverName: https-b
+---
+# Sets nothing but port-wide settings, so nothing of it is applied: it is reported as partially
+# valid and is not attached.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: https-b-port-only
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+    sectionName: https-b
+  default:
+    perConnectionBufferLimitBytes: 4096
+    tcpKeepalive:
+      keepAliveProbes: 3
+---
+# The same settings in a policy that targets the Gateway are applied to the port.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: gateway-per-port
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+  perPort:
+  - port: 8443
+    listener:
+      perConnectionBufferLimitBytes: 8192
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute

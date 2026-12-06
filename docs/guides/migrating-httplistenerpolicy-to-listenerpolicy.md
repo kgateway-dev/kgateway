@@ -237,6 +237,13 @@ policy wins, and between policies created in the same second, the one whose name
 sort first. Each `HTTPS` listener has its own filter chain, so a policy that targets it stays
 with it.
 
+`proxyProtocol`, `tcpKeepalive` and `perConnectionBufferLimitBytes` configure the Envoy listener,
+which serves the whole port. A policy that targets an `HTTPS`, `TLS` or `TCP` listener by
+`sectionName` applies to that listener only, so it does not apply these settings: its `Accepted`
+condition has the reason `PartiallyValid` and names them. Set them in a policy that targets the
+Gateway, under `perPort` to limit them to one port. A policy that targets an `HTTP` listener does
+apply them, because it applies to the whole port.
+
 ## Behaviour differences to check
 
 Config translation is unchanged — the same input produces the same Envoy `HttpConnectionManager`.

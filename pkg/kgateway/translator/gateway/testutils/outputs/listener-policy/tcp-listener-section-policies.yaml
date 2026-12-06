@@ -153,6 +153,28 @@ Statuses:
         - group: gateway.networking.k8s.io
           kind: TCPRoute
   policies:
+    ListenerPolicy/default/buffer-limit-only:
+      ancestors:
+      - ancestorRef:
+          group: gateway.networking.k8s.io
+          kind: Gateway
+          name: example-gateway
+          namespace: default
+        conditions:
+        - lastTransitionTime: null
+          message: 'perConnectionBufferLimitBytes not applied: such settings configure
+            a whole port, and a policy that targets an HTTPS, TLS or TCP listener
+            by sectionName applies to that listener only. Set them in a policy that
+            targets the Gateway, under perPort to limit them to one port'
+          reason: PartiallyValid
+          status: "True"
+          type: Accepted
+        - lastTransitionTime: null
+          message: ""
+          reason: Pending
+          status: "False"
+          type: Attached
+        controllerName: kgateway.dev/kgateway
     ListenerPolicy/default/gateway-wide-access-log:
       ancestors:
       - ancestorRef:
@@ -169,6 +191,28 @@ Statuses:
         - lastTransitionTime: null
           message: Overridden due to conflict with higher priority policy in target(s)
           reason: Overridden
+          status: "False"
+          type: Attached
+        controllerName: kgateway.dev/kgateway
+    ListenerPolicy/default/per-port-buffer-limit-only:
+      ancestors:
+      - ancestorRef:
+          group: gateway.networking.k8s.io
+          kind: Gateway
+          name: example-gateway
+          namespace: default
+        conditions:
+        - lastTransitionTime: null
+          message: 'perConnectionBufferLimitBytes not applied: such settings configure
+            a whole port, and a policy that targets an HTTPS, TLS or TCP listener
+            by sectionName applies to that listener only. Set them in a policy that
+            targets the Gateway, under perPort to limit them to one port'
+          reason: PartiallyValid
+          status: "True"
+          type: Accepted
+        - lastTransitionTime: null
+          message: ""
+          reason: Pending
           status: "False"
           type: Attached
         controllerName: kgateway.dev/kgateway

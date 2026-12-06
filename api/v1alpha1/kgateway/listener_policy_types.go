@@ -49,6 +49,11 @@ type ListenerPolicySpec struct {
 	// listeners on a port share one Envoy filter chain and HTTP connection manager, so a policy
 	// that targets one of them applies to all of them, including those of ListenerSets. The
 	// policy's status says so when it applies to listeners it does not target.
+	//
+	// A policy that targets an HTTPS, TLS or TCP listener applies to that listener only. It cannot
+	// set proxyProtocol, tcpKeepalive or perConnectionBufferLimitBytes, which configure a whole
+	// port: they are not applied, and the policy's status says so. Set them in a policy that
+	// targets the Gateway, under perPort to limit them to one port.
 	// +optional
 	//
 	// +kubebuilder:validation:MinItems=1
@@ -103,11 +108,15 @@ type ListenerConfig struct {
 	// allowRequestsWithoutProxyProtocol to true, which allows the listener to
 	// also accept connections without the PROXY protocol header.
 	// This is commonly used when kgateway is behind a load balancer that preserves client IP information.
+	// It configures a whole port: a policy that targets a listener by sectionName applies it only for
+	// an HTTP listener. For other protocols, set it in a policy that targets the Gateway.
 	// See here for more information: https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/filters/listener/proxy_protocol/v3/proxy_protocol.proto
 	// +optional
 	ProxyProtocol *ProxyProtocolConfig `json:"proxyProtocol,omitempty"`
 
 	// TCPKeepalive configures OS-level TCP keepalive checks for downstream client connections accepted by this listener.
+	// It configures a whole port: a policy that targets a listener by sectionName applies it only for
+	// an HTTP listener. For other protocols, set it in a policy that targets the Gateway.
 	// +optional
 	TCPKeepalive *TCPKeepalive `json:"tcpKeepalive,omitempty"`
 
@@ -116,6 +125,8 @@ type ListenerConfig struct {
 	// When using Envoy as an edge proxy, configuring the listener buffer limit is important to guard against
 	// potential attacks or misconfigured downstreams that could hog the proxy's resources.
 	// If unspecified, an implementation-defined default is applied (1MiB).
+	// It configures a whole port: a policy that targets a listener by sectionName applies it only for
+	// an HTTP listener. For other protocols, set it in a policy that targets the Gateway.
 	// See here for more information: https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/listener/v3/listener.proto#envoy-v3-api-field-config-listener-v3-listener-per-connection-buffer-limit-bytes
 	// +optional
 	// +kubebuilder:validation:Minimum=0

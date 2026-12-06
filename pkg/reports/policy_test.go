@@ -553,3 +553,38 @@ func TestAddAttachmentConditionSharedPort(t *testing.T) {
 			"a policy only marked as applying to a shared port must keep its pending Attached condition")
 	})
 }
+
+func TestSetConditionKeepsPartiallyValid(t *testing.T) {
+	accepted := func(reason shared.PolicyConditionReason, status metav1.ConditionStatus, message string) reporter.PolicyCondition {
+		return reporter.PolicyCondition{
+			Type:    string(shared.PolicyConditionAccepted),
+			Status:  status,
+			Reason:  string(reason),
+			Message: message,
+		}
+	}
+	valid := accepted(shared.PolicyReasonValid, metav1.ConditionTrue, reporter.PolicyAcceptedMsg)
+	partiallyValid := accepted(shared.PolicyReasonPartiallyValid, metav1.ConditionTrue, "some settings have no effect")
+	invalid := accepted(shared.PolicyReasonInvalid, metav1.ConditionFalse, "broken")
+
+	tests := []struct {
+		name       string
+		conditions []reporter.PolicyCondition
+		wantReason shared.PolicyConditionReason
+	}{
+		{"valid after partially valid", []reporter.PolicyCondition{partiallyValid, valid}, shared.PolicyReasonPartiallyValid},
+		{"partially valid after valid", []reporter.PolicyCondition{valid, partiallyValid}, shared.PolicyReasonPartiallyValid},
+		{"invalid after partially valid", []reporter.PolicyCondition{partiallyValid, invalid}, shared.PolicyReasonInvalid},
+		{"valid after invalid", []reporter.PolicyCondition{invalid, valid}, shared.PolicyReasonValid},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			report := &AncestorRefReport{}
+			for _, c := range tt.conditions {
+				report.SetCondition(c)
+			}
+			require.Len(t, report.Conditions, 1)
+			assert.Equal(t, string(tt.wantReason), report.Conditions[0].Reason)
+		})
+	}
+}
