@@ -286,6 +286,11 @@ func TestAppliesToTcpFilterChain(t *testing.T) {
 			want:   true,
 		},
 		{
+			name:   "clientCertificateValidation",
+			policy: &ListenerPolicyIR{defaultPolicy: listenerPolicy{clientCertificateValidation: &ir.ClientCertificateValidationIR{}}},
+			want:   true,
+		},
+		{
 			name:   "perConnectionBufferLimitBytes only",
 			policy: &ListenerPolicyIR{defaultPolicy: listenerPolicy{perConnectionBufferLimitBytes: new(uint32(4096))}},
 			want:   false,

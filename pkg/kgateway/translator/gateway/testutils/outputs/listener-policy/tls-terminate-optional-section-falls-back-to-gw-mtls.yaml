@@ -128,9 +128,8 @@ Statuses:
           namespace: default
         conditions:
         - lastTransitionTime: null
-          message: proxyProtocol cannot be set on a ListenerPolicy targeting a listener
-            by sectionName; target the Gateway without sectionName (using default
-            or perPort) instead
+          message: 'tcpSettings.accessLog[0]: filter.statusCodeFilter is not supported
+            for TCP access logs'
           reason: Invalid
           status: "False"
           type: Accepted

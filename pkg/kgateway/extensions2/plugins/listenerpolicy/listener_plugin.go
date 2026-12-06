@@ -198,15 +198,20 @@ type listenerPolicyPluginGwPass struct {
 
 var _ ir.ProxyTranslationPass = &listenerPolicyPluginGwPass{}
 
-// ValidateSectionNameScope returns an error if the policy configures any port-wide Envoy
-// listener fields (proxyProtocol, tcpKeepalive, perConnectionBufferLimitBytes) in default
-// or perPort, which cannot be scoped to an individual listener via sectionName.
-func (d *ListenerPolicyIR) ValidateSectionNameScope() error {
+// ScopeForSection strips port-wide Envoy listener fields (proxyProtocol, tcpKeepalive,
+// perConnectionBufferLimitBytes) from a copy of the ListenerPolicyIR for a sectionName
+// attachment. It returns:
+//   - scoped: the section-scoped policy IR (d itself when no port-wide fields were set,
+//     a shallow copy with port-wide fields cleared when filter-chain fields remain, or nil
+//     when only port-wide fields were set);
+//   - hasRemaining: whether any filter-chain-scoped fields remain after stripping;
+//   - err: an error naming the stripped port-wide fields, or nil if none were set.
+func (d *ListenerPolicyIR) ScopeForSection() (scoped *ListenerPolicyIR, hasRemaining bool, err error) {
 	if d == nil {
-		return nil
+		return nil, false, nil
 	}
 	var hasProxyProtocol, hasTCPKeepalive, hasBufferLimit bool
-	check := func(p listenerPolicy) {
+	inspect := func(p listenerPolicy) {
 		if p.proxyProtocol != nil {
 			hasProxyProtocol = true
 		}
@@ -216,10 +221,16 @@ func (d *ListenerPolicyIR) ValidateSectionNameScope() error {
 		if p.perConnectionBufferLimitBytes != nil {
 			hasBufferLimit = true
 		}
+		if p.transportSocketConnectTimeout != nil ||
+			p.clientCertificateValidation != nil ||
+			p.http != nil ||
+			p.tcp != nil {
+			hasRemaining = true
+		}
 	}
-	check(d.defaultPolicy)
+	inspect(d.defaultPolicy)
 	for _, p := range d.perPortPolicy {
-		check(p)
+		inspect(p)
 	}
 	var fields []string
 	if hasProxyProtocol {
@@ -232,9 +243,30 @@ func (d *ListenerPolicyIR) ValidateSectionNameScope() error {
 		fields = append(fields, "perConnectionBufferLimitBytes")
 	}
 	if len(fields) == 0 {
-		return nil
+		return d, hasRemaining, nil
 	}
-	return fmt.Errorf("%s cannot be set on a ListenerPolicy targeting a listener by sectionName; target the Gateway without sectionName (using default or perPort) instead", strings.Join(fields, ", "))
+	err = fmt.Errorf("%s cannot be set on a ListenerPolicy targeting a listener by sectionName; target the Gateway without sectionName (using default or perPort) instead", strings.Join(fields, ", "))
+	if !hasRemaining {
+		return nil, false, err
+	}
+
+	stripPortWide := func(p listenerPolicy) listenerPolicy {
+		p.proxyProtocol = nil
+		p.tcpKeepalive = nil
+		p.perConnectionBufferLimitBytes = nil
+		return p
+	}
+	cloned := &ListenerPolicyIR{
+		ct:            d.ct,
+		defaultPolicy: stripPortWide(d.defaultPolicy),
+	}
+	if len(d.perPortPolicy) > 0 {
+		cloned.perPortPolicy = make(map[uint32]listenerPolicy, len(d.perPortPolicy))
+		for port, p := range d.perPortPolicy {
+			cloned.perPortPolicy[port] = stripPortWide(p)
+		}
+	}
+	return cloned, true, err
 }
 
 func newListenerPolicyIR(

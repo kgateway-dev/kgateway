@@ -3850,7 +3850,7 @@ func TestBasic(t *testing.T) {
 		})
 	})
 
-	t.Run("ListenerPolicy targeting HTTPS sectionName with mixed port-wide fields is rejected", func(t *testing.T) {
+	t.Run("ListenerPolicy targeting HTTPS sectionName with mixed port-wide fields strips port-wide fields and reports PartiallyValid", func(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"listener-policy/https-section-name-mixed-port-wide-invalid.yaml"},
 			outputFile: "listener-policy/https-section-name-mixed-port-wide-invalid.yaml",
@@ -3861,7 +3861,7 @@ func TestBasic(t *testing.T) {
 		})
 	})
 
-	t.Run("ListenerPolicy targeting TLS Terminate sectionName with port-wide field is rejected without applying", func(t *testing.T) {
+	t.Run("ListenerPolicy targeting TLS Terminate sectionName with mixed port-wide field preserves mTLS and reports PartiallyValid", func(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"listener-policy/tls-terminate-section-name-mtls-invalid.yaml"},
 			outputFile: "listener-policy/tls-terminate-section-name-mtls-invalid.yaml",

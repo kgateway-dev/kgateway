@@ -63,7 +63,15 @@ spec:
     name: example-gateway
     sectionName: tls-term
   default:
-    proxyProtocol: {}
+    tcpSettings:
+      accessLog:
+      - fileSink:
+          path: /dev/stdout
+          stringFormat: "%DOWNSTREAM_REMOTE_ADDRESS%\n"
+        filter:
+          statusCodeFilter:
+            op: GE
+            value: 400
     clientCertificateValidation:
       mode: Optional
       caCertificateRefs:

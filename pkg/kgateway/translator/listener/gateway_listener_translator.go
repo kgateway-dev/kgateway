@@ -118,10 +118,13 @@ func makePolicyAncestorKey(ref *ir.AttachedPolicyRef, ancestor gwv1.ParentRefere
 }
 
 // resolveListenerSectionPolicies resolves sectionName-targeted ListenerPolicy scope once per
-// listener attachment for both configuration and status. Scope-rejected attachments (plain HTTP
-// sectionName targets or sectionName targets setting port-wide fields) are stripped from
-// listener.AttachedPolicies so they never feed the HTTPS 500 path or TLS certificate selection,
-// and are returned for unified post-translation status reporting.
+// listener attachment for both configuration and status.
+//   - Plain HTTP listeners cannot be targeted by sectionName: the attachment is stripped and
+//     recorded for status reporting.
+//   - Non-HTTP listeners strip only port-wide fields (proxyProtocol, tcpKeepalive,
+//     perConnectionBufferLimitBytes): if filter-chain-scoped fields remain, the stripped copy
+//     keeps applying and the dropped fields are recorded so status reports PartiallyValid; if
+//     only port-wide fields were set, the attachment is stripped completely.
 func resolveListenerSectionPolicies(parentGw ir.Gateway, listeners []ir.Listener) ([]ir.Listener, [][]ir.RejectedSectionPolicy) {
 	gk := wellknown.ListenerPolicyGVK.GroupKind()
 	appliedOnAncestor := make(map[policyAncestorKey]bool)
@@ -155,9 +158,11 @@ func resolveListenerSectionPolicies(parentGw ir.Gateway, listeners []ir.Listener
 
 		var kept []ir.PolicyAtt
 		var rejected []ir.RejectedSectionPolicy
+		modified := false
 		for _, pol := range pols {
 			if len(pol.Errors) > 0 {
 				if listener.Protocol == gwv1.HTTPProtocolType {
+					modified = true
 					if pol.PolicyRef != nil {
 						rejected = append(rejected, ir.RejectedSectionPolicy{
 							PolicyRef:   pol.PolicyRef,
@@ -172,31 +177,46 @@ func resolveListenerSectionPolicies(parentGw ir.Gateway, listeners []ir.Listener
 				continue
 			}
 
-			if listenerPol, ok := pol.PolicyIr.(*listenerpolicy.ListenerPolicyIR); ok && listenerPol != nil {
-				if err := listenerPol.ValidateSectionNameScope(); err != nil {
-					if pol.PolicyRef != nil {
+			listenerPol, _ := pol.PolicyIr.(*listenerpolicy.ListenerPolicyIR)
+			scoped, hasRemaining, scopeErr := listenerPol.ScopeForSection()
+
+			if listener.Protocol == gwv1.HTTPProtocolType {
+				modified = true
+				if pol.PolicyRef != nil {
+					if scopeErr != nil {
 						rejected = append(rejected, ir.RejectedSectionPolicy{
 							PolicyRef:   pol.PolicyRef,
 							Generation:  pol.Generation,
 							AncestorRef: listener.PolicyAncestorRef,
-							Message:     err.Error(),
+							Message:     scopeErr.Error(),
+						})
+					} else {
+						rejected = append(rejected, ir.RejectedSectionPolicy{
+							PolicyRef:            pol.PolicyRef,
+							Generation:           pol.Generation,
+							AncestorRef:          listener.PolicyAncestorRef,
+							Message:              HttpSectionNameListenerPolicyUnsupportedMessage,
+							ProtocolInapplicable: true,
 						})
 					}
-					continue
-				}
-			}
-
-			if listener.Protocol == gwv1.HTTPProtocolType {
-				if pol.PolicyRef != nil {
-					rejected = append(rejected, ir.RejectedSectionPolicy{
-						PolicyRef:            pol.PolicyRef,
-						Generation:           pol.Generation,
-						AncestorRef:          listener.PolicyAncestorRef,
-						Message:              HttpSectionNameListenerPolicyUnsupportedMessage,
-						ProtocolInapplicable: true,
-					})
 				}
 				continue
+			}
+
+			if scopeErr != nil {
+				modified = true
+				if pol.PolicyRef != nil {
+					rejected = append(rejected, ir.RejectedSectionPolicy{
+						PolicyRef:   pol.PolicyRef,
+						Generation:  pol.Generation,
+						AncestorRef: listener.PolicyAncestorRef,
+						Message:     scopeErr.Error(),
+					})
+				}
+				if !hasRemaining {
+					continue
+				}
+				pol.PolicyIr = scoped
 			}
 
 			kept = append(kept, pol)
@@ -205,7 +225,7 @@ func resolveListenerSectionPolicies(parentGw ir.Gateway, listeners []ir.Listener
 			}
 		}
 
-		if len(rejected) > 0 {
+		if modified {
 			policies := maps.Clone(listener.AttachedPolicies.Policies)
 			if len(kept) == 0 {
 				delete(policies, gk)

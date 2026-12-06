@@ -141,11 +141,12 @@ func validateTcpAccessLogFilter(f kgateway.FilterType) error {
 }
 
 // AppliesToTcpFilterChain reports whether a ListenerPolicy targeting a TCP or TLS Gateway listener
-// has an effect on its filter chains. Only tcpSettings and transportSocketConnectTimeout are
-// applied per filter chain; the listener-level fields only apply to gateway-wide policies.
+// has an effect on its filter chains. Only tcpSettings, transportSocketConnectTimeout, and
+// clientCertificateValidation are applied per filter chain; listener-level fields only apply to
+// gateway-wide policies.
 func (p *listenerPolicyPluginGwPass) AppliesToTcpFilterChain(policy ir.PolicyIR, listenerPort uint32) bool {
 	cfg := p.getPolicy(policy, listenerPort)
-	return cfg.tcp != nil || cfg.transportSocketConnectTimeout != nil
+	return cfg.tcp != nil || cfg.transportSocketConnectTimeout != nil || cfg.clientCertificateValidation != nil
 }
 
 var _ ir.TcpFilterChainPolicyPass = &listenerPolicyPluginGwPass{}

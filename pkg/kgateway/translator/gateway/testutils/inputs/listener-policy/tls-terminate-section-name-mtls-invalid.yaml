@@ -32,8 +32,8 @@ spec:
       - name: server-cert
 ---
 # A sectionName policy setting port-wide proxyProtocol alongside clientCertificateValidation
-# is rejected by section scope uniformly with HTTP, HTTPS, and TCP: it is not applied and
-# reports Accepted=False (Invalid) without breaking the listener's ResolvedRefs.
+# strips only proxyProtocol, keeps enforcing clientCertificateValidation on the terminating
+# TLS filter chain, and reports Accepted=True (PartiallyValid) alongside Attached=True.
 apiVersion: gateway.kgateway.dev/v1alpha1
 kind: ListenerPolicy
 metadata:
