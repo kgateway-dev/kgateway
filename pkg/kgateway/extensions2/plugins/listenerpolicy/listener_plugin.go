@@ -157,15 +157,51 @@ func (d *ListenerPolicyIR) PortScopedSettings(port uint32) []string {
 	return names
 }
 
-// HasFilterChainScoped reports whether the policy has, for a listener on port, any setting other
-// than those PortScopedSettings names: the settings that apply to a filter chain.
-func (d *ListenerPolicyIR) HasFilterChainScoped(port uint32) bool {
+// WithoutPortScoped returns the policy without the settings PortScopedSettings names. The filter
+// chain of a listener that shares its port takes this part of the policy: its port-scoped settings
+// are not applied, so they must not take part in the chain's merge with other policies either.
+func (d *ListenerPolicyIR) WithoutPortScoped() ir.PolicyIR {
+	if d == nil {
+		return d
+	}
+	out := &ListenerPolicyIR{
+		ct:            d.ct,
+		defaultPolicy: d.defaultPolicy.withoutPortScoped(),
+	}
+	if d.perPortPolicy != nil {
+		out.perPortPolicy = make(map[uint32]listenerPolicy, len(d.perPortPolicy))
+		for port, pol := range d.perPortPolicy {
+			out.perPortPolicy[port] = pol.withoutPortScoped()
+		}
+	}
+	return out
+}
+
+// AppliesToHTTPFilterChain reports whether the policy has, for a listener on port, any setting
+// that configures an HTTP filter chain.
+func (d *ListenerPolicyIR) AppliesToHTTPFilterChain(port uint32) bool {
 	if d == nil {
 		return false
 	}
 	cfg := d.forPort(port)
-	return cfg.http != nil || cfg.tcp != nil || cfg.transportSocketConnectTimeout != nil ||
-		d.defaultPolicy.clientCertificateValidation != nil
+	return cfg.http != nil || cfg.transportSocketConnectTimeout != nil || d.defaultPolicy.clientCertificateValidation != nil
+}
+
+// AppliesToTCPFilterChain reports whether the policy has, for a listener on port, any setting
+// that configures a TCP filter chain.
+func (d *ListenerPolicyIR) AppliesToTCPFilterChain(port uint32) bool {
+	if d == nil {
+		return false
+	}
+	cfg := d.forPort(port)
+	return cfg.tcp != nil || cfg.transportSocketConnectTimeout != nil
+}
+
+func (d listenerPolicy) withoutPortScoped() listenerPolicy {
+	d.proxyProtocol = nil
+	d.tcpKeepalive = nil
+	d.perConnectionBufferLimitBytes = nil
+	return d
 }
 
 // forPort returns the configuration that applies to a listener on port: the policy's entry for

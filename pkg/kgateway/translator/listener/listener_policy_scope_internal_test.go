@@ -19,24 +19,31 @@ import (
 	"github.com/kgateway-dev/kgateway/v2/pkg/reports"
 )
 
-// stubPolicyIR is a policy with the given port-scoped settings, and settings for a filter chain
-// if filterChain is set.
+// stubPolicyIR is a policy with the given port-scoped settings, and settings for an HTTP or a TCP
+// filter chain if http or tcp is set.
 type stubPolicyIR struct {
-	ct          time.Time
-	portScoped  []string
-	filterChain bool
+	ct         time.Time
+	portScoped []string
+	http, tcp  bool
 }
 
 func (s stubPolicyIR) CreationTime() time.Time { return s.ct }
 
 func (s stubPolicyIR) Equals(in any) bool {
 	other, ok := in.(stubPolicyIR)
-	return ok && s.ct.Equal(other.ct) && slices.Equal(s.portScoped, other.portScoped) && s.filterChain == other.filterChain
+	return ok && s.ct.Equal(other.ct) && slices.Equal(s.portScoped, other.portScoped) && s.http == other.http && s.tcp == other.tcp
 }
 
 func (s stubPolicyIR) PortScopedSettings(uint32) []string { return s.portScoped }
 
-func (s stubPolicyIR) HasFilterChainScoped(uint32) bool { return s.filterChain }
+func (s stubPolicyIR) WithoutPortScoped() ir.PolicyIR {
+	s.portScoped = nil
+	return s
+}
+
+func (s stubPolicyIR) AppliesToHTTPFilterChain(uint32) bool { return s.http }
+
+func (s stubPolicyIR) AppliesToTCPFilterChain(uint32) bool { return s.tcp }
 
 func listenerPolicyAtt(name, section string, policy stubPolicyIR, errs ...error) ir.PolicyAtt {
 	return ir.PolicyAtt{
@@ -54,7 +61,7 @@ func listenerPolicyAtt(name, section string, policy stubPolicyIR, errs ...error)
 }
 
 func createdAt(seconds int64) stubPolicyIR {
-	return stubPolicyIR{ct: time.Unix(seconds, 0), filterChain: true}
+	return stubPolicyIR{ct: time.Unix(seconds, 0), http: true}
 }
 
 func attachedListenerPolicies(pols ...ir.PolicyAtt) ir.AttachedPolicies {
@@ -120,19 +127,35 @@ func TestWithoutValidListenerPolicies(t *testing.T) {
 func TestPortScopedSettingsOfListenerPolicies(t *testing.T) {
 	const port = uint32(8443)
 	portOnly := stubPolicyIR{portScoped: []string{"proxyProtocol", "tcpKeepalive"}}
-	portAndChain := stubPolicyIR{portScoped: []string{"proxyProtocol"}, filterChain: true}
+	portAndChain := stubPolicyIR{portScoped: []string{"proxyProtocol"}, http: true}
+	portAndTCP := stubPolicyIR{portScoped: []string{"tcpKeepalive"}, tcp: true}
 	attached := attachedListenerPolicies(
 		listenerPolicyAtt("chain-only", "a", createdAt(100)),
 		listenerPolicyAtt("port-and-chain", "a", portAndChain),
+		listenerPolicyAtt("port-and-tcp", "a", portAndTCP),
 		listenerPolicyAtt("port-only", "a", portOnly),
 		listenerPolicyAtt("invalid-port-only", "a", portOnly, errors.New("broken")),
 	)
 
-	t.Run("policies with nothing for the filter chain are left out of it", func(t *testing.T) {
-		got := withoutPortScopedOnly(attached, port)
+	t.Run("the filter chain takes the policies without their port-scoped settings", func(t *testing.T) {
+		got := withoutPortScopedSettings(attached, port, portScopedPolicy.AppliesToHTTPFilterChain)
 		assert.Equal(t, []string{"chain-only", "port-and-chain", "invalid-port-only"}, policyNames(got),
-			"a policy with errors stays, to replace the listener")
-		assert.Len(t, attached.Policies[listenerPolicyGK], 4, "the input is not changed")
+			"policies with nothing for an HTTP filter chain are left out; one with errors stays, to replace the listener")
+		for _, pol := range got.Policies[listenerPolicyGK] {
+			if len(pol.Errors) > 0 {
+				continue
+			}
+			scoped, ok := pol.PolicyIr.(portScopedPolicy)
+			require.True(t, ok)
+			assert.Empty(t, scoped.PortScopedSettings(port), "policy %s keeps no port-scoped setting", pol.PolicyRef.Name)
+		}
+
+		got = withoutPortScopedSettings(attached, port, portScopedPolicy.AppliesToTCPFilterChain)
+		assert.Equal(t, []string{"chain-only", "port-and-tcp", "invalid-port-only"}, policyNames(got),
+			"for a TCP filter chain, the policy with tcpSettings stays instead")
+
+		assert.Len(t, attached.Policies[listenerPolicyGK], 5, "the input is not changed")
+		assert.Equal(t, portAndChain, attached.Policies[listenerPolicyGK][1].PolicyIr, "nor are its policies")
 	})
 
 	t.Run("their status names the settings that are not applied", func(t *testing.T) {
@@ -151,6 +174,7 @@ func TestPortScopedSettingsOfListenerPolicies(t *testing.T) {
 		}
 		for name, settings := range map[string]string{
 			"port-and-chain": "proxyProtocol not applied",
+			"port-and-tcp":   "tcpKeepalive not applied",
 			"port-only":      "proxyProtocol, tcpKeepalive not applied",
 		} {
 			cond := accepted(name)

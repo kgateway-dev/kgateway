@@ -110,8 +110,6 @@ Routes:
         - gateway.kgateway.dev/ListenerPolicy/default/gateway-wide
         perPortPolicy[9443].httpSettings.serverName:
         - gateway.kgateway.dev/ListenerPolicy/default/https-per-port-buffer-limit
-        perPortPolicy[9443].perConnectionBufferLimitBytes:
-        - gateway.kgateway.dev/ListenerPolicy/default/https-per-port-buffer-limit
         perPortPolicy[9443].transportSocketConnectTimeout:
         - gateway.kgateway.dev/ListenerPolicy/default/gateway-wide
   name: https

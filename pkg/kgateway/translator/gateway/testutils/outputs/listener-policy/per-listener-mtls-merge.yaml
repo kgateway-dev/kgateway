@@ -109,8 +109,6 @@ Routes:
         - gateway.kgateway.dev/ListenerPolicy/default/per-listener-mtls
         default.httpSettings.serverName:
         - gateway.kgateway.dev/ListenerPolicy/default/proxy-protocol
-        default.proxyProtocol:
-        - gateway.kgateway.dev/ListenerPolicy/default/proxy-protocol
   name: tenant-a-https
   virtualHosts:
   - domains:

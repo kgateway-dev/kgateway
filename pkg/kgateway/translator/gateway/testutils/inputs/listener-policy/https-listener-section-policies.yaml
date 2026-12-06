@@ -64,8 +64,10 @@ spec:
       grpcStats:
         statsForAllMethods: true
 ---
-# proxyProtocol configures the whole port, which https-a shares with https-b, so it is not applied:
-# the policy is reported as partially valid. Its serverName is applied to https-b.
+# proxyProtocol and the buffer limit configure the whole port, which https-a shares with https-b,
+# so they are not applied: the policy is reported as partially valid. Its serverName is applied to
+# https-b. Its buffer limit does not take part in the merge of the policies of https-b either:
+# gateway-per-port, whose buffer limit is applied, is not overridden by it.
 apiVersion: gateway.kgateway.dev/v1alpha1
 kind: ListenerPolicy
 metadata:
@@ -78,6 +80,7 @@ spec:
     sectionName: https-b
   default:
     proxyProtocol: {}
+    perConnectionBufferLimitBytes: 1024
     httpSettings:
       serverName: https-b
 ---

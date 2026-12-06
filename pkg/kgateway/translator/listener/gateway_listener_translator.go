@@ -746,7 +746,7 @@ func (tc *tcpFilterChain) translateTcpFilterChain(
 				TLS:             tlsConfig,
 			},
 			BackendRefs:      backends,
-			AttachedPolicies: tc.parents.listener.AttachedPolicies,
+			AttachedPolicies: tc.chainPolicies(),
 		}
 	case *ir.TlsRouteIR:
 		tRoute := r.Object.(*ir.TlsRouteIR)
@@ -820,11 +820,18 @@ func (tc *tcpFilterChain) translateTcpFilterChain(
 				TLS:             tlsConfig,
 			},
 			BackendRefs:      backends,
-			AttachedPolicies: tc.parents.listener.AttachedPolicies,
+			AttachedPolicies: tc.chainPolicies(),
 		}
 	default:
 		return nil
 	}
+}
+
+// chainPolicies returns the policies of the chain's listener that the filter chain takes.
+func (tc *tcpFilterChain) chainPolicies() ir.AttachedPolicies {
+	listener := tc.parents.listener
+	port := uint32(listener.Port) //nolint:gosec // G115: Gateway listener port is int32, always positive, safe to convert to uint32
+	return withoutPortScopedSettings(listener.AttachedPolicies, port, portScopedPolicy.AppliesToTCPFilterChain)
 }
 
 // acceptAttachedParentRefs sets the condition on each parentRef through which
@@ -1230,7 +1237,7 @@ func (hfc *httpsFilterChain) translateHttpsFilterChain(
 			Matcher:         matcher,
 			TLS:             tlsConfig,
 		},
-		AttachedPolicies: withoutPortScopedOnly(hfc.attachedPolicies, uint32(hfc.listener.Port)), //nolint:gosec // G115: Gateway listener port is int32, always positive, safe to convert to uint32
+		AttachedPolicies: withoutPortScopedSettings(hfc.attachedPolicies, uint32(hfc.listener.Port), portScopedPolicy.AppliesToHTTPFilterChain), //nolint:gosec // G115: Gateway listener port is int32, always positive, safe to convert to uint32
 		Vhosts:           virtualHosts,
 	}, nil
 }
@@ -1240,8 +1247,12 @@ func (hfc *httpsFilterChain) translateHttpsFilterChain(
 type portScopedPolicy interface {
 	// PortScopedSettings returns the names of such settings the policy has for a listener on port.
 	PortScopedSettings(port uint32) []string
-	// HasFilterChainScoped reports whether the policy has any other setting for a listener on port.
-	HasFilterChainScoped(port uint32) bool
+	// WithoutPortScoped returns the policy without such settings.
+	WithoutPortScoped() ir.PolicyIR
+	// AppliesToHTTPFilterChain and AppliesToTCPFilterChain report whether the policy has any
+	// setting that configures an HTTP or a TCP filter chain of a listener on port.
+	AppliesToHTTPFilterChain(port uint32) bool
+	AppliesToTCPFilterChain(port uint32) bool
 }
 
 // portScopedSettingsNotAppliedMsg is the message of the Accepted condition of a policy that targets
@@ -1279,22 +1290,35 @@ func reportPortScopedSettings(reporter reports.Reporter, ancestorRef gwv1.Parent
 	}
 }
 
-// withoutPortScopedOnly returns attached without the valid ListenerPolicies that have nothing but
-// port-scoped settings for a listener on port: none of their settings applies to a filter chain.
-func withoutPortScopedOnly(attached ir.AttachedPolicies, port uint32) ir.AttachedPolicies {
+// withoutPortScopedSettings returns attached as the filter chain of a listener that shares its port
+// takes it: without the port-scoped settings of its valid ListenerPolicies, which are not applied
+// and so must not win over other policies when the chain's policies are merged. A policy that has
+// such settings and nothing for the chain, as applies reports, is left out.
+func withoutPortScopedSettings(attached ir.AttachedPolicies, port uint32, applies func(portScopedPolicy, uint32) bool) ir.AttachedPolicies {
 	pols := attached.Policies[listenerPolicyGK]
-	portScopedOnly := func(pol ir.PolicyAtt) bool {
+	hasPortScoped := func(pol ir.PolicyAtt) (portScopedPolicy, bool) {
 		scoped, ok := pol.PolicyIr.(portScopedPolicy)
-		return ok && len(pol.Errors) == 0 && len(scoped.PortScopedSettings(port)) > 0 && !scoped.HasFilterChainScoped(port)
+		return scoped, ok && len(pol.Errors) == 0 && len(scoped.PortScopedSettings(port)) > 0
 	}
-	if !slices.ContainsFunc(pols, portScopedOnly) {
+	if !slices.ContainsFunc(pols, func(pol ir.PolicyAtt) bool { _, ok := hasPortScoped(pol); return ok }) {
 		return attached
+	}
+	chainPols := make([]ir.PolicyAtt, 0, len(pols))
+	for _, pol := range pols {
+		if scoped, ok := hasPortScoped(pol); ok {
+			if !applies(scoped, port) {
+				continue
+			}
+			pol.PolicyIr = scoped.WithoutPortScoped()
+		}
+		chainPols = append(chainPols, pol)
 	}
 	// attached is shared with other translations: build a new map.
 	out := ir.AttachedPolicies{Policies: maps.Clone(attached.Policies)}
-	out.Policies[listenerPolicyGK] = slices.DeleteFunc(slices.Clone(pols), portScopedOnly)
-	if len(out.Policies[listenerPolicyGK]) == 0 {
+	if len(chainPols) == 0 {
 		delete(out.Policies, listenerPolicyGK)
+	} else {
+		out.Policies[listenerPolicyGK] = chainPols
 	}
 	return out
 }

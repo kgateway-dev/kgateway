@@ -144,14 +144,10 @@ Routes:
       merge.ListenerPolicy.gateway.kgateway.dev:
         default.httpSettings.serverName:
         - gateway.kgateway.dev/ListenerPolicy/default/https-b-port-and-chain
-        default.proxyProtocol:
-        - gateway.kgateway.dev/ListenerPolicy/default/https-b-port-and-chain
         perPortPolicy[8443].httpSettings.serverName:
         - gateway.kgateway.dev/ListenerPolicy/default/https-b-port-and-chain
         perPortPolicy[8443].perConnectionBufferLimitBytes:
         - gateway.kgateway.dev/ListenerPolicy/default/gateway-per-port
-        perPortPolicy[8443].proxyProtocol:
-        - gateway.kgateway.dev/ListenerPolicy/default/https-b-port-and-chain
   name: https-b
   virtualHosts:
   - domains:
@@ -336,10 +332,11 @@ Statuses:
           namespace: default
         conditions:
         - lastTransitionTime: null
-          message: 'proxyProtocol not applied: such settings configure a whole port,
-            and a policy that targets an HTTPS, TLS or TCP listener by sectionName
-            applies to that listener only. Set them in a policy that targets the Gateway,
-            under perPort to limit them to one port'
+          message: 'proxyProtocol, perConnectionBufferLimitBytes not applied: such
+            settings configure a whole port, and a policy that targets an HTTPS, TLS
+            or TCP listener by sectionName applies to that listener only. Set them
+            in a policy that targets the Gateway, under perPort to limit them to one
+            port'
           reason: PartiallyValid
           status: "True"
           type: Accepted
