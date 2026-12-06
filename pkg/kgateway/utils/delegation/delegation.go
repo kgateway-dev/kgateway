@@ -175,50 +175,114 @@ func regexWithinPrefix(re *syntax.Regexp, prefix string) bool {
 		}
 		return true
 	}
-	literal, extends, ok := leadingLiteral(re)
+	literal, rest, ok := leadingLiteral(re)
 	if !ok || !pathWithinPrefix(literal, prefix) {
 		return false
 	}
-	// A literal equal to the prefix that is not the whole expression can continue with any
-	// character, for example /a.* also matches /admin.
-	return !(extends && literal == strings.TrimSuffix(prefix, "/"))
+	if literal != strings.TrimSuffix(prefix, "/") {
+		// The literal already ends past a separator inside the prefix.
+		return true
+	}
+	// A literal equal to the prefix may continue only with nothing or a new path element:
+	// /a(/.*)? and /a/? stay inside /a, while /a.* also matches /admin.
+	return emptyOrSlash(rest)
 }
 
-// leadingLiteral returns the literal text every match of re starts with, whether the
-// expression can match more after it, and false when the match can start with something
-// other than a literal.
-func leadingLiteral(re *syntax.Regexp) (literal string, extends, ok bool) {
+// leadingLiteral returns the literal text every match of re starts with, the expressions
+// that follow it, and false when the match can start with something other than a literal.
+func leadingLiteral(re *syntax.Regexp) (literal string, rest []*syntax.Regexp, ok bool) {
 	switch re.Op {
 	case syntax.OpLiteral:
 		if re.Flags&syntax.FoldCase != 0 {
 			// A case-insensitive literal can match outside the case-sensitive prefix.
-			return "", false, false
+			return "", nil, false
 		}
-		return string(re.Rune), false, true
+		return string(re.Rune), nil, true
 	case syntax.OpCapture:
 		return leadingLiteral(re.Sub[0])
 	case syntax.OpConcat:
-		var b strings.Builder
 		for i, sub := range re.Sub {
 			if isZeroWidth(sub) {
 				continue
 			}
-			subLiteral, _, subOK := leadingLiteral(sub)
+			subLiteral, subRest, subOK := leadingLiteral(sub)
 			if !subOK {
-				if b.Len() == 0 {
-					return "", false, false
-				}
-				return b.String(), true, true
+				return "", nil, false
 			}
-			b.WriteString(subLiteral)
-			return b.String(), i < len(re.Sub)-1, true
+			rest = append(append([]*syntax.Regexp{}, subRest...), re.Sub[i+1:]...)
+			return subLiteral, rest, true
 		}
-		return b.String(), false, true
+		return "", nil, true
 	}
 	if isZeroWidth(re) {
-		return "", false, true
+		return "", nil, true
 	}
-	return "", false, false
+	return "", nil, false
+}
+
+// emptyOrSlash reports whether every match of the expressions in sequence is empty or
+// starts with a slash.
+func emptyOrSlash(seq []*syntax.Regexp) bool {
+	for _, re := range seq {
+		if !startsWithSlash(re) {
+			return false
+		}
+		if !canBeEmpty(re) {
+			return true
+		}
+	}
+	return true
+}
+
+// startsWithSlash reports whether every non-empty match of re starts with a slash.
+func startsWithSlash(re *syntax.Regexp) bool {
+	switch re.Op {
+	case syntax.OpLiteral:
+		return len(re.Rune) == 0 || re.Rune[0] == '/'
+	case syntax.OpCharClass:
+		return len(re.Rune) == 2 && re.Rune[0] == '/' && re.Rune[1] == '/'
+	case syntax.OpCapture, syntax.OpQuest, syntax.OpStar, syntax.OpPlus, syntax.OpRepeat:
+		return startsWithSlash(re.Sub[0])
+	case syntax.OpConcat:
+		return emptyOrSlash(re.Sub)
+	case syntax.OpAlternate:
+		for _, sub := range re.Sub {
+			if !startsWithSlash(sub) {
+				return false
+			}
+		}
+		return true
+	}
+	return isZeroWidth(re)
+}
+
+// canBeEmpty reports whether re can match the empty string.
+func canBeEmpty(re *syntax.Regexp) bool {
+	switch re.Op {
+	case syntax.OpLiteral:
+		return len(re.Rune) == 0
+	case syntax.OpQuest, syntax.OpStar:
+		return true
+	case syntax.OpCapture, syntax.OpPlus:
+		return canBeEmpty(re.Sub[0])
+	case syntax.OpRepeat:
+		return re.Min == 0 || canBeEmpty(re.Sub[0])
+	case syntax.OpConcat:
+		for _, sub := range re.Sub {
+			if !canBeEmpty(sub) {
+				return false
+			}
+		}
+		return true
+	case syntax.OpAlternate:
+		for _, sub := range re.Sub {
+			if canBeEmpty(sub) {
+				return true
+			}
+		}
+		return false
+	}
+	return isZeroWidth(re)
 }
 
 // isZeroWidth reports whether re matches an empty string and consumes no path characters.
