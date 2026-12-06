@@ -5,6 +5,8 @@ import (
 
 	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	grpcstatsv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/grpc_stats/v3"
+	healthcheckv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/health_check/v3"
+	envoyhcm "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/network/http_connection_manager/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -108,26 +110,26 @@ func TestConvertGrpcStats(t *testing.T) {
 // into the HCM chain before the router, and omits it when unset.
 func TestGrpcStatsHttpFilter(t *testing.T) {
 	const port = uint32(8080)
+	chain := ir.FilterChainCommon{FilterChainName: "listener~8080"}
 
 	t.Run("no grpc_stats filter when unset", func(t *testing.T) {
-		p := &listenerPolicyPluginGwPass{
-			grpcStats: map[uint32]*grpcstatsv3.FilterConfig{},
-		}
-		got, err := p.HttpFilters(ir.HttpFiltersContext{ListenerPort: port}, ir.FilterChainCommon{})
+		p := newTestPass(t)
+		applyHCM(t, p, port, chain.FilterChainName, &HttpListenerPolicyIr{})
+		got, err := p.HttpFilters(ir.HttpFiltersContext{ListenerPort: port}, chain)
 		require.NoError(t, err)
 		assert.Empty(t, got)
 	})
 
 	t.Run("renders grpc_stats filter before router", func(t *testing.T) {
-		cfg := &grpcstatsv3.FilterConfig{
-			PerMethodStatSpecifier: &grpcstatsv3.FilterConfig_StatsForAllMethods{
-				StatsForAllMethods: wrapperspb.Bool(true),
+		p := newTestPass(t)
+		applyHCM(t, p, port, chain.FilterChainName, &HttpListenerPolicyIr{
+			grpcStats: &grpcstatsv3.FilterConfig{
+				PerMethodStatSpecifier: &grpcstatsv3.FilterConfig_StatsForAllMethods{
+					StatsForAllMethods: wrapperspb.Bool(true),
+				},
 			},
-		}
-		p := &listenerPolicyPluginGwPass{
-			grpcStats: map[uint32]*grpcstatsv3.FilterConfig{port: cfg},
-		}
-		got, err := p.HttpFilters(ir.HttpFiltersContext{ListenerPort: port}, ir.FilterChainCommon{})
+		})
+		got, err := p.HttpFilters(ir.HttpFiltersContext{ListenerPort: port}, chain)
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 
@@ -138,4 +140,47 @@ func TestGrpcStatsHttpFilter(t *testing.T) {
 		require.NoError(t, got[0].Filter.GetTypedConfig().UnmarshalTo(&decoded))
 		assert.True(t, decoded.GetStatsForAllMethods().GetValue())
 	})
+}
+
+// TestHttpFiltersFollowTheirConnectionManager verifies that the health check and gRPC stats
+// filters of a policy go to the filter chain whose connection manager the policy configures, and
+// not to the other filter chains on the port.
+func TestHttpFiltersFollowTheirConnectionManager(t *testing.T) {
+	const port = uint32(8443)
+	p := newTestPass(t)
+	applyHCM(t, p, port, "https-a", &HttpListenerPolicyIr{
+		healthCheckPolicy: &healthcheckv3.HealthCheck{PassThroughMode: wrapperspb.Bool(false)},
+		grpcStats: &grpcstatsv3.FilterConfig{
+			PerMethodStatSpecifier: &grpcstatsv3.FilterConfig_StatsForAllMethods{
+				StatsForAllMethods: wrapperspb.Bool(true),
+			},
+		},
+	})
+	applyHCM(t, p, port, "https-b", &HttpListenerPolicyIr{})
+
+	got, err := p.HttpFilters(ir.HttpFiltersContext{ListenerPort: port}, ir.FilterChainCommon{FilterChainName: "https-a"})
+	require.NoError(t, err)
+	names := make([]string, 0, len(got))
+	for _, f := range got {
+		names = append(names, f.Filter.GetName())
+	}
+	assert.ElementsMatch(t, []string{"envoy.filters.http.health_check", "envoy.filters.http.grpc_stats"}, names,
+		"the chain whose policy sets them gets both filters")
+
+	got, err = p.HttpFilters(ir.HttpFiltersContext{ListenerPort: port}, ir.FilterChainCommon{FilterChainName: "https-b"})
+	require.NoError(t, err)
+	assert.Empty(t, got, "another chain on the same port gets neither filter")
+}
+
+func newTestPass(t *testing.T) *listenerPolicyPluginGwPass {
+	t.Helper()
+	p, ok := NewGatewayTranslationPass(ir.GwTranslationCtx{}, nil).(*listenerPolicyPluginGwPass)
+	require.True(t, ok)
+	return p
+}
+
+func applyHCM(t *testing.T, p *listenerPolicyPluginGwPass, port uint32, chain string, http *HttpListenerPolicyIr) {
+	t.Helper()
+	pol := &ListenerPolicyIR{defaultPolicy: listenerPolicy{http: http}}
+	require.NoError(t, p.ApplyHCM(&ir.HcmContext{ListenerPort: port, FilterChainName: chain, Policy: pol}, &envoyhcm.HttpConnectionManager{}))
 }
