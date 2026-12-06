@@ -167,19 +167,47 @@ type OAuth2CookieConfig struct {
 }
 
 // OAuth2Credentials specifies the Oauth2 client credentials.
+//
+// +kubebuilder:validation:ExactlyOneOf=clientID;clientIDRef
 type OAuth2Credentials struct {
 	// ClientID specifies the client ID issued to the client during the registration process.
+	// Exactly one of clientID or clientIDRef must be set.
 	// Refer to https://datatracker.ietf.org/doc/html/rfc6749#section-2.3.1 for more details.
-	// +required
+	// +optional
 	//
 	// +kubebuilder:validation:MinLength=1
-	ClientID string `json:"clientID"`
+	ClientID *string `json:"clientID,omitempty"`
+
+	// ClientIDRef specifies a Secret in the GatewayExtension's namespace that contains the client ID,
+	// as an alternative to setting clientID inline.
+	// Exactly one of clientID or clientIDRef must be set.
+	// Refer to https://datatracker.ietf.org/doc/html/rfc6749#section-2.3.1 for more details.
+	// +optional
+	ClientIDRef *OAuth2ClientIDSecretRef `json:"clientIDRef,omitempty"`
 
 	// ClientSecretRef specifies a Secret that contains the client secret stored in the key 'client-secret'
 	// to use in the authentication request to obtain the access token.
 	// Refer to https://datatracker.ietf.org/doc/html/rfc6749#section-2.3.1 for more details.
 	// +required
 	ClientSecretRef corev1.LocalObjectReference `json:"clientSecretRef"`
+}
+
+// OAuth2ClientIDSecretRef references the key of a Secret that contains the OAuth2 client ID.
+type OAuth2ClientIDSecretRef struct {
+	// Name is the name of the Secret. The Secret must be in the same namespace as the GatewayExtension.
+	// +required
+	Name gwv1.ObjectName `json:"name"`
+
+	// Key is the key in the Secret's data that contains the client ID.
+	// Defaults to 'client-id', so a single Secret can hold both the client ID and the
+	// client secret referenced by clientSecretRef.
+	// +optional
+	//
+	// +kubebuilder:default="client-id"
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[-._a-zA-Z0-9]+$`
+	Key *string `json:"key,omitempty"`
 }
 
 // OAuth2CookieNames specifies the names of the cookies used to store the tokens.

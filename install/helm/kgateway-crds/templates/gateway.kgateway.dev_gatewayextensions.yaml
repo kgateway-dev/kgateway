@@ -1549,9 +1549,36 @@ spec:
                       clientID:
                         description: |-
                           ClientID specifies the client ID issued to the client during the registration process.
+                          Exactly one of clientID or clientIDRef must be set.
                           Refer to https://datatracker.ietf.org/doc/html/rfc6749#section-2.3.1 for more details.
                         minLength: 1
                         type: string
+                      clientIDRef:
+                        description: |-
+                          ClientIDRef specifies a Secret in the GatewayExtension's namespace that contains the client ID,
+                          as an alternative to setting clientID inline.
+                          Exactly one of clientID or clientIDRef must be set.
+                          Refer to https://datatracker.ietf.org/doc/html/rfc6749#section-2.3.1 for more details.
+                        properties:
+                          key:
+                            default: client-id
+                            description: |-
+                              Key is the key in the Secret's data that contains the client ID.
+                              Defaults to 'client-id', so a single Secret can hold both the client ID and the
+                              client secret referenced by clientSecretRef.
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^[-._a-zA-Z0-9]+$
+                            type: string
+                          name:
+                            description: Name is the name of the Secret. The Secret
+                              must be in the same namespace as the GatewayExtension.
+                            maxLength: 253
+                            minLength: 1
+                            type: string
+                        required:
+                        - name
+                        type: object
                       clientSecretRef:
                         description: |-
                           ClientSecretRef specifies a Secret that contains the client secret stored in the key 'client-secret'
@@ -1570,9 +1597,13 @@ spec:
                         type: object
                         x-kubernetes-map-type: atomic
                     required:
-                    - clientID
                     - clientSecretRef
                     type: object
+                    x-kubernetes-validations:
+                    - message: exactly one of the fields in [clientID clientIDRef]
+                        must be set
+                      rule: '[has(self.clientID),has(self.clientIDRef)].filter(x,x==true).size()
+                        == 1'
                   denyRedirect:
                     description: |-
                       DenyRedirectMatcher specifies the matcher to match requests that should be denied redirects to the authorization endpoint.

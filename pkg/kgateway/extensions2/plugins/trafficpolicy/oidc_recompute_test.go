@@ -69,7 +69,7 @@ func TestGatewayExtensionRecoversFromOIDCDiscoveryFailure(t *testing.T) {
 					},
 				},
 				Credentials: kgateway.OAuth2Credentials{
-					ClientID:        "kgateway",
+					ClientID:        new("kgateway"),
 					ClientSecretRef: corev1.LocalObjectReference{Name: "dex-client-secret"},
 				},
 			},
@@ -253,7 +253,7 @@ func TestProviderBlipDoesNotBreakHealthyExtension(t *testing.T) {
 					},
 				},
 				Credentials: kgateway.OAuth2Credentials{
-					ClientID:        "kgateway",
+					ClientID:        new("kgateway"),
 					ClientSecretRef: corev1.LocalObjectReference{Name: "dex-client-secret"},
 				},
 			},
