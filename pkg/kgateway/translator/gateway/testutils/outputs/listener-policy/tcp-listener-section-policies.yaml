@@ -42,9 +42,12 @@ Listeners:
   metadata:
     filterMetadata:
       merge.ListenerPolicy.gateway.kgateway.dev:
+        default.perConnectionBufferLimitBytes:
+        - gateway.kgateway.dev/ListenerPolicy/default/buffer-limit-only
         default.tcpSettings:
         - gateway.kgateway.dev/ListenerPolicy/default/gateway-wide-access-log
   name: listener~8000
+  perConnectionBufferLimitBytes: 4096
 - address:
     socketAddress:
       address: '::'
@@ -79,7 +82,12 @@ Listeners:
       merge.ListenerPolicy.gateway.kgateway.dev:
         default.tcpSettings:
         - gateway.kgateway.dev/ListenerPolicy/default/gateway-wide-access-log
+        perPortPolicy[8001].perConnectionBufferLimitBytes:
+        - gateway.kgateway.dev/ListenerPolicy/default/per-port-buffer-limit-only
+        perPortPolicy[8001].tcpSettings:
+        - gateway.kgateway.dev/ListenerPolicy/default/gateway-wide-access-log
   name: listener~8001
+  perConnectionBufferLimitBytes: 4096
 Statuses:
   gateways:
     default/example-gateway:
@@ -162,18 +170,14 @@ Statuses:
           namespace: default
         conditions:
         - lastTransitionTime: null
-          message: 'Not applied: perConnectionBufferLimitBytes on listener tcp. Such
-            settings configure a whole port, and a policy that targets an HTTPS, TLS
-            or TCP listener by sectionName applies to that listener only. Set them
-            in a policy that targets the Gateway, under perPort to limit them to one
-            port'
-          reason: Invalid
-          status: "False"
+          message: Policy accepted
+          reason: Valid
+          status: "True"
           type: Accepted
         - lastTransitionTime: null
-          message: ""
-          reason: Pending
-          status: "False"
+          message: Merged with other policies in target(s) and attached
+          reason: Merged
+          status: "True"
           type: Attached
         controllerName: kgateway.dev/kgateway
     ListenerPolicy/default/gateway-wide-access-log:
@@ -204,18 +208,14 @@ Statuses:
           namespace: default
         conditions:
         - lastTransitionTime: null
-          message: 'Not applied: perConnectionBufferLimitBytes on listener tcp-2.
-            Such settings configure a whole port, and a policy that targets an HTTPS,
-            TLS or TCP listener by sectionName applies to that listener only. Set
-            them in a policy that targets the Gateway, under perPort to limit them
-            to one port'
-          reason: Invalid
-          status: "False"
+          message: Policy accepted
+          reason: Valid
+          status: "True"
           type: Accepted
         - lastTransitionTime: null
-          message: ""
-          reason: Pending
-          status: "False"
+          message: Merged with other policies in target(s) and attached
+          reason: Merged
+          status: "True"
           type: Attached
         controllerName: kgateway.dev/kgateway
     ListenerPolicy/default/tcp-listener-access-log:

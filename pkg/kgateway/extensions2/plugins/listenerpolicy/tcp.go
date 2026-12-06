@@ -142,7 +142,8 @@ func validateTcpAccessLogFilter(f kgateway.FilterType) error {
 
 // AppliesToTcpFilterChain reports whether a ListenerPolicy targeting a TCP or TLS Gateway listener
 // has an effect on its filter chains. Only tcpSettings and transportSocketConnectTimeout are
-// applied per filter chain; the listener-level fields only apply to gateway-wide policies.
+// applied per filter chain; the port-scoped settings configure the Envoy listener (see
+// ListenerPolicyIR.PortScopedSettings).
 func (p *listenerPolicyPluginGwPass) AppliesToTcpFilterChain(policy ir.PolicyIR, listenerPort uint32) bool {
 	pol, ok := policy.(*ListenerPolicyIR)
 	return ok && pol.AppliesToTCPFilterChain(listenerPort)

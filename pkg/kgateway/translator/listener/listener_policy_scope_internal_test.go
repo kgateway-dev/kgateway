@@ -200,10 +200,23 @@ func TestPortScopedReport(t *testing.T) {
 		assert.Contains(t, messages[0], "Not applied: proxyProtocol on listeners https-a, https-b; tcpKeepalive on listener https-c. ")
 	})
 
+	t.Run("a listener that owns its port does not apply a policy without settings for it", func(t *testing.T) {
+		var report portScopedReport
+		report.addPortSharer(attachedListenerPolicies(listenerPolicyAtt("unused", "https", stubPolicyIR{portScoped: []string{"proxyProtocol"}})),
+			ancestor, "https", 8443, https)
+		// For port 8080 the policy has no port-scoped setting, and nothing for an HTTP filter chain.
+		report.addPortOwner(attachedListenerPolicies(listenerPolicyAtt("unused", "http", stubPolicyIR{tcp: true})), ancestor, 8080, https)
+		rm := reports.NewReportMap()
+		report.report(reports.NewReporter(&rm), ir.Gateway{})
+		cond := accepted(t, rm, "unused")
+		require.NotNil(t, cond)
+		assert.Equal(t, string(shared.PolicyReasonInvalid), cond.Reason)
+	})
+
 	t.Run("a policy that a listener owning its port applies is partially valid", func(t *testing.T) {
 		var report portScopedReport
 		report.addPortSharer(attachedListenerPolicies(listenerPolicyAtt("both", "https", portOnly)), ancestor, "https", 8443, https)
-		report.addPortOwner(attachedListenerPolicies(listenerPolicyAtt("both", "http", portOnly)), ancestor)
+		report.addPortOwner(attachedListenerPolicies(listenerPolicyAtt("both", "http", portOnly)), ancestor, 8080, https)
 		rm := reports.NewReportMap()
 		report.report(reports.NewReporter(&rm), ir.Gateway{})
 		cond := accepted(t, rm, "both")
@@ -240,10 +253,22 @@ func TestPortScopedReport(t *testing.T) {
 
 	t.Run("a nil report collects nothing", func(t *testing.T) {
 		var report *portScopedReport
-		report.addPortOwner(attachedListenerPolicies(listenerPolicyAtt("p", "a", portOnly)), ancestor)
+		report.addPortOwner(attachedListenerPolicies(listenerPolicyAtt("p", "a", portOnly)), ancestor, 8080, https)
 		report.addPortSharer(attachedListenerPolicies(listenerPolicyAtt("p", "a", portOnly)), ancestor, "a", 8443, https)
 		rm := reports.NewReportMap()
 		report.report(reports.NewReporter(&rm), ir.Gateway{})
 		assert.Nil(t, accepted(t, rm, "p"))
 	})
+}
+
+func TestPortScopedListenerPolicies(t *testing.T) {
+	attached := attachedListenerPolicies(
+		listenerPolicyAtt("chain-only", "tcp", stubPolicyIR{tcp: true}),
+		listenerPolicyAtt("port-and-chain", "tcp", stubPolicyIR{portScoped: []string{"tcpKeepalive"}, tcp: true}),
+		listenerPolicyAtt("port-only", "tcp", stubPolicyIR{portScoped: []string{"proxyProtocol"}}),
+		listenerPolicyAtt("invalid", "tcp", stubPolicyIR{portScoped: []string{"proxyProtocol"}}, errors.New("broken")),
+	)
+	assert.Equal(t, []string{"port-and-chain", "port-only"}, policyNames(portScopedListenerPolicies(attached, 8000)),
+		"only valid policies with port-scoped settings configure the Envoy listener")
+	assert.Empty(t, portScopedListenerPolicies(attachedListenerPolicies(), 8000).Policies)
 }

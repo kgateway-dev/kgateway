@@ -56,9 +56,8 @@ spec:
           path: /dev/stdout
           stringFormat: "%DOWNSTREAM_REMOTE_ADDRESS%\n"
 ---
-# Listener-level fields of a sectionName-targeted ListenerPolicy are not applied, so a policy
-# that sets nothing else must not be reported as attached to the TCP listener. Its status says
-# that the field is not applied.
+# A TCP listener has its port to itself, so the listener-level fields of a ListenerPolicy that
+# targets it by sectionName configure the Envoy listener of the port.
 apiVersion: gateway.kgateway.dev/v1alpha1
 kind: ListenerPolicy
 metadata:
@@ -118,8 +117,8 @@ spec:
           stringFormat: "gateway-wide %DOWNSTREAM_REMOTE_ADDRESS%\n"
 ---
 # A perPort entry is used instead of default, not on top of it. This policy only sets a buffer
-# limit for port 8001, which has no effect on the TCP filter chain, so it must not hide the
-# gateway-wide access log on the tcp-2 listener.
+# limit for port 8001, which configures the Envoy listener and not the TCP filter chain, so it
+# must not hide the gateway-wide access log on the tcp-2 listener.
 apiVersion: gateway.kgateway.dev/v1alpha1
 kind: ListenerPolicy
 metadata:

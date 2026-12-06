@@ -238,11 +238,13 @@ sort first. Each `HTTPS` listener has its own filter chain, so a policy that tar
 with it.
 
 `proxyProtocol`, `tcpKeepalive` and `perConnectionBufferLimitBytes` configure the Envoy listener,
-which serves the whole port. A policy that targets an `HTTPS`, `TLS` or `TCP` listener by
-`sectionName` applies to that listener only, so it does not apply these settings: its `Accepted`
-condition has the reason `PartiallyValid` and names them. Set them in a policy that targets the
-Gateway, under `perPort` to limit them to one port. A policy that targets an `HTTP` listener does
-apply them, because it applies to the whole port.
+which serves the whole port. An `HTTPS` or `TLS` listener shares its port with the other listeners
+on it, and a policy that targets it by `sectionName` applies to that listener only, so it does not
+apply these settings. Its `Accepted` condition names them and the listeners, with the reason
+`PartiallyValid`, or `Invalid` when nothing else of the policy is applied either. Set them in a
+policy that targets the Gateway, under `perPort` to limit them to one port. A policy that targets an
+`HTTP` or `TCP` listener does apply them: a `TCP` listener has its port to itself, and on an `HTTP`
+port the policy applies to the whole port.
 
 ## Behaviour differences to check
 

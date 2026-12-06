@@ -579,9 +579,9 @@ Statuses:
         conditions:
         - lastTransitionTime: null
           message: 'Not applied: proxyProtocol on listener https-a. Such settings
-            configure a whole port, and a policy that targets an HTTPS, TLS or TCP
-            listener by sectionName applies to that listener only. Set them in a policy
-            that targets the Gateway, under perPort to limit them to one port'
+            configure a whole port, and a policy that targets an HTTPS or TLS listener
+            by sectionName applies to that listener only. Set them in a policy that
+            targets the Gateway, under perPort to limit them to one port'
           reason: PartiallyValid
           status: "True"
           type: Accepted
@@ -621,9 +621,9 @@ Statuses:
         - lastTransitionTime: null
           message: 'Not applied: proxyProtocol, perConnectionBufferLimitBytes on listener
             https-b. Such settings configure a whole port, and a policy that targets
-            an HTTPS, TLS or TCP listener by sectionName applies to that listener
-            only. Set them in a policy that targets the Gateway, under perPort to
-            limit them to one port'
+            an HTTPS or TLS listener by sectionName applies to that listener only.
+            Set them in a policy that targets the Gateway, under perPort to limit
+            them to one port'
           reason: PartiallyValid
           status: "True"
           type: Accepted
@@ -644,9 +644,9 @@ Statuses:
         - lastTransitionTime: null
           message: 'Not applied: tcpKeepalive, perConnectionBufferLimitBytes on listener
             https-b. Such settings configure a whole port, and a policy that targets
-            an HTTPS, TLS or TCP listener by sectionName applies to that listener
-            only. Set them in a policy that targets the Gateway, under perPort to
-            limit them to one port'
+            an HTTPS or TLS listener by sectionName applies to that listener only.
+            Set them in a policy that targets the Gateway, under perPort to limit
+            them to one port'
           reason: Invalid
           status: "False"
           type: Accepted
@@ -667,8 +667,8 @@ Statuses:
         - lastTransitionTime: null
           message: 'Not applied: perConnectionBufferLimitBytes on listener https-c;
             tcpKeepalive on listener https-a. Such settings configure a whole port,
-            and a policy that targets an HTTPS, TLS or TCP listener by sectionName
-            applies to that listener only. Set them in a policy that targets the Gateway,
+            and a policy that targets an HTTPS or TLS listener by sectionName applies
+            to that listener only. Set them in a policy that targets the Gateway,
             under perPort to limit them to one port'
           reason: PartiallyValid
           status: "True"

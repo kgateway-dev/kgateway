@@ -541,7 +541,7 @@ func (ml *MergedListener) TranslateListener(
 		attachedPolicies = httpFilterChain.AttachedPolicies
 		ml.httpFilterChain.reportSharedPolicies(reporter, ml.listener.PolicyAncestorRef, attachedPolicies.Policies[listenerPolicyGK])
 		for _, parent := range ml.httpFilterChain.parents {
-			ml.portScoped.addPortOwner(parent.attachedPolicies, ml.listener.PolicyAncestorRef)
+			ml.portScoped.addPortOwner(parent.attachedPolicies, ml.listener.PolicyAncestorRef, bindPort, portScopedPolicy.AppliesToHTTPFilterChain)
 		}
 	}
 
@@ -571,8 +571,16 @@ func (ml *MergedListener) TranslateListener(
 	for _, tfc := range ml.TcpFilterChains {
 		if tcpListener := tfc.translateTcpFilterChain(kctx, ctx, queries, ml.name, reporter, &ml.gateway); tcpListener != nil {
 			matchedTcpListeners = append(matchedTcpListeners, *tcpListener)
-			ml.portScoped.addPortSharer(tfc.parents.listener.AttachedPolicies, ml.listener.PolicyAncestorRef,
-				string(tfc.parents.listener.Name), bindPort, portScopedPolicy.AppliesToTCPFilterChain)
+			listener := tfc.parents.listener
+			if listener.Protocol == gwv1.TCPProtocolType {
+				// A TCP listener has its port to itself, as the HTTP filter chain does: no other
+				// listener can use the port. Its ListenerPolicies configure the Envoy listener too.
+				attachedPolicies = portScopedListenerPolicies(listener.AttachedPolicies, bindPort)
+				ml.portScoped.addPortOwner(listener.AttachedPolicies, ml.listener.PolicyAncestorRef, bindPort, portScopedPolicy.AppliesToTCPFilterChain)
+				continue
+			}
+			ml.portScoped.addPortSharer(listener.AttachedPolicies, ml.listener.PolicyAncestorRef,
+				string(listener.Name), bindPort, portScopedPolicy.AppliesToTCPFilterChain)
 		}
 	}
 
@@ -837,9 +845,13 @@ func (tc *tcpFilterChain) translateTcpFilterChain(
 	}
 }
 
-// chainPolicies returns the policies of the chain's listener that the filter chain takes.
+// chainPolicies returns the policies of the chain's listener that the filter chain takes. A TLS
+// listener shares its port with the other listeners on it; a TCP listener does not.
 func (tc *tcpFilterChain) chainPolicies() ir.AttachedPolicies {
 	listener := tc.parents.listener
+	if listener.Protocol == gwv1.TCPProtocolType {
+		return listener.AttachedPolicies
+	}
 	port := uint32(listener.Port) //nolint:gosec // G115: Gateway listener port is int32, always positive, safe to convert to uint32
 	return withoutPortScopedSettings(listener.AttachedPolicies, port, portScopedPolicy.AppliesToTCPFilterChain)
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/shared"
@@ -28,10 +29,10 @@ type portScopedPolicy interface {
 }
 
 // portScopedSettingsNotAppliedMsg ends the message of the Accepted condition of a policy that has
-// port-scoped settings and targets an HTTPS, TLS or TCP listener. It follows the names of the
-// settings and of the listeners.
-const portScopedSettingsNotAppliedMsg = "Such settings configure a whole port, and a policy that targets an HTTPS, TLS or " +
-	"TCP listener by sectionName applies to that listener only. Set them in a policy that targets the Gateway, under " +
+// port-scoped settings and targets an HTTPS or TLS listener. It follows the names of the settings
+// and of the listeners.
+const portScopedSettingsNotAppliedMsg = "Such settings configure a whole port, and a policy that targets an HTTPS or TLS " +
+	"listener by sectionName applies to that listener only. Set them in a policy that targets the Gateway, under " +
 	"perPort to limit them to one port"
 
 // portScopedReport collects, while the listeners of a Gateway are translated, what each listener
@@ -54,18 +55,30 @@ type portScopedPolicyReport struct {
 	applied bool
 }
 
-// addPortOwner records the valid ListenerPolicies in attached as applied: they target a listener
-// whose filter chain has the port to itself, which applies all their settings.
-func (r *portScopedReport) addPortOwner(attached ir.AttachedPolicies, ancestorRef gwv1.ParentReference) {
+// addPortOwner records the valid ListenerPolicies in attached, which target a listener on port
+// whose filter chain has the port to itself: an HTTP or a TCP listener. Their port-scoped settings
+// are applied. applies reports whether a policy has settings for the listener's filter chain.
+func (r *portScopedReport) addPortOwner(
+	attached ir.AttachedPolicies,
+	ancestorRef gwv1.ParentReference,
+	port uint32,
+	applies func(portScopedPolicy, uint32) bool,
+) {
 	for _, pol := range attached.Policies[listenerPolicyGK] {
-		if report := r.policyReport(pol, ancestorRef); report != nil {
+		report := r.policyReport(pol, ancestorRef)
+		if report == nil {
+			continue
+		}
+		scoped, ok := pol.PolicyIr.(portScopedPolicy)
+		if !ok || len(scoped.PortScopedSettings(port)) > 0 || applies(scoped, port) {
 			report.applied = true
 		}
 	}
 }
 
 // addPortSharer records the valid ListenerPolicies in attached, which target listener on port.
-// The listener shares the port with others, so their port-scoped settings are not applied to it.
+// The listener shares the port with others, as HTTPS and TLS listeners do, so their port-scoped
+// settings are not applied to it.
 // applies reports whether a policy has settings for the listener's filter chain.
 func (r *portScopedReport) addPortSharer(
 	attached ir.AttachedPolicies,
@@ -181,6 +194,23 @@ func notAppliedMessage(notApplied map[string][]string) string {
 		parts = append(parts, fmt.Sprintf("%s on %s %s", settings, noun, strings.Join(listeners, ", ")))
 	}
 	return "Not applied: " + strings.Join(parts, "; ") + ". " + portScopedSettingsNotAppliedMsg
+}
+
+// portScopedListenerPolicies returns the valid ListenerPolicies in attached that have port-scoped
+// settings for a listener on port. They are the policies of a TCP listener that configure the
+// Envoy listener; the others only configure its filter chain.
+func portScopedListenerPolicies(attached ir.AttachedPolicies, port uint32) ir.AttachedPolicies {
+	var pols []ir.PolicyAtt
+	for _, pol := range attached.Policies[listenerPolicyGK] {
+		scoped, ok := pol.PolicyIr.(portScopedPolicy)
+		if ok && len(pol.Errors) == 0 && len(scoped.PortScopedSettings(port)) > 0 {
+			pols = append(pols, pol)
+		}
+	}
+	if len(pols) == 0 {
+		return ir.AttachedPolicies{}
+	}
+	return ir.AttachedPolicies{Policies: map[schema.GroupKind][]ir.PolicyAtt{listenerPolicyGK: pols}}
 }
 
 // withoutPortScopedSettings returns attached as the filter chain of a listener that shares its port
