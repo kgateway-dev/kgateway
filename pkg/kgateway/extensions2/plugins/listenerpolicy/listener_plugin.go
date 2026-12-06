@@ -176,19 +176,21 @@ func (d *ListenerPolicyIR) WithoutPortScoped() ir.PolicyIR {
 }
 
 // AppliesToFilterChain reports whether the policy has, for a listener of the given protocol on
-// port, any setting that configures the listener's filter chain. HTTP listeners have none: the HTTP
-// listeners on a port share one filter chain, which a policy that targets one of them cannot
-// configure.
-func (d *ListenerPolicyIR) AppliesToFilterChain(protocol gwv1.ProtocolType, port uint32) bool {
+// port, any setting that configures the listener's filter chain. terminatesTLS says whether the
+// listener terminates TLS: client certificate validation only applies when it does, and not to a
+// passthrough listener. HTTP listeners have no such setting: the HTTP listeners on a port share one
+// filter chain, which a policy that targets one of them cannot configure.
+func (d *ListenerPolicyIR) AppliesToFilterChain(protocol gwv1.ProtocolType, terminatesTLS bool, port uint32) bool {
 	if d == nil {
 		return false
 	}
 	cfg := d.forPort(port)
+	clientCertificateValidation := terminatesTLS && d.defaultPolicy.clientCertificateValidation != nil
 	switch protocol {
 	case gwv1.HTTPSProtocolType:
-		return cfg.http != nil || cfg.transportSocketConnectTimeout != nil || d.defaultPolicy.clientCertificateValidation != nil
+		return cfg.http != nil || cfg.transportSocketConnectTimeout != nil || clientCertificateValidation
 	case gwv1.TLSProtocolType:
-		return cfg.tcp != nil || cfg.transportSocketConnectTimeout != nil || d.defaultPolicy.clientCertificateValidation != nil
+		return cfg.tcp != nil || cfg.transportSocketConnectTimeout != nil || clientCertificateValidation
 	case gwv1.TCPProtocolType:
 		return cfg.tcp != nil || cfg.transportSocketConnectTimeout != nil
 	default:

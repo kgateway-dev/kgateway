@@ -82,7 +82,7 @@ func TestAppliesToFilterChain(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			pol := &ListenerPolicyIR{defaultPolicy: tt.policy}
 			for _, protocol := range []gwv1.ProtocolType{gwv1.HTTPProtocolType, gwv1.HTTPSProtocolType, gwv1.TLSProtocolType, gwv1.TCPProtocolType} {
-				assert.Equal(t, tt.want[protocol], pol.AppliesToFilterChain(protocol, port), "protocol %s", protocol)
+				assert.Equal(t, tt.want[protocol], pol.AppliesToFilterChain(protocol, true, port), "protocol %s", protocol)
 			}
 		})
 	}
@@ -92,10 +92,20 @@ func TestAppliesToFilterChain(t *testing.T) {
 			defaultPolicy: listenerPolicy{http: &HttpListenerPolicyIr{}},
 			perPortPolicy: map[uint32]listenerPolicy{port: {proxyProtocol: &anypb.Any{}}},
 		}
-		assert.False(t, pol.AppliesToFilterChain(gwv1.HTTPSProtocolType, port))
-		assert.True(t, pol.AppliesToFilterChain(gwv1.HTTPSProtocolType, 9443))
+		assert.False(t, pol.AppliesToFilterChain(gwv1.HTTPSProtocolType, true, port))
+		assert.True(t, pol.AppliesToFilterChain(gwv1.HTTPSProtocolType, true, 9443))
+	})
+
+	t.Run("client certificate validation does not apply to a listener that does not terminate TLS", func(t *testing.T) {
+		pol := &ListenerPolicyIR{defaultPolicy: listenerPolicy{clientCertificateValidation: &ir.ClientCertificateValidationIR{}}}
+		assert.True(t, pol.AppliesToFilterChain(gwv1.TLSProtocolType, true, port))
+		assert.False(t, pol.AppliesToFilterChain(gwv1.TLSProtocolType, false, port), "a passthrough listener")
+		assert.False(t, pol.AppliesToFilterChain(gwv1.HTTPSProtocolType, false, port))
+
+		pol.defaultPolicy.tcp = &tcpListenerPolicyIR{}
+		assert.True(t, pol.AppliesToFilterChain(gwv1.TLSProtocolType, false, port), "tcpSettings still apply to it")
 	})
 
 	var none *ListenerPolicyIR
-	assert.False(t, none.AppliesToFilterChain(gwv1.HTTPSProtocolType, port))
+	assert.False(t, none.AppliesToFilterChain(gwv1.HTTPSProtocolType, true, port))
 }

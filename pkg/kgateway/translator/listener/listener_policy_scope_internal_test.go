@@ -20,17 +20,19 @@ import (
 )
 
 // stubPolicyIR is a policy with the given port-scoped settings, and settings for the filter chains
-// of the listed protocols.
+// of the listed protocols. With terminatedOnly, it only has them for a listener that terminates TLS.
 type stubPolicyIR struct {
-	portScoped  []string
-	filterChain []gwv1.ProtocolType
+	portScoped     []string
+	filterChain    []gwv1.ProtocolType
+	terminatedOnly bool
 }
 
 func (s stubPolicyIR) CreationTime() time.Time { return time.Time{} }
 
 func (s stubPolicyIR) Equals(in any) bool {
 	other, ok := in.(stubPolicyIR)
-	return ok && slices.Equal(s.portScoped, other.portScoped) && slices.Equal(s.filterChain, other.filterChain)
+	return ok && slices.Equal(s.portScoped, other.portScoped) && slices.Equal(s.filterChain, other.filterChain) &&
+		s.terminatedOnly == other.terminatedOnly
 }
 
 func (s stubPolicyIR) PortScopedSettings(uint32) []string { return s.portScoped }
@@ -40,8 +42,8 @@ func (s stubPolicyIR) WithoutPortScoped() ir.PolicyIR {
 	return s
 }
 
-func (s stubPolicyIR) AppliesToFilterChain(protocol gwv1.ProtocolType, _ uint32) bool {
-	return slices.Contains(s.filterChain, protocol)
+func (s stubPolicyIR) AppliesToFilterChain(protocol gwv1.ProtocolType, terminatesTLS bool, _ uint32) bool {
+	return slices.Contains(s.filterChain, protocol) && (terminatesTLS || !s.terminatedOnly)
 }
 
 var testAncestor = gwv1.ParentReference{
@@ -65,8 +67,12 @@ func listenerPolicyAtt(name string, policy ir.PolicyIR, errs ...error) ir.Policy
 }
 
 func testListener(name string, protocol gwv1.ProtocolType, pols ...ir.PolicyAtt) ir.Listener {
+	var tls *gwv1.ListenerTLSConfig
+	if protocol == gwv1.HTTPSProtocolType || protocol == gwv1.TLSProtocolType {
+		tls = &gwv1.ListenerTLSConfig{Mode: new(gwv1.TLSModeTerminate)}
+	}
 	return ir.Listener{
-		Listener:          gwv1.Listener{Name: gwv1.SectionName(name), Protocol: protocol, Port: 8443},
+		Listener:          gwv1.Listener{Name: gwv1.SectionName(name), Protocol: protocol, Port: 8443, TLS: tls},
 		PolicyAncestorRef: testAncestor,
 		AttachedPolicies:  ir.AttachedPolicies{Policies: map[schema.GroupKind][]ir.PolicyAtt{listenerPolicyGK: pols}},
 	}
@@ -108,6 +114,7 @@ func TestResolveSectionListenerPolicies(t *testing.T) {
 			listenerPolicyAtt("port-only", portOnly),
 			listenerPolicyAtt("invalid", portOnly, errors.New("broken")),
 			listenerPolicyAtt("tcp-settings", stubPolicyIR{portScoped: []string{"proxyProtocol"}, filterChain: []gwv1.ProtocolType{gwv1.TCPProtocolType}}),
+			listenerPolicyAtt("tcp-settings-only", stubPolicyIR{filterChain: []gwv1.ProtocolType{gwv1.TCPProtocolType}}),
 		)
 		in.AttachedPolicies.Policies[listenerPolicyGK] = append(in.AttachedPolicies.Policies[listenerPolicyGK], withoutRef)
 		trafficPolicyGK := schema.GroupKind{Group: "gateway.kgateway.dev", Kind: "TrafficPolicy"}
@@ -125,7 +132,7 @@ func TestResolveSectionListenerPolicies(t *testing.T) {
 		assert.Nil(t, pols[3].PolicyRef, "an attachment that is not a policy object is not resolved")
 		assert.Len(t, got.AttachedPolicies.Policies[trafficPolicyGK], 1, "other policies stay")
 
-		assert.Len(t, in.AttachedPolicies.Policies[listenerPolicyGK], 6, "the input is not changed")
+		assert.Len(t, in.AttachedPolicies.Policies[listenerPolicyGK], 7, "the input is not changed")
 		assert.Equal(t, portAndHTTP, in.AttachedPolicies.Policies[listenerPolicyGK][1].PolicyIr)
 	})
 
@@ -137,6 +144,17 @@ func TestResolveSectionListenerPolicies(t *testing.T) {
 		rm := reports.NewReportMap()
 		report.report(reports.NewReporter(&rm), ir.Gateway{})
 		assert.Nil(t, acceptedCondition(t, rm, "chain-only"), "a policy that is applied in full is reported where it is applied")
+	})
+
+	t.Run("a listener that does not terminate TLS takes no setting that needs it to", func(t *testing.T) {
+		needsTermination := stubPolicyIR{portScoped: []string{"proxyProtocol"}, filterChain: []gwv1.ProtocolType{gwv1.TLSProtocolType}, terminatedOnly: true}
+		terminating := testListener("tls", gwv1.TLSProtocolType, listenerPolicyAtt("mtls", needsTermination))
+		passthrough := testListener("tls", gwv1.TLSProtocolType, listenerPolicyAtt("mtls", needsTermination))
+		passthrough.TLS = &gwv1.ListenerTLSConfig{Mode: new(gwv1.TLSModePassthrough)}
+
+		var report sectionPolicyReport
+		assert.Equal(t, []string{"mtls"}, policyNames(resolveSectionListenerPolicies(terminating, &report)))
+		assert.Empty(t, policyNames(resolveSectionListenerPolicies(passthrough, &report)))
 	})
 
 	t.Run("an HTTP listener takes no policy, except those with errors", func(t *testing.T) {
@@ -200,6 +218,26 @@ func TestSectionPolicyReport(t *testing.T) {
 			assert.Equal(t, string(shared.PolicyReasonInvalid), cond.Reason)
 		}
 		assert.Nil(t, acceptedCondition(t, rm, "invalid"), "a policy with errors is reported with its errors, elsewhere")
+	})
+
+	t.Run("a policy that no listener it targets can use is invalid, whatever the reason", func(t *testing.T) {
+		tcpOnly := stubPolicyIR{filterChain: []gwv1.ProtocolType{gwv1.TCPProtocolType}}
+		rm := report(t, ir.Gateway{},
+			testListener("http", gwv1.HTTPProtocolType, listenerPolicyAtt("nowhere", tcpOnly)),
+			testListener("https-b", gwv1.HTTPSProtocolType, listenerPolicyAtt("nowhere", tcpOnly), listenerPolicyAtt("unused", tcpOnly)),
+			testListener("https-a", gwv1.HTTPSProtocolType, listenerPolicyAtt("unused", tcpOnly)),
+		)
+		cond := acceptedCondition(t, rm, "nowhere")
+		require.NotNil(t, cond)
+		assert.Equal(t, metav1.ConditionFalse, cond.Status)
+		assert.Equal(t, string(shared.PolicyReasonInvalid), cond.Reason)
+		assert.Contains(t, cond.Message, "Not applied: all settings on HTTP listener http; all settings on listener https-b, which uses none of them. ")
+
+		cond = acceptedCondition(t, rm, "unused")
+		require.NotNil(t, cond)
+		assert.Equal(t, string(shared.PolicyReasonInvalid), cond.Reason)
+		assert.Equal(t, "Not applied: all settings on listeners https-a, https-b, which use none of them", cond.Message,
+			"nothing here can be set in a policy that targets the Gateway instead, so the message does not say so")
 	})
 
 	t.Run("a policy applied to another listener is partially valid", func(t *testing.T) {

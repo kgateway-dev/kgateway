@@ -73,6 +73,13 @@ spec:
       mode: Terminate
       certificateRefs:
       - name: server-cert-b
+  # Does not terminate TLS.
+  - name: tls-passthrough
+    protocol: TLS
+    port: 9445
+    hostname: passthrough.example.com
+    tls:
+      mode: Passthrough
 ---
 # The health check and gRPC stats filters go to the filter chain of https-a, and not to the one of
 # https-b on the same port.
@@ -213,6 +220,50 @@ spec:
   default:
     proxyProtocol: {}
 ---
+# Client certificate validation needs a listener that terminates TLS, so this policy has nothing
+# for a passthrough listener: it is reported as invalid, and not as partially valid.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: tls-passthrough-mtls-and-port
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+    sectionName: tls-passthrough
+  default:
+    proxyProtocol: {}
+    clientCertificateValidation:
+      mode: Require
+      caCertificateRefs:
+      - name: tenant-a-ca-cert
+        kind: Secret
+        group: ""
+---
+# Has settings for port 8080 only, where its HTTP listener cannot take them, and so nothing for
+# https-b on port 8443. Nothing of it is applied: it is reported as invalid and is not attached to
+# https-b, whose filter chain would otherwise report it as accepted.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: applies-nowhere
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+    sectionName: http
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+    sectionName: https-b
+  perPort:
+  - port: 8080
+    listener:
+      httpSettings:
+        serverName: only-for-8080
+---
 # Port-wide settings in a policy that targets the Gateway are applied to the port.
 apiVersion: gateway.kgateway.dev/v1alpha1
 kind: ListenerPolicy
@@ -275,4 +326,30 @@ spec:
     app: example
   ports:
   - port: 80
+    protocol: TCP
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: TLSRoute
+metadata:
+  name: passthrough-route
+spec:
+  parentRefs:
+  - name: example-gateway
+    sectionName: tls-passthrough
+  hostnames:
+  - "passthrough.example.com"
+  rules:
+  - backendRefs:
+    - name: example-tls-svc
+      port: 443
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: example-tls-svc
+spec:
+  selector:
+    app: example
+  ports:
+  - port: 443
     protocol: TCP

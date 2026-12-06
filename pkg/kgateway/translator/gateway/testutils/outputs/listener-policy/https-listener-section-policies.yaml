@@ -9,6 +9,16 @@ Clusters:
   ignoreHealthOnHostRemoval: true
   name: kube_default_example-svc_80
   type: EDS
+- commonLbConfig:
+    localityWeightedLbConfig: {}
+  connectTimeout: 5s
+  edsClusterConfig:
+    edsConfig:
+      ads: {}
+      resourceApiVersion: V3
+  ignoreHealthOnHostRemoval: true
+  name: kube_default_example-tls-svc_443
+  type: EDS
 Listeners:
 - address:
     socketAddress:
@@ -205,6 +215,35 @@ Listeners:
         perPortPolicy[8443].perConnectionBufferLimitBytes:
         - gateway.kgateway.dev/ListenerPolicy/default/gateway-per-port
   name: listener~9443
+  perConnectionBufferLimitBytes: 16384
+- address:
+    socketAddress:
+      address: '::'
+      ipv4Compat: true
+      portValue: 9445
+  filterChains:
+  - filterChainMatch:
+      serverNames:
+      - passthrough.example.com
+    filters:
+    - name: envoy.filters.network.tcp_proxy
+      typedConfig:
+        '@type': type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+        cluster: kube_default_example-tls-svc_443
+        statPrefix: tls_9445_default_passthrough-route
+    name: listener~9445-default.passthrough-route-rule-0
+  listenerFilters:
+  - name: envoy.filters.listener.tls_inspector
+    typedConfig:
+      '@type': type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector
+  metadata:
+    filterMetadata:
+      merge.ListenerPolicy.gateway.kgateway.dev:
+        default.perConnectionBufferLimitBytes:
+        - gateway.kgateway.dev/ListenerPolicy/default/gateway-and-section
+        perPortPolicy[8443].perConnectionBufferLimitBytes:
+        - gateway.kgateway.dev/ListenerPolicy/default/gateway-per-port
+  name: listener~9445
   perConnectionBufferLimitBytes: 16384
 Routes:
 - ignorePortInHostMatching: true
@@ -495,6 +534,32 @@ Statuses:
           kind: TLSRoute
         - group: gateway.networking.k8s.io
           kind: TCPRoute
+      - attachedRoutes: 1
+        conditions:
+        - lastTransitionTime: null
+          message: Successfully accepted Listener
+          reason: Accepted
+          status: "True"
+          type: Accepted
+        - lastTransitionTime: null
+          message: Successfully verified that Listener has no conflicts
+          reason: NoConflicts
+          status: "False"
+          type: Conflicted
+        - lastTransitionTime: null
+          message: Successfully resolved all references
+          reason: ResolvedRefs
+          status: "True"
+          type: ResolvedRefs
+        - lastTransitionTime: null
+          message: Successfully programmed Listener
+          reason: Programmed
+          status: "True"
+          type: Programmed
+        name: tls-passthrough
+        supportedKinds:
+        - group: gateway.networking.k8s.io
+          kind: TLSRoute
   httpRoutes:
     default/example-route:
       parents:
@@ -587,6 +652,30 @@ Statuses:
           name: example-gateway
           sectionName: https-c
   policies:
+    ListenerPolicy/default/applies-nowhere:
+      ancestors:
+      - ancestorRef:
+          group: gateway.networking.k8s.io
+          kind: Gateway
+          name: example-gateway
+          namespace: default
+        conditions:
+        - lastTransitionTime: null
+          message: 'Not applied: all settings on HTTP listener http; all settings
+            on listener https-b, which uses none of them. A policy that targets a
+            listener by sectionName only configures that listener''s filter chain.
+            Port-wide settings do not belong to one listener, and the HTTP listeners
+            on a port share one filter chain. Set these in a policy that targets the
+            Gateway, under default or perPort'
+          reason: Invalid
+          status: "False"
+          type: Accepted
+        - lastTransitionTime: null
+          message: ""
+          reason: Pending
+          status: "False"
+          type: Attached
+        controllerName: kgateway.dev/kgateway
     ListenerPolicy/default/gateway-and-section:
       ancestors:
       - ancestorRef:
@@ -759,6 +848,29 @@ Statuses:
           status: "False"
           type: Attached
         controllerName: kgateway.dev/kgateway
+    ListenerPolicy/default/tls-passthrough-mtls-and-port:
+      ancestors:
+      - ancestorRef:
+          group: gateway.networking.k8s.io
+          kind: Gateway
+          name: example-gateway
+          namespace: default
+        conditions:
+        - lastTransitionTime: null
+          message: 'Not applied: proxyProtocol on listener tls-passthrough. A policy
+            that targets a listener by sectionName only configures that listener''s
+            filter chain. Port-wide settings do not belong to one listener, and the
+            HTTP listeners on a port share one filter chain. Set these in a policy
+            that targets the Gateway, under default or perPort'
+          reason: Invalid
+          status: "False"
+          type: Accepted
+        - lastTransitionTime: null
+          message: ""
+          reason: Pending
+          status: "False"
+          type: Attached
+        controllerName: kgateway.dev/kgateway
     ListenerPolicy/default/two-ports:
       ancestors:
       - ancestorRef:
@@ -783,3 +895,28 @@ Statuses:
           status: "True"
           type: Attached
         controllerName: kgateway.dev/kgateway
+  tlsRoutes:
+    default/passthrough-route:
+      parents:
+      - conditions:
+        - lastTransitionTime: null
+          message: ""
+          reason: Accepted
+          status: "True"
+          type: Accepted
+        - lastTransitionTime: null
+          message: Successfully resolved all references
+          reason: ResolvedRefs
+          status: "True"
+          type: ResolvedRefs
+        - lastTransitionTime: null
+          message: Successfully programmed Route
+          reason: Programmed
+          status: "True"
+          type: kgateway.dev/Programmed
+        controllerName: kgateway
+        parentRef:
+          group: ""
+          kind: ""
+          name: example-gateway
+          sectionName: tls-passthrough
