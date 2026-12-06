@@ -228,6 +228,15 @@ spec:
     sectionName: https
 ```
 
+> [!NOTE]
+> `sectionName` applies filter-chain-scoped settings (`httpSettings`, `tcpSettings`,
+> `transportSocketConnectTimeout`, and `clientCertificateValidation`) to HTTPS, TLS, and TCP
+> listeners. Plain HTTP listeners on the same port share a single Envoy filter chain, so
+> `sectionName` is not supported on plain HTTP listeners, and port-wide Envoy listener settings
+> (`proxyProtocol`, `tcpKeepalive`, `perConnectionBufferLimitBytes`) cannot be combined with
+> `sectionName`. Target the Gateway without `sectionName` (using `default` or `perPort`) for
+> plain HTTP listeners and port-wide settings.
+
 ## Behaviour differences to check
 
 Config translation is unchanged — the same input produces the same Envoy `HttpConnectionManager`.

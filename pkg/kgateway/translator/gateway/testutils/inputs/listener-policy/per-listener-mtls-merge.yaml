@@ -74,7 +74,6 @@ spec:
     - group: gateway.networking.k8s.io
       kind: Gateway
       name: example-gateway
-      sectionName: tenant-a-https
   default:
     proxyProtocol: {}
 ---

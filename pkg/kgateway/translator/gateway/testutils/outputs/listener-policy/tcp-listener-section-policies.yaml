@@ -153,6 +153,27 @@ Statuses:
         - group: gateway.networking.k8s.io
           kind: TCPRoute
   policies:
+    ListenerPolicy/default/buffer-limit-only:
+      ancestors:
+      - ancestorRef:
+          group: gateway.networking.k8s.io
+          kind: Gateway
+          name: example-gateway
+          namespace: default
+        conditions:
+        - lastTransitionTime: null
+          message: perConnectionBufferLimitBytes cannot be set on a ListenerPolicy
+            targeting a listener by sectionName; target the Gateway without sectionName
+            (using default or perPort) instead
+          reason: Invalid
+          status: "False"
+          type: Accepted
+        - lastTransitionTime: null
+          message: ""
+          reason: Pending
+          status: "False"
+          type: Attached
+        controllerName: kgateway.dev/kgateway
     ListenerPolicy/default/gateway-wide-access-log:
       ancestors:
       - ancestorRef:
@@ -169,6 +190,27 @@ Statuses:
         - lastTransitionTime: null
           message: Overridden due to conflict with higher priority policy in target(s)
           reason: Overridden
+          status: "False"
+          type: Attached
+        controllerName: kgateway.dev/kgateway
+    ListenerPolicy/default/per-port-buffer-limit-only:
+      ancestors:
+      - ancestorRef:
+          group: gateway.networking.k8s.io
+          kind: Gateway
+          name: example-gateway
+          namespace: default
+        conditions:
+        - lastTransitionTime: null
+          message: perConnectionBufferLimitBytes cannot be set on a ListenerPolicy
+            targeting a listener by sectionName; target the Gateway without sectionName
+            (using default or perPort) instead
+          reason: Invalid
+          status: "False"
+          type: Accepted
+        - lastTransitionTime: null
+          message: ""
+          reason: Pending
           status: "False"
           type: Attached
         controllerName: kgateway.dev/kgateway

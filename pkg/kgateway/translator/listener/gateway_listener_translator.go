@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/kgateway-dev/kgateway/v2/api/annotations"
 	"github.com/kgateway-dev/kgateway/v2/api/conditions"
+	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/shared"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/extensions2/plugins/listenerpolicy"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/query"
 	route "github.com/kgateway-dev/kgateway/v2/pkg/kgateway/translator/httproute"
@@ -36,8 +38,9 @@ import (
 var logger = logging.New("translator/listener")
 
 const (
-	TcpTlsListenerNoBackendsMessage = "TCP/TLS listener has no valid backends or routes"
-	ResourceNotFoundMessageTemplate = "%s %s/%s not found."
+	TcpTlsListenerNoBackendsMessage                 = "TCP/TLS listener has no valid backends or routes"
+	ResourceNotFoundMessageTemplate                 = "%s %s/%s not found."
+	HttpSectionNameListenerPolicyUnsupportedMessage = "ListenerPolicy cannot target a plain HTTP listener by sectionName because HTTP listeners on the same port share a filter chain; target the Gateway without sectionName (using default or perPort) instead"
 )
 
 type ListenerTranslatorConfig struct {
@@ -972,6 +975,58 @@ func listenerHostnamePrecedence(hostname *gwv1.Hostname) (int, int) {
 	return 2, 0
 }
 
+func reportUnsupportedHttpSectionListenerPolicies(reporter reports.Reporter, parent httpFilterChainParent) {
+	if reporter == nil {
+		return
+	}
+	gk := wellknown.ListenerPolicyGVK.GroupKind()
+	for _, pol := range parent.attachedPolicies.Policies[gk] {
+		if pol.PolicyRef == nil {
+			continue
+		}
+		key := reports.PolicyKey{
+			Group:     pol.PolicyRef.Group,
+			Kind:      pol.PolicyRef.Kind,
+			Namespace: pol.PolicyRef.Namespace,
+			Name:      pol.PolicyRef.Name,
+		}
+		r := reporter.Policy(key, pol.Generation).AncestorRef(parent.gatewayListener.PolicyAncestorRef)
+		if len(pol.Errors) > 0 {
+			r.SetCondition(reports.PolicyCondition{
+				Type:               string(shared.PolicyConditionAccepted),
+				Status:             metav1.ConditionFalse,
+				Reason:             string(shared.PolicyReasonInvalid),
+				Message:            pol.FormatErrors(),
+				ObservedGeneration: pol.Generation,
+			})
+			continue
+		}
+		r.SetCondition(reports.PolicyCondition{
+			Type:               string(shared.PolicyConditionAccepted),
+			Status:             metav1.ConditionTrue,
+			Reason:             string(shared.PolicyReasonValid),
+			Message:            reports.PolicyAcceptedMsg,
+			ObservedGeneration: pol.Generation,
+		})
+		r.SetCondition(reports.PolicyCondition{
+			Type:               string(shared.PolicyConditionAttached),
+			Status:             metav1.ConditionFalse,
+			Reason:             string(shared.PolicyReasonInvalid),
+			Message:            HttpSectionNameListenerPolicyUnsupportedMessage,
+			ObservedGeneration: pol.Generation,
+		})
+	}
+}
+
+func withoutPolicyGK(policies ir.AttachedPolicies, gk schema.GroupKind) ir.AttachedPolicies {
+	if len(policies.Policies[gk]) == 0 {
+		return policies
+	}
+	filtered := maps.Clone(policies.Policies)
+	delete(filtered, gk)
+	return ir.AttachedPolicies{Policies: filtered}
+}
+
 func (httpFilterChain *httpFilterChain) translateHttpFilterChain(
 	ctx context.Context,
 	parentName string,
@@ -979,6 +1034,7 @@ func (httpFilterChain *httpFilterChain) translateHttpFilterChain(
 ) ir.HttpFilterChainIR {
 	routesByHost := map[string]routeutils.SortableRoutes{}
 	for _, parent := range httpFilterChain.parents {
+		reportUnsupportedHttpSectionListenerPolicies(reporter, parent)
 		buildRoutesPerHostWithHostnamesFilter(
 			ctx,
 			routesByHost,
@@ -1030,11 +1086,15 @@ func (httpFilterChain *httpFilterChain) translateHttpFilterChain(
 		}
 		virtualHostNames[vhostName] = true
 
+		// ListenerPolicy does not apply at VirtualHost scope and cannot target plain HTTP
+		// listeners by sectionName; exclude it so runVhostPlugins does not falsely mark it Attached.
+		vhostPolicies := withoutPolicyGK(attachedPolicies, wellknown.ListenerPolicyGVK.GroupKind())
+
 		virtualHosts = append(virtualHosts, &ir.VirtualHost{
 			Name:             vhostName,
 			Hostname:         host,
 			Rules:            vhostRoutes.ToRoutes(),
-			AttachedPolicies: attachedPolicies,
+			AttachedPolicies: vhostPolicies,
 			ParentRef:        listenerRef,
 		})
 	}
@@ -1492,6 +1552,9 @@ func listenerPolicyCertSource(attachedPolicies ir.AttachedPolicies) *clientCertS
 	var refs []caCertRef
 	var require bool
 	for _, polAtt := range attachedPolicies.Policies[wellknown.ListenerPolicyGVK.GroupKind()] {
+		if len(polAtt.Errors) > 0 {
+			continue
+		}
 		listenerPol, ok := polAtt.PolicyIr.(*listenerpolicy.ListenerPolicyIR)
 		if !ok || listenerPol == nil || polAtt.PolicyRef == nil {
 			// Every ListenerPolicy attachment records its policy; only global policies, which are never

@@ -215,11 +215,8 @@ func (h *hcmNetworkFilterTranslator) computeNetworkFilters(l ir.HttpFilterChainI
 	// 1. Initialize the HttpConnectionManager (HCM)
 	httpConnectionManager := h.initializeHCM()
 
-	// 2. Apply HttpFilters
-	var err error
-	httpConnectionManager.HttpFilters = h.computeHttpFilters(l)
-
-	// 3. Allow any HCM plugins to make their changes, with respect to any changes the core plugin made
+	// 2. Allow any HCM plugins to make their changes before HTTP filters are computed,
+	// so plugins can record per-filter-chain HTTP filters (such as health check or gRPC stats).
 	var attachedPolicies ir.AttachedPolicies
 	// Listener policies take precedence over gateway policies, so they are ordered first
 	attachedPolicies.Append(l.AttachedPolicies, h.gateway.AttachedHttpPolicies)
@@ -229,9 +226,10 @@ func (h *hcmNetworkFilterTranslator) computeNetworkFilters(l ir.HttpFilterChainI
 		ancestorRef: h.policyAncestorRef,
 	}, func(pass *TranslationPass, pol *ir.PolicyAtt) error {
 		pctx := &ir.HcmContext{
-			ListenerPort: h.lis.BindPort,
-			Policy:       pol.PolicyIr,
-			Gateway:      h.gateway,
+			ListenerPort:    h.lis.BindPort,
+			FilterChainName: l.FilterChainName,
+			Policy:          pol.PolicyIr,
+			Gateway:         h.gateway,
 		}
 		if err := pass.ApplyHCM(pctx, httpConnectionManager); err != nil {
 			h.listenerReporter.SetCondition(sdkreporter.ListenerCondition{
@@ -243,6 +241,9 @@ func (h *hcmNetworkFilterTranslator) computeNetworkFilters(l ir.HttpFilterChainI
 		}
 		return nil
 	})
+
+	// 3. Apply HttpFilters
+	httpConnectionManager.HttpFilters = h.computeHttpFilters(l)
 
 	// TODO: should we enable websockets by default?
 
@@ -508,14 +509,23 @@ func (h *filterChainTranslator) applyTcpProxyPolicies(l ir.TcpIR, out *envoytcp.
 			continue
 		}
 		// Gateway-wide policies get their status from runListenerPlugins. Policies attached to
-		// this chain's Gateway listener only get it here, and only when they have an effect on
-		// TCP filter chains. The others are left out of the merge as well, so that they do not
-		// show up in the merge origins of the policies that do apply.
+		// this chain's Gateway listener only get it here: errored policies are reported as
+		// Accepted=False without entering the merge, and valid policies are included only when
+		// they have an effect on TCP filter chains. The others are left out of the merge as well,
+		// so that they do not show up in the merge origins of the policies that do apply.
+		var errored []ir.PolicyAtt
 		pols = nil
 		for _, pol := range l.AttachedPolicies.Policies[gk] {
+			if len(pol.Errors) > 0 {
+				errored = append(errored, pol)
+				continue
+			}
 			if tcpPass.AppliesToTcpFilterChain(pol.PolicyIr, h.listener.BindPort) {
 				pols = append(pols, pol)
 			}
+		}
+		if h.reporter != nil && len(errored) > 0 {
+			reportPolicyAcceptanceStatus(h.reporter, h.listener.PolicyAncestorRef, errored...)
 		}
 		// Gateway-wide policies are reported again alongside listener policies so that
 		// overriding them is reflected in their attachment state.

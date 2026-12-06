@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"strings"
 	"time"
 
 	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
@@ -191,11 +192,68 @@ type listenerPolicyPluginGwPass struct {
 	ir.UnimplementedProxyTranslationPass
 	reporter reporter.Reporter
 
-	healthCheckPolicy map[uint32]*healthcheckv3.HealthCheck
-	grpcStats         map[uint32]*grpcstatsv3.FilterConfig
+	healthCheckPolicy map[string]*healthcheckv3.HealthCheck
+	grpcStats         map[string]*grpcstatsv3.FilterConfig
 }
 
 var _ ir.ProxyTranslationPass = &listenerPolicyPluginGwPass{}
+
+func hasSectionNameTarget(spec *kgateway.ListenerPolicySpec) bool {
+	for _, ref := range spec.TargetRefs {
+		if ref.SectionName != nil && *ref.SectionName != "" {
+			return true
+		}
+	}
+	for _, sel := range spec.TargetSelectors {
+		if sel.SectionName != nil && *sel.SectionName != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func portWideFieldsOnConfig(cfg *kgateway.ListenerConfig) []string {
+	if cfg == nil {
+		return nil
+	}
+	var fields []string
+	if cfg.ProxyProtocol != nil {
+		fields = append(fields, "proxyProtocol")
+	}
+	if cfg.TCPKeepalive != nil {
+		fields = append(fields, "tcpKeepalive")
+	}
+	if cfg.PerConnectionBufferLimitBytes != nil {
+		fields = append(fields, "perConnectionBufferLimitBytes")
+	}
+	return fields
+}
+
+func validateSectionNameScope(spec *kgateway.ListenerPolicySpec) error {
+	if !hasSectionNameTarget(spec) {
+		return nil
+	}
+	seen := map[string]struct{}{}
+	var fields []string
+	addFields := func(cfg *kgateway.ListenerConfig) {
+		for _, f := range portWideFieldsOnConfig(cfg) {
+			if _, ok := seen[f]; !ok {
+				seen[f] = struct{}{}
+				fields = append(fields, f)
+			}
+		}
+	}
+	if spec.Default != nil {
+		addFields(&spec.Default.ListenerConfig)
+	}
+	for i := range spec.PerPort {
+		addFields(&spec.PerPort[i].Listener)
+	}
+	if len(fields) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%s cannot be set on a ListenerPolicy targeting a listener by sectionName; target the Gateway without sectionName (using default or perPort) instead", strings.Join(fields, ", "))
+}
 
 func newListenerPolicyIR(
 	krtctx krt.HandlerContext,
@@ -208,6 +266,9 @@ func newListenerPolicyIR(
 		return nil, nil
 	}
 	errs := []error{}
+	if err := validateSectionNameScope(spec); err != nil {
+		errs = append(errs, err)
+	}
 	perPort := map[uint32]listenerPolicy{}
 	for _, portConfig := range spec.PerPort {
 		pol, errs2 := newListenerPolicy(krtctx, commoncol, objSrc, &portConfig.Listener)
@@ -280,8 +341,8 @@ func NewPlugin(ctx context.Context, commoncol *collections.CommonCollections) sd
 func NewGatewayTranslationPass(tctx ir.GwTranslationCtx, reporter reporter.Reporter) ir.ProxyTranslationPass {
 	return &listenerPolicyPluginGwPass{
 		reporter:          reporter,
-		healthCheckPolicy: map[uint32]*healthcheckv3.HealthCheck{},
-		grpcStats:         map[uint32]*grpcstatsv3.FilterConfig{},
+		healthCheckPolicy: map[string]*healthcheckv3.HealthCheck{},
+		grpcStats:         map[string]*grpcstatsv3.FilterConfig{},
 	}
 }
 
@@ -322,10 +383,6 @@ func (p *listenerPolicyPluginGwPass) ApplyListenerPlugin(
 	if cfg.perConnectionBufferLimitBytes != nil {
 		out.PerConnectionBufferLimitBytes = &wrapperspb.UInt32Value{Value: *cfg.perConnectionBufferLimitBytes}
 	}
-	if http := cfg.http; http != nil {
-		p.healthCheckPolicy[pCtx.Port] = http.healthCheckPolicy
-		p.grpcStats[pCtx.Port] = http.grpcStats
-	}
 }
 
 // ApplyPostListener runs after FilterChains have been built so the plugin can set
@@ -350,7 +407,7 @@ func (p *listenerPolicyPluginGwPass) ApplyPostListener(
 func (p *listenerPolicyPluginGwPass) HttpFilters(hCtx ir.HttpFiltersContext, fc ir.FilterChainCommon) ([]filters.StagedHttpFilter, error) {
 	var stagedFilters []filters.StagedHttpFilter
 
-	if healthCheckPolicy := p.healthCheckPolicy[hCtx.ListenerPort]; healthCheckPolicy != nil {
+	if healthCheckPolicy := p.healthCheckPolicy[fc.FilterChainName]; healthCheckPolicy != nil {
 		// Add the health check filter after the authz filter but before the rate limit filter
 		// This allows the health check filter to be secured by authz if needed, but ensures it won't be rate limited
 		stagedFilter, err := filters.NewStagedFilter(
@@ -364,7 +421,7 @@ func (p *listenerPolicyPluginGwPass) HttpFilters(hCtx ir.HttpFiltersContext, fc 
 		stagedFilters = append(stagedFilters, stagedFilter)
 	}
 
-	if grpcStats := p.grpcStats[hCtx.ListenerPort]; grpcStats != nil {
+	if grpcStats := p.grpcStats[fc.FilterChainName]; grpcStats != nil {
 		// Place the gRPC stats filter just before the router so it observes the
 		// final request/response and can emit per-method grpc-status metrics.
 		stagedFilter, err := filters.NewStagedFilter(
@@ -389,6 +446,13 @@ func (p *listenerPolicyPluginGwPass) ApplyHCM(
 	policy := cfg.http
 	if policy == nil {
 		return nil
+	}
+
+	if policy.healthCheckPolicy != nil {
+		p.healthCheckPolicy[pCtx.FilterChainName] = policy.healthCheckPolicy
+	}
+	if policy.grpcStats != nil {
+		p.grpcStats[pCtx.FilterChainName] = policy.grpcStats
 	}
 
 	// translate access logging configuration
