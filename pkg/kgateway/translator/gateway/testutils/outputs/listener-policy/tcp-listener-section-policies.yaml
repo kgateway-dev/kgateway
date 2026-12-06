@@ -195,6 +195,26 @@ Statuses:
           status: "False"
           type: Attached
         controllerName: kgateway.dev/kgateway
+    ListenerPolicy/default/http-settings-only:
+      ancestors:
+      - ancestorRef:
+          group: gateway.networking.k8s.io
+          kind: Gateway
+          name: example-gateway
+          namespace: default
+        conditions:
+        - lastTransitionTime: null
+          message: 'Not applied: all settings on listener tcp, which uses none of
+            them'
+          reason: Invalid
+          status: "False"
+          type: Accepted
+        - lastTransitionTime: null
+          message: ""
+          reason: Pending
+          status: "False"
+          type: Attached
+        controllerName: kgateway.dev/kgateway
     ListenerPolicy/default/per-port-buffer-limit-only:
       ancestors:
       - ancestorRef:

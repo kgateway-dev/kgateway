@@ -38,15 +38,22 @@ type sectionScopedPolicy interface {
 	// WithoutPortScoped returns the policy without those settings.
 	WithoutPortScoped() ir.PolicyIR
 	// AppliesToFilterChain reports whether the policy has, for a listener of protocol on port, any
-	// setting that configures the listener's filter chain.
-	AppliesToFilterChain(protocol gwv1.ProtocolType, port uint32) bool
+	// setting that configures the listener's filter chain. terminatesTLS says whether the listener
+	// terminates TLS.
+	AppliesToFilterChain(protocol gwv1.ProtocolType, terminatesTLS bool, port uint32) bool
+}
+
+// terminatesTLS reports whether listener terminates TLS, as translateTLSConfig decides it.
+func terminatesTLS(listener ir.Listener) bool {
+	return listener.TLS != nil && listener.TLS.Mode != nil && *listener.TLS.Mode == gwv1.TLSModeTerminate
 }
 
 // resolveSectionListenerPolicies returns listener with the ListenerPolicies that target it by
 // sectionName reduced to what its filter chain takes: without their port-scoped settings, and
 // without the policies that have nothing for the filter chain. What is left out is recorded in
-// report. Policies with errors are not resolved: their status reports the errors, and they keep
-// replacing what they are attached to.
+// report. A policy that stays attached is one the filter chain applies, so that the translation of
+// the filter chain only reports policies it applies. Policies with errors are not resolved: their
+// status reports the errors, and they keep replacing what they are attached to.
 func resolveSectionListenerPolicies(listener ir.Listener, report *sectionPolicyReport) ir.Listener {
 	pols := listener.AttachedPolicies.Policies[listenerPolicyGK]
 	if len(pols) == 0 {
@@ -61,21 +68,22 @@ func resolveSectionListenerPolicies(listener ir.Listener, report *sectionPolicyR
 			resolved = append(resolved, pol)
 			continue
 		}
-		applies := scoped.AppliesToFilterChain(listener.Protocol, port)
 		if listener.Protocol == gwv1.HTTPProtocolType {
 			report.add(pol, listener, sectionPolicyResult{sharedFilterChain: true})
 			changed = true
 			continue
 		}
 		portScoped := scoped.PortScopedSettings(port)
+		applies := scoped.AppliesToFilterChain(listener.Protocol, terminatesTLS(listener), port)
 		report.add(pol, listener, sectionPolicyResult{portScoped: portScoped, applied: applies})
-		if len(portScoped) == 0 {
-			resolved = append(resolved, pol)
-			continue
-		}
-		changed = true
-		if applies {
+		switch {
+		case !applies:
+			changed = true
+		case len(portScoped) > 0:
+			changed = true
 			pol.PolicyIr = scoped.WithoutPortScoped()
+			resolved = append(resolved, pol)
+		default:
 			resolved = append(resolved, pol)
 		}
 	}
@@ -117,6 +125,10 @@ type sectionPolicyStatus struct {
 	portScoped map[string][]string
 	// sharedFilterChain holds the names of the HTTP listeners the policy targets.
 	sharedFilterChain []string
+	// unused holds the names of the other listeners whose filter chain takes nothing of the
+	// policy, which has no port-scoped setting for them either: it has no setting for a filter
+	// chain of their protocol, or none for their port.
+	unused []string
 	// applied is set once a listener's filter chain takes settings of the policy.
 	applied bool
 }
@@ -142,6 +154,8 @@ func (r *sectionPolicyReport) add(pol ir.PolicyAtt, listener ir.Listener, result
 	}
 	if result.sharedFilterChain {
 		status.sharedFilterChain = append(status.sharedFilterChain, name)
+	} else if !result.applied && len(result.portScoped) == 0 {
+		status.unused = append(status.unused, name)
 	}
 	status.applied = status.applied || result.applied
 }
@@ -167,7 +181,7 @@ func (r *sectionPolicyReport) report(reporter reports.Reporter, gateway ir.Gatew
 	}
 	for _, status := range r.policies {
 		ref := status.policy.PolicyRef
-		if len(status.portScoped) == 0 && len(status.sharedFilterChain) == 0 || gatewayWide[ref.ID()] {
+		if len(status.portScoped) == 0 && len(status.sharedFilterChain) == 0 && len(status.unused) == 0 || gatewayWide[ref.ID()] {
 			continue
 		}
 		condition := reports.PolicyCondition{
@@ -191,7 +205,8 @@ func (r *sectionPolicyReport) report(reporter reports.Reporter, gateway ir.Gatew
 }
 
 // sectionPolicyNotAppliedMsg ends the message of the Accepted condition of a policy that targets a
-// listener by sectionName and has settings that are not applied. It follows their names.
+// listener by sectionName and has port-scoped settings, or targets an HTTP listener. It follows the
+// names of what is not applied.
 const sectionPolicyNotAppliedMsg = "A policy that targets a listener by sectionName only configures that listener's filter " +
 	"chain. Port-wide settings do not belong to one listener, and the HTTP listeners on a port share one filter chain. " +
 	"Set these in a policy that targets the Gateway, under default or perPort"
@@ -211,7 +226,19 @@ func (s *sectionPolicyStatus) message() string {
 	if len(s.sharedFilterChain) > 0 {
 		parts = append(parts, "all settings on "+listenerNames("HTTP listener", s.sharedFilterChain))
 	}
-	return "Not applied: " + strings.Join(parts, "; ") + ". " + sectionPolicyNotAppliedMsg
+	explain := len(parts) > 0
+	if len(s.unused) > 0 {
+		verb := "uses"
+		if len(s.unused) > 1 {
+			verb = "use"
+		}
+		parts = append(parts, fmt.Sprintf("all settings on %s, which %s none of them", listenerNames("listener", s.unused), verb))
+	}
+	message := "Not applied: " + strings.Join(parts, "; ")
+	if explain {
+		message += ". " + sectionPolicyNotAppliedMsg
+	}
+	return message
 }
 
 func listenerNames(noun string, names []string) string {

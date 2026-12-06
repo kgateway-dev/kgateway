@@ -72,7 +72,8 @@ spec:
   default:
     perConnectionBufferLimitBytes: 4096
 ---
-# httpSettings has no effect on a TCP listener.
+# httpSettings has no effect on a TCP listener: the policy is not attached, and its status says
+# that the listener uses none of its settings.
 apiVersion: gateway.kgateway.dev/v1alpha1
 kind: ListenerPolicy
 metadata:
