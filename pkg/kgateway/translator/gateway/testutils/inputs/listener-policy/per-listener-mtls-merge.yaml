@@ -65,6 +65,9 @@ spec:
       certificateRefs:
       - name: server-cert-b
 ---
+# proxyProtocol configures the whole port, so it is not applied from a policy that targets a
+# listener. The server name keeps the policy among those of the listener's filter chain, where it
+# is merged with per-listener-mtls.
 apiVersion: gateway.kgateway.dev/v1alpha1
 kind: ListenerPolicy
 metadata:
@@ -77,6 +80,8 @@ spec:
       sectionName: tenant-a-https
   default:
     proxyProtocol: {}
+    httpSettings:
+      serverName: tenant-a
 ---
 apiVersion: gateway.kgateway.dev/v1alpha1
 kind: ListenerPolicy

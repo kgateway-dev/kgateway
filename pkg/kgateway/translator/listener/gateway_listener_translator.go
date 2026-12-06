@@ -84,7 +84,10 @@ func mergeGWListeners(
 		Queries:  queries,
 		settings: settings,
 	}
+	var sectionPolicies sectionPolicyReport
 	for _, listener := range listeners {
+		listener = resolveSectionListenerPolicies(listener, &sectionPolicies)
+		reportInvalidListenerPolicies(reporter, listener)
 		result := routesForGw.GetListenerResult(listener.Parent, string(listener.Name))
 		parentReporter := listener.GetParentReporter(reporter)
 		listenerReporter := parentReporter.ListenerName(string(listener.Name))
@@ -94,6 +97,7 @@ func mergeGWListeners(
 		}
 		ml.AppendListener(listener, routes, listenerReporter)
 	}
+	sectionPolicies.report(reporter, parentGw)
 	return ml
 }
 

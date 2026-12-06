@@ -249,6 +249,15 @@ type TcpFilterChainPolicyPass interface {
 	AppliesToTcpFilterChain(policy PolicyIR, listenerPort uint32) bool
 }
 
+// PolicyHttpFiltersPass is implemented by a ProxyTranslationPass that derives HTTP filters from its
+// policy for a filter chain. HttpFilters gets no policy: it is called once per filter chain for
+// every plugin, whatever is attached. PolicyHttpFilters is called right after it, for a plugin that
+// merges its policies and has some attached to the filter chain's listener or to the Gateway, with
+// the result of merging them. This is the policy that ApplyHCM gets for the same filter chain.
+type PolicyHttpFiltersPass interface {
+	PolicyHttpFilters(hCtx HttpFiltersContext, fc FilterChainCommon, policy PolicyIR) ([]filters.StagedHttpFilter, error)
+}
+
 type UnimplementedProxyTranslationPass struct{}
 
 var _ ProxyTranslationPass = UnimplementedProxyTranslationPass{}

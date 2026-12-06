@@ -57,7 +57,8 @@ spec:
           stringFormat: "%DOWNSTREAM_REMOTE_ADDRESS%\n"
 ---
 # Listener-level fields of a sectionName-targeted ListenerPolicy are not applied, so a policy
-# that sets nothing else must not be reported as attached to the TCP listener.
+# that sets nothing else must not be reported as attached to the TCP listener. Its status says
+# that the field is not applied.
 apiVersion: gateway.kgateway.dev/v1alpha1
 kind: ListenerPolicy
 metadata:
