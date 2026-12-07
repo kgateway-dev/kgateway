@@ -33,10 +33,10 @@ data:
       stats_matcher:
         exclusion_list:
           patterns:
-            - prefix: http.
-            - suffix: .rq_total
+            - prefix: "http."
+            - suffix: ".rq_total"
             - safe_regex:
-                regex: ^cluster\..*\.upstream_cx_active$
+                regex: "^cluster\\..*\\.upstream_cx_active$"
     static_resources:
       listeners:
       - name: readiness_listener
@@ -117,7 +117,7 @@ data:
                                 string_match:
                                   exact: GET
                           route:
-                            prefix_rewrite: /stats/prometheus?usedonly
+                            prefix_rewrite: "/stats/prometheus?usedonly"
                             cluster: admin_port_cluster
                         - match:
                             prefix: "/stats"
@@ -126,7 +126,7 @@ data:
                                 string_match:
                                   exact: GET
                           route:
-                            prefix_rewrite: /stats
+                            prefix_rewrite: "/stats"
                             cluster: admin_port_cluster
                 http_filters:
                   - name: envoy.filters.http.router
