@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 
 	xdscorev3 "github.com/cncf/xds/go/xds/core/v3"
@@ -382,10 +384,11 @@ func ResolveExtHttpService(
 	// Configure authorization request
 	if httpService.AuthorizationRequest != nil && len(httpService.AuthorizationRequest.HeadersToAdd) > 0 {
 		headers := make([]*envoycorev3.HeaderValue, 0, len(httpService.AuthorizationRequest.HeadersToAdd))
-		for k, v := range httpService.AuthorizationRequest.HeadersToAdd {
+		// Sorted so that TrafficPolicyGatewayExtensionIR.Equals is stable across recomputes.
+		for _, k := range slices.Sorted(maps.Keys(httpService.AuthorizationRequest.HeadersToAdd)) {
 			headers = append(headers, &envoycorev3.HeaderValue{
 				Key:   k,
-				Value: v,
+				Value: httpService.AuthorizationRequest.HeadersToAdd[k],
 			})
 		}
 		envoyHttpService.AuthorizationRequest = &envoy_ext_authz_v3.AuthorizationRequest{

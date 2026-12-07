@@ -17,6 +17,13 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref_name }}
   cancel-in-progress: true
 
+# The merge queue runs this workflow with the base repository's token and
+# secrets, so keep the token read-only. actions: read is for prep-go-runner's
+# cancel step and for the e2e image waiter, which read this repo's workflow runs.
+permissions:
+  contents: read
+  actions: read
+
 jobs:
   build_e2e_images:
     name: Build End-to-End Images
@@ -213,7 +220,22 @@ jobs:
           BUILD_JOB_NAME: Build End-to-End Images
           UPLOAD_STEP_NAME: Upload shared e2e images
         run: bash hack/ci/wait-for-e2e-images.sh
+      # The artifact service can lag the upload step's success by a few seconds,
+      # reporting the artifact as missing by name or by ID. The waiter cannot see
+      # that lag, so retry the download once after a pause.
       - name: Download shared e2e images
+        id: download_images
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: e2e-shared-images
+          path: _output/e2e-images
+      - name: Pause before retrying the shared e2e image download
+        if: ${{ steps.download_images.outcome == 'failure' }}
+        shell: bash
+        run: sleep 30
+      - name: Retry shared e2e image download
+        if: ${{ steps.download_images.outcome == 'failure' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: e2e-shared-images
