@@ -932,6 +932,7 @@ type GrpcStatusFilter struct {
 
 // Tracing represents the top-level Envoy's tracer.
 // Ref: https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/filters/network/http_connection_manager/v3/http_connection_manager.proto#extensions-filters-network-http-connection-manager-v3-httpconnectionmanager-tracing
+// +kubebuilder:validation:XValidation:message="upstreamOperation requires spawnUpstreamSpan to be true",rule="!has(self.upstreamOperation) || (has(self.spawnUpstreamSpan) && self.spawnUpstreamSpan)"
 type Tracing struct {
 	// Provider defines the upstream to which envoy sends traces
 	// +required
@@ -972,6 +973,27 @@ type Tracing struct {
 	// Link to envoy docs for more info
 	// +optional
 	SpawnUpstreamSpan *bool `json:"spawnUpstreamSpan,omitempty"`
+
+	// Operation is the operation name of the downstream span.
+	// It is an Envoy format string, so command operators such as
+	// `%REQ(:AUTHORITY)%` may be used; unknown operators are replaced with an empty string.
+	// When set, this takes precedence over the route decorator and the
+	// `x-envoy-decorator-operation` header.
+	// Ref: https://www.envoyproxy.io/docs/envoy/latest/configuration/observability/access_log/usage#command-operators
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=2048
+	Operation *string `json:"operation,omitempty"`
+
+	// UpstreamOperation is the operation name of the upstream span.
+	// It is an Envoy format string, so command operators such as
+	// `%REQ(:AUTHORITY)%` may be used; unknown operators are replaced with an empty string.
+	// It requires spawnUpstreamSpan to be true (enforced by validation).
+	// Ref: https://www.envoyproxy.io/docs/envoy/latest/configuration/observability/access_log/usage#command-operators
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=2048
+	UpstreamOperation *string `json:"upstreamOperation,omitempty"`
 }
 
 // Describes attributes for the active span.
@@ -1249,6 +1271,15 @@ type EnvoyHealthCheck struct {
 type GrpcStats struct {
 	// StatsForAllMethods enables emitting stats for every gRPC method seen on the
 	// listener. Mutually exclusive with methodAllowlist.
+	//
+	// Every distinct method name that a client sends creates a new set of stats,
+	// and Envoy never frees them, so clients can grow proxy memory and the
+	// /metrics output without bound by sending made-up method names. Envoy
+	// documents this option as safe only when all clients are trusted. For a
+	// listener that untrusted clients can reach, use methodAllowlist instead.
+	// Only requests that a route sends to a backend are counted, so a listener
+	// whose GRPCRoutes match only exact service and method pairs creates stats
+	// for those names alone.
 	// +optional
 	StatsForAllMethods *bool `json:"statsForAllMethods,omitempty"`
 

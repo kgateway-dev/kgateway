@@ -1801,6 +1801,15 @@ spec:
                             description: |-
                               StatsForAllMethods enables emitting stats for every gRPC method seen on the
                               listener. Mutually exclusive with methodAllowlist.
+
+                              Every distinct method name that a client sends creates a new set of stats,
+                              and Envoy never frees them, so clients can grow proxy memory and the
+                              /metrics output without bound by sending made-up method names. Envoy
+                              documents this option as safe only when all clients are trusted. For a
+                              listener that untrusted clients can reach, use methodAllowlist instead.
+                              Only requests that a route sends to a backend are counted, so a listener
+                              whose GRPCRoutes match only exact service and method pairs creates stats
+                              for those names alone.
                             type: boolean
                         type: object
                         x-kubernetes-validations:
@@ -3189,6 +3198,17 @@ spec:
                             maximum: 2147483647
                             minimum: 1
                             type: integer
+                          operation:
+                            description: |-
+                              Operation is the operation name of the downstream span.
+                              It is an Envoy format string, so command operators such as
+                              `%REQ(:AUTHORITY)%` may be used; unknown operators are replaced with an empty string.
+                              When set, this takes precedence over the route decorator and the
+                              `x-envoy-decorator-operation` header.
+                              Ref: https://www.envoyproxy.io/docs/envoy/latest/configuration/observability/access_log/usage#command-operators
+                            maxLength: 2048
+                            minLength: 1
+                            type: string
                           overallSampling:
                             description: Target percentage of requests managed by
                               this HTTP connection manager that will be traced after
@@ -3603,6 +3623,16 @@ spec:
                               Create separate tracing span for each upstream request if true. Defaults to false
                               Link to envoy docs for more info
                             type: boolean
+                          upstreamOperation:
+                            description: |-
+                              UpstreamOperation is the operation name of the upstream span.
+                              It is an Envoy format string, so command operators such as
+                              `%REQ(:AUTHORITY)%` may be used; unknown operators are replaced with an empty string.
+                              It requires spawnUpstreamSpan to be true (enforced by validation).
+                              Ref: https://www.envoyproxy.io/docs/envoy/latest/configuration/observability/access_log/usage#command-operators
+                            maxLength: 2048
+                            minLength: 1
+                            type: string
                           verbose:
                             description: Whether to annotate spans with additional
                               data. If true, spans will include logs for stream events.
@@ -3611,6 +3641,11 @@ spec:
                         required:
                         - provider
                         type: object
+                        x-kubernetes-validations:
+                        - message: upstreamOperation requires spawnUpstreamSpan to
+                            be true
+                          rule: '!has(self.upstreamOperation) || (has(self.spawnUpstreamSpan)
+                            && self.spawnUpstreamSpan)'
                       upgradeConfig:
                         description: |-
                           UpgradeConfig contains configuration for HTTP upgrades like WebSocket.
@@ -6865,6 +6900,15 @@ spec:
                                   description: |-
                                     StatsForAllMethods enables emitting stats for every gRPC method seen on the
                                     listener. Mutually exclusive with methodAllowlist.
+
+                                    Every distinct method name that a client sends creates a new set of stats,
+                                    and Envoy never frees them, so clients can grow proxy memory and the
+                                    /metrics output without bound by sending made-up method names. Envoy
+                                    documents this option as safe only when all clients are trusted. For a
+                                    listener that untrusted clients can reach, use methodAllowlist instead.
+                                    Only requests that a route sends to a backend are counted, so a listener
+                                    whose GRPCRoutes match only exact service and method pairs creates stats
+                                    for those names alone.
                                   type: boolean
                               type: object
                               x-kubernetes-validations:
@@ -8269,6 +8313,17 @@ spec:
                                   maximum: 2147483647
                                   minimum: 1
                                   type: integer
+                                operation:
+                                  description: |-
+                                    Operation is the operation name of the downstream span.
+                                    It is an Envoy format string, so command operators such as
+                                    `%REQ(:AUTHORITY)%` may be used; unknown operators are replaced with an empty string.
+                                    When set, this takes precedence over the route decorator and the
+                                    `x-envoy-decorator-operation` header.
+                                    Ref: https://www.envoyproxy.io/docs/envoy/latest/configuration/observability/access_log/usage#command-operators
+                                  maxLength: 2048
+                                  minLength: 1
+                                  type: string
                                 overallSampling:
                                   description: Target percentage of requests managed
                                     by this HTTP connection manager that will be traced
@@ -8700,6 +8755,16 @@ spec:
                                     Create separate tracing span for each upstream request if true. Defaults to false
                                     Link to envoy docs for more info
                                   type: boolean
+                                upstreamOperation:
+                                  description: |-
+                                    UpstreamOperation is the operation name of the upstream span.
+                                    It is an Envoy format string, so command operators such as
+                                    `%REQ(:AUTHORITY)%` may be used; unknown operators are replaced with an empty string.
+                                    It requires spawnUpstreamSpan to be true (enforced by validation).
+                                    Ref: https://www.envoyproxy.io/docs/envoy/latest/configuration/observability/access_log/usage#command-operators
+                                  maxLength: 2048
+                                  minLength: 1
+                                  type: string
                                 verbose:
                                   description: Whether to annotate spans with additional
                                     data. If true, spans will include logs for stream
@@ -8708,6 +8773,11 @@ spec:
                               required:
                               - provider
                               type: object
+                              x-kubernetes-validations:
+                              - message: upstreamOperation requires spawnUpstreamSpan
+                                  to be true
+                                rule: '!has(self.upstreamOperation) || (has(self.spawnUpstreamSpan)
+                                  && self.spawnUpstreamSpan)'
                             upgradeConfig:
                               description: |-
                                 UpgradeConfig contains configuration for HTTP upgrades like WebSocket.
