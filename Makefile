@@ -102,7 +102,7 @@ else
 	OSV_SCANNER_PLATFORM := --platform=linux/amd64
 endif
 
-export ENVOY_IMAGE ?= envoyproxy/envoy:v1.39.6
+export ENVOY_IMAGE ?= envoyproxy/envoy:v1.40.2
 
 # ENVOY_IMAGE is used by some of the *-docker targets which are used by CI e2e tests, so figure out the correct image
 # to use base on GOARCH. This doesn't affect goreleaser
@@ -436,6 +436,14 @@ E2E_SHARED_IMAGE_TAGS = \
 	$(IMAGE_REGISTRY)/$(SDS_IMAGE_REPO):$(VERSION) \
 	$(IMAGE_REGISTRY)/$(DUMMY_IDP_IMAGE_REPO):$(DUMMY_IDP_VERSION) \
 	$(IMAGE_REGISTRY)/$(EXTPROC_SERVER_IMAGE_REPO):$(EXTPROC_SERVER_VERSION)
+
+# Load prebuilt kgateway images into the kind or k3d cluster named by CLUSTER_NAME.
+.PHONY: cluster-load
+ifeq ($(CLUSTER_TYPE),k3d)
+cluster-load: k3d-load
+else
+cluster-load: kind-load
+endif
 
 .PHONY: cluster-load-extproc-server
 ifeq ($(CLUSTER_TYPE),k3d)
@@ -850,7 +858,8 @@ sds-docker: $(SDS_OUTPUT_DIR)/.docker-stamp-$(VERSION)-$(GOARCH)
 
 ENVOYINIT_DIR=cmd/envoyinit
 INTERNAL_ENVOYINIT_DIR=internal/envoyinit
-ENVOYINIT_SOURCES=$(call get_sources,$(ENVOYINIT_DIR) $(INTERNAL_ENVOYINIT_DIR))
+PKG_ENVOYINIT_DIR=pkg/envoyinit
+ENVOYINIT_SOURCES=$(call get_sources,$(ENVOYINIT_DIR) $(INTERNAL_ENVOYINIT_DIR) $(PKG_ENVOYINIT_DIR))
 ENVOYINIT_OUTPUT_DIR=$(OUTPUT_DIR)/$(ENVOYINIT_DIR)
 export ENVOYINIT_IMAGE_REPO ?= envoy-wrapper
 
@@ -1063,7 +1072,7 @@ release: ## Create a release using goreleaser
 	GORELEASER_CURRENT_TAG=$(GORELEASER_CURRENT_TAG) ENVOY_MODULES_CACHE_KEY=$(ENVOY_MODULES_CACHE_KEY) go tool -modfile=tools/go.mod goreleaser release $(GORELEASER_ARGS) --timeout $(GORELEASER_TIMEOUT)
 .PHONY: release-notes
 release-notes: ## Generate release notes (PREVIOUS_TAG required, CURRENT_TAG optional)
-	./hack/generate-release-notes.sh -p "$${PREVIOUS_TAG:-}" -c "$${CURRENT_TAG:-HEAD}"
+	go run ./hack/utils/releasenotes generate -p="$${PREVIOUS_TAG:-}" -c="$${CURRENT_TAG:-HEAD}"
 
 #----------------------------------------------------------------------------------
 # MARK: Development
@@ -1108,15 +1117,7 @@ CONFORMANCE_CHANNEL ?= experimental
 CONFORMANCE_VERSION ?= v1.7.0
 .PHONY: gw-api-crds
 gw-api-crds: ## Install the Gateway API CRDs. HACK: Use SSA to avoid the issue with the CRD annotations being too long.
-ifeq ($(shell echo $(CONFORMANCE_VERSION) | grep -q '^v[0-9]' && echo yes),yes)
-	kubectl apply --server-side -f "https://github.com/kubernetes-sigs/gateway-api/releases/download/$(CONFORMANCE_VERSION)/$(CONFORMANCE_CHANNEL)-install.yaml"
-else
-ifeq ($(CONFORMANCE_CHANNEL), standard)
-	kubectl apply --server-side --kustomize "https://github.com/kubernetes-sigs/gateway-api/config/crd?ref=$(CONFORMANCE_VERSION)"
-else
-	kubectl apply --server-side --kustomize "https://github.com/kubernetes-sigs/gateway-api/config/crd/$(CONFORMANCE_CHANNEL)?ref=$(CONFORMANCE_VERSION)"
-endif
-endif
+	./hack/install-gateway-api-crds.sh "$(CONFORMANCE_VERSION)" "$(CONFORMANCE_CHANNEL)"
 
 .PHONY: metallb
 metallb: ## Install the MetalLB load balancer

@@ -1241,6 +1241,26 @@ spec:
                     disable] must be set
                   rule: '[has(self.delay),has(self.abort),has(self.responseRateLimit),has(self.disable)].filter(x,x==true).size()
                     >= 1'
+              grpcWeb:
+                description: |-
+                  GRPCWeb enables gRPC-Web on the targeted routes: browser gRPC-Web requests are converted
+                  to gRPC before they reach the backend, and gRPC responses are converted back to gRPC-Web.
+                  Requests that are not gRPC-Web (by `content-type`) pass through unchanged.
+                  The backend must speak gRPC. A backend that already speaks gRPC-Web does not need this.
+                  gRPC-Web is disabled unless a policy enables it. Set `grpcWeb: {}` to enable it, or
+                  `grpcWeb: {disable: {}}` to disable it for routes covered by a broader policy that
+                  enables it.
+                  Browsers making cross-origin gRPC-Web calls also need a CORS policy that allows the
+                  `x-grpc-web` and `x-user-agent` request headers and exposes the `grpc-status` and
+                  `grpc-message` response headers.
+                properties:
+                  disable:
+                    description: |-
+                      Disable gRPC-Web.
+                      Can be used to disable gRPC-Web enabled by a policy applied at a higher level in the
+                      config hierarchy.
+                    type: object
+                type: object
               headerModifiers:
                 description: HeaderModifiers defines the policy to modify request
                   and response headers.
@@ -2007,6 +2027,18 @@ spec:
                           Gateway. If the Gateway has more than one port or HTTPS filter chain, each
                           one enforces the limit separately. To share the bucket across the replicas
                           of a Gateway, set shareAcrossGateway.
+
+                          Buckets are kept in memory by each Envoy pod and are not persisted. A
+                          bucket starts full, with maxTokens tokens, and starts full again whenever
+                          the pod restarts or Envoy reloads the configuration that holds the bucket.
+                          That configuration is the Envoy route configuration of the HTTP port or
+                          HTTPS filter chain, so any change to any route served there reloads it,
+                          including a change that another route owner makes to their own HTTPRoute
+                          on a shared Gateway. Changes to the listener reload it too.
+                          shareAcrossGateway divides the rate between replicas but does not change
+                          this. A local rate limit is therefore not a guarantee against other users
+                          of the Gateway or across replicas. For limits that must hold, use global,
+                          which counts requests in an external rate limit service.
                         properties:
                           fillInterval:
                             description: |-
@@ -2154,8 +2186,7 @@ spec:
                   perTryTimeout:
                     description: |-
                       PerTryTimeout specifies the timeout per retry attempt (including the initial attempt).
-                      If a global timeout is configured on a route, this timeout must be less than the global
-                      route timeout.
+                      It cannot be longer than the route's request timeout, unless that timeout is 0s (disabled).
                       It is specified as a sequence of decimal numbers, each with optional fraction and a unit suffix, such as "1s" or "500ms".
                     maxLength: 32
                     type: string
@@ -2846,10 +2877,11 @@ spec:
             - message: httpUpgrade types must be unique ignoring ASCII case
               rule: '!has(self.httpUpgrade) || self.httpUpgrade.all(x, self.httpUpgrade.exists_one(y,
                 y.type.lowerAscii() == x.type.lowerAscii()))'
-            - message: retry.perTryTimeout must be less than timeouts.request
-              rule: 'has(self.retry) && has(self.timeouts) ? (has(self.retry.perTryTimeout)
-                && has(self.timeouts.request) ? duration(self.retry.perTryTimeout)
-                < duration(self.timeouts.request) : true) : true'
+            - message: retry.perTryTimeout cannot be longer than timeouts.request
+                unless timeouts.request is 0s
+              rule: '!(has(self.retry) && has(self.retry.perTryTimeout) && has(self.timeouts)
+                && has(self.timeouts.request) && duration(self.timeouts.request) !=
+                duration(''0s'') && duration(self.retry.perTryTimeout) > duration(self.timeouts.request))'
             - message: buffer cannot be used together with httpUpgrade unless buffering
                 is disabled
               rule: '!has(self.buffer) || has(self.buffer.disable) || !has(self.httpUpgrade)
