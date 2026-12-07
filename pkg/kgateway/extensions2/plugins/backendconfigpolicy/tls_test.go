@@ -107,11 +107,12 @@ const (
 
 func TestTranslateTLSConfig(t *testing.T) {
 	tests := []struct {
-		name      string
-		tlsConfig *kgateway.TLS
-		secret    *ir.Secret
-		wantErr   bool
-		expected  *envoytlsv3.UpstreamTlsContext
+		name            string
+		tlsConfig       *kgateway.TLS
+		secret          *ir.Secret
+		wantErr         bool
+		wantErrContains string
+		expected        *envoytlsv3.UpstreamTlsContext
 	}{
 		{
 			name: "secret-based TLS config",
@@ -313,7 +314,7 @@ func TestTranslateTLSConfig(t *testing.T) {
 					"tls.key": []byte(TLSKey),
 				},
 			},
-			wantErr: true,
+			wantErrContains: "has no ca.crt",
 		},
 		{
 			name: "should error with only cert and no key",
@@ -569,6 +570,10 @@ func TestTranslateTLSConfig(t *testing.T) {
 			result, err := translateTLSConfig(secretGetter, tt.tlsConfig, "default")
 
 			// Check error
+			if tt.wantErrContains != "" {
+				require.ErrorContains(t, err, tt.wantErrContains)
+				return
+			}
 			if tt.wantErr {
 				assert.Error(t, err)
 				return
