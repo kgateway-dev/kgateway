@@ -387,6 +387,34 @@ func TestGetFractionPercent(t *testing.T) {
 			expectedDenominator: envoytype.FractionalPercent_MILLION,
 		},
 		{
+			name: "fraction 41/80 is not truncated by float rounding",
+			filter: gwv1.HTTPRequestMirrorFilter{
+				BackendRef: gwv1.BackendObjectReference{
+					Name: "test",
+				},
+				Fraction: &gwv1.Fraction{
+					Numerator:   41,
+					Denominator: new(int32(80)),
+				},
+			},
+			expectedNumerator:   512500,
+			expectedDenominator: envoytype.FractionalPercent_MILLION,
+		},
+		{
+			name: "fraction 201/400 is not truncated by float rounding",
+			filter: gwv1.HTTPRequestMirrorFilter{
+				BackendRef: gwv1.BackendObjectReference{
+					Name: "test",
+				},
+				Fraction: &gwv1.Fraction{
+					Numerator:   201,
+					Denominator: new(int32(400)),
+				},
+			},
+			expectedNumerator:   502500,
+			expectedDenominator: envoytype.FractionalPercent_MILLION,
+		},
+		{
 			name: "nil percent and fraction means 100%",
 			filter: gwv1.HTTPRequestMirrorFilter{
 				BackendRef: gwv1.BackendObjectReference{
