@@ -54,6 +54,11 @@ Listeners:
               inlineString: '%DYNAMIC_METADATA(envoy.filters.listener.proxy_protocol:peer_principal)%'
           objectKey: io.istio.peer_principal
           sharedWithUpstream: ONCE
+        - factoryKey: envoy.filters.listener.original_dst.remote_ip
+          formatString:
+            textFormatSource:
+              inlineString: '%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%'
+          objectKey: io.istio.peer_direct_remote_ip
     - name: envoy.filters.network.http_connection_manager
       typedConfig:
         '@type': type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
@@ -74,6 +79,7 @@ Listeners:
                               name: :method
                               stringMatch:
                                 exact: GET
+                                ignoreCase: true
                       - orRules:
                           rules:
                           - destinationPort: 8080
@@ -111,6 +117,11 @@ Listeners:
               inlineString: '%DYNAMIC_METADATA(envoy.filters.listener.proxy_protocol:peer_principal)%'
           objectKey: io.istio.peer_principal
           sharedWithUpstream: ONCE
+        - factoryKey: envoy.filters.listener.original_dst.remote_ip
+          formatString:
+            textFormatSource:
+              inlineString: '%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%'
+          objectKey: io.istio.peer_direct_remote_ip
     - name: envoy.filters.network.http_connection_manager
       typedConfig:
         '@type': type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
@@ -131,6 +142,7 @@ Listeners:
                               name: :method
                               stringMatch:
                                 exact: GET
+                                ignoreCase: true
                       - orRules:
                           rules:
                           - destinationPort: 8080
@@ -168,6 +180,11 @@ Listeners:
               inlineString: '%DYNAMIC_METADATA(envoy.filters.listener.proxy_protocol:peer_principal)%'
           objectKey: io.istio.peer_principal
           sharedWithUpstream: ONCE
+        - factoryKey: envoy.filters.listener.original_dst.remote_ip
+          formatString:
+            textFormatSource:
+              inlineString: '%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%'
+          objectKey: io.istio.peer_direct_remote_ip
     - name: envoy.filters.network.http_connection_manager
       typedConfig:
         '@type': type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
@@ -188,6 +205,7 @@ Listeners:
                               name: :method
                               stringMatch:
                                 exact: GET
+                                ignoreCase: true
                       - orRules:
                           rules:
                           - destinationPort: 8080

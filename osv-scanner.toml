@@ -6,13 +6,14 @@
 # Format reference: https://google.github.io/osv-scanner/configuration/
 
 # The following five CVEs are flagged against istio.io/istio, which we pin
-# to the Go pseudo-version `v0.0.0-20260605182440-f18fd540c0e8`.
+# to the Go pseudo-version `v0.0.0-20261201190947-410a6f8663ca`. That is the
+# commit tagged as the Istio 1.31.5 release. Istio's tags have no "v" prefix,
+# so Go cannot use them as module versions.
 #
 # OSV-Scanner sorts the pseudo-version's literal "0.0.0" prefix below the
 # CVEs' fixed versions (Istio 1.x releases from 2019-2022) and concludes
-# "0.0.0 < 1.x", firing a false positive. In reality that pinned commit is
-# an Istio dev (main) build -its `VERSION` file reads "1.31" at the time
-# this entry was added, which is many minor releases past every fix below.
+# "0.0.0 < 1.x", firing a false positive. In reality the pinned commit is
+# Istio 1.31.5, which is many minor releases past every fix below.
 #
 # Each reason records the fixed Istio version and the version we were pinned
 # to at the time the entry was added, so a future reader can re-verify against
@@ -37,6 +38,47 @@ reason = "False positive: fixed in Istio 1.11.7 / 1.12.4 / 1.13.1. At the time t
 [[IgnoredVulns]]
 id = "CVE-2022-31045"
 reason = "False positive: fixed in Istio 1.12.18 / 1.13.5 / 1.14.1. At the time this entry was added our pin v0.0.0-20260605182440-f18fd540c0e8 was an Istio 1.31-dev build"
+
+# The following seven advisories are flagged against istio.io/istio even though
+# our pin, Istio 1.31.5, includes their fixes. Each Istio advisory lists 1.31.5
+# as a patched version.
+#
+# OSV lists only one fixed version for each of them: the pseudo-version of the
+# fix commit on Istio's release-1.32 branch, dated 2026-12-02 or 2026-12-03.
+# OSV-Scanner compares pseudo-versions by commit time. The 1.31.5 release
+# commit is dated 2026-12-01, so the scanner treats it as older than the fix.
+#
+# Re-verify by checking that each advisory still lists 1.31.5 (or the release
+# we pin) under "Patched versions" at
+# https://github.com/istio/istio/security/advisories/<id>.
+
+[[IgnoredVulns]]
+id = "GHSA-2crx-44xc-8wq7"
+reason = "False positive: fixed in Istio 1.31.5, which is our pin (v0.0.0-20261201190947-410a6f8663ca). OSV's only fixed version is a later release-1.32 commit, so the scanner flags the earlier-dated 1.31.5 commit"
+
+[[IgnoredVulns]]
+id = "GHSA-7vw6-2xxx-fch6"
+reason = "False positive: fixed in Istio 1.31.5, which is our pin (v0.0.0-20261201190947-410a6f8663ca). OSV's only fixed version is a later release-1.32 commit, so the scanner flags the earlier-dated 1.31.5 commit"
+
+[[IgnoredVulns]]
+id = "GHSA-94hp-7c48-x2x3"
+reason = "False positive: fixed in Istio 1.31.5, which is our pin (v0.0.0-20261201190947-410a6f8663ca). OSV's only fixed version is a later release-1.32 commit, so the scanner flags the earlier-dated 1.31.5 commit"
+
+[[IgnoredVulns]]
+id = "GHSA-g435-phf9-7g5m"
+reason = "False positive: fixed in Istio 1.31.5, which is our pin (v0.0.0-20261201190947-410a6f8663ca). OSV's only fixed version is a later release-1.32 commit, so the scanner flags the earlier-dated 1.31.5 commit"
+
+[[IgnoredVulns]]
+id = "GHSA-jjv7-h974-mjch"
+reason = "False positive: fixed in Istio 1.31.5, which is our pin (v0.0.0-20261201190947-410a6f8663ca). OSV's only fixed version is a later release-1.32 commit, so the scanner flags the earlier-dated 1.31.5 commit"
+
+[[IgnoredVulns]]
+id = "GHSA-r567-vfff-9c27"
+reason = "False positive: fixed in Istio 1.31.5, which is our pin (v0.0.0-20261201190947-410a6f8663ca). OSV's only fixed version is a later release-1.32 commit, so the scanner flags the earlier-dated 1.31.5 commit"
+
+[[IgnoredVulns]]
+id = "GHSA-vwc3-94w5-r373"
+reason = "False positive: fixed in Istio 1.31.5, which is our pin (v0.0.0-20261201190947-410a6f8663ca). OSV's only fixed version is a later release-1.32 commit, so the scanner flags the earlier-dated 1.31.5 commit"
 
 # GO-2026-5932 is not a versioned vulnerability but a permanent "won't fix"
 # design advisory: golang.org/x/crypto/openpgp is unmaintained and unsafe by
