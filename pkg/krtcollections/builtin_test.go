@@ -1,6 +1,7 @@
 package krtcollections
 
 import (
+	"regexp"
 	"testing"
 
 	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
@@ -175,6 +176,43 @@ func TestURLRewriteApply(t *testing.T) {
 			} else if rr != nil {
 				t.Fatalf("expected RegexRewrite to be nil, got %#v", rr)
 			}
+		})
+	}
+}
+
+// A PathPrefix with replacePrefixMatch "/" becomes a regex rewrite. Gateway API
+// allows regex metacharacters in path prefixes, so the prefix must be matched
+// literally: unescaped, "/c++" is not valid RE2 and "/price$" never matches.
+func TestURLRewriteApplyEscapesPrefixInRegex(t *testing.T) {
+	tests := []struct {
+		prefix string
+		path   string
+		want   string
+	}{
+		{prefix: "/c++", path: "/c++/docs", want: "/docs"},
+		{prefix: "/files(1", path: "/files(1/a", want: "/a"},
+		{prefix: "/price$", path: "/price$/docs", want: "/docs"},
+		{prefix: "/v1.0", path: "/v1.0/x", want: "/x"},
+		{prefix: "/v1.0", path: "/v1x0/x", want: "/v1x0/x"},
+		{prefix: "/httpbin", path: "/httpbin/get", want: "/get"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.prefix+" "+tc.path, func(t *testing.T) {
+			route := &envoyroutev3.Route{
+				Match: &envoyroutev3.RouteMatch{
+					PathSpecifier: &envoyroutev3.RouteMatch_Prefix{Prefix: tc.prefix},
+				},
+				Action: &envoyroutev3.Route_Route{Route: &envoyroutev3.RouteAction{}},
+			}
+			ir := urlRewriteIr{PrefixReplace: "/"}
+			ir.apply(route, policy.MergeOptions{Strategy: policy.AugmentedShallowMerge})
+
+			rr := route.GetRoute().GetRegexRewrite()
+			require.NotNil(t, rr)
+			// Envoy compiles safe_regex with RE2, which Go's regexp implements.
+			re, err := regexp.Compile(rr.GetPattern().GetRegex())
+			require.NoError(t, err, "regex_rewrite must be valid RE2")
+			assert.Equal(t, tc.want, re.ReplaceAllLiteralString(tc.path, rr.GetSubstitution()))
 		})
 	}
 }

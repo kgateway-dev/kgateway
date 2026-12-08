@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -1209,7 +1210,9 @@ func (u *urlRewriteIr) apply(
 			}
 			outputRoute.GetRoute().RegexRewrite = &envoy_type_matcher_v3.RegexMatchAndSubstitute{
 				Pattern: &envoy_type_matcher_v3.RegexMatcher{
-					Regex: "^" + path + "\\/*",
+					// The path is a literal prefix; escape it so regex
+					// metacharacters in valid paths (e.g. "/c++") are matched as-is.
+					Regex: "^" + regexp.QuoteMeta(path) + "\\/*",
 				},
 				Substitution: "/",
 			}
