@@ -5207,6 +5207,44 @@ spec:
                         maxItems: 16
                         type: array
                     type: object
+                  tlsFingerprinting:
+                    description: |-
+                      TLSFingerprinting configures the TLS inspector listener filter to compute fingerprints of the
+                      client's TLS Client Hello. Fingerprints identify the client's TLS stack, which helps WAFs, bot
+                      detection and backends behind the Gateway, since TLS terminates at the Gateway and they no
+                      longer see the Client Hello.
+
+                      The fingerprints are available as the %TLS_JA4_FINGERPRINT% and %TLS_JA3_FINGERPRINT%
+                      command operators, in access logs and in request header values, for example in an
+                      HTTPRoute RequestHeaderModifier that sets an x-ja4 header to "%TLS_JA4_FINGERPRINT%".
+
+                      It applies to listeners that accept TLS, both terminated and passthrough. The TLS inspector
+                      is shared by every listener on a port, so fingerprinting is enabled for the port when any
+                      listener on it enables it.
+                      See here for more information: https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/filters/listener/tls_inspector/v3/tls_inspector.proto
+                    properties:
+                      ja3:
+                        description: |-
+                          JA3 computes the JA3 fingerprint of the TLS Client Hello. JA3 is the older format and changes
+                          when clients randomize the order of their extensions, so prefer JA4 unless a consumer
+                          requires JA3.
+
+                          Defaults to false.
+                        type: boolean
+                      ja4:
+                        description: |-
+                          JA4 computes the JA4 fingerprint of the TLS Client Hello. JA4 covers the TLS version,
+                          ciphers, extensions and ALPN, and stays stable when clients randomize the order of their
+                          extensions.
+                          See https://github.com/FoxIO-LLC/ja4 for more information.
+
+                          Defaults to false.
+                        type: boolean
+                    type: object
+                    x-kubernetes-validations:
+                    - message: at least one of the fields in [ja4 ja3] must be set
+                      rule: '[has(self.ja4),has(self.ja3)].filter(x,x==true).size()
+                        >= 1'
                   transportSocketConnectTimeout:
                     description: |-
                       TransportSocketConnectTimeout is the timeout for the transport socket to complete after a new connection is accepted.
@@ -10361,6 +10399,45 @@ spec:
                               maxItems: 16
                               type: array
                           type: object
+                        tlsFingerprinting:
+                          description: |-
+                            TLSFingerprinting configures the TLS inspector listener filter to compute fingerprints of the
+                            client's TLS Client Hello. Fingerprints identify the client's TLS stack, which helps WAFs, bot
+                            detection and backends behind the Gateway, since TLS terminates at the Gateway and they no
+                            longer see the Client Hello.
+
+                            The fingerprints are available as the %TLS_JA4_FINGERPRINT% and %TLS_JA3_FINGERPRINT%
+                            command operators, in access logs and in request header values, for example in an
+                            HTTPRoute RequestHeaderModifier that sets an x-ja4 header to "%TLS_JA4_FINGERPRINT%".
+
+                            It applies to listeners that accept TLS, both terminated and passthrough. The TLS inspector
+                            is shared by every listener on a port, so fingerprinting is enabled for the port when any
+                            listener on it enables it.
+                            See here for more information: https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/filters/listener/tls_inspector/v3/tls_inspector.proto
+                          properties:
+                            ja3:
+                              description: |-
+                                JA3 computes the JA3 fingerprint of the TLS Client Hello. JA3 is the older format and changes
+                                when clients randomize the order of their extensions, so prefer JA4 unless a consumer
+                                requires JA3.
+
+                                Defaults to false.
+                              type: boolean
+                            ja4:
+                              description: |-
+                                JA4 computes the JA4 fingerprint of the TLS Client Hello. JA4 covers the TLS version,
+                                ciphers, extensions and ALPN, and stays stable when clients randomize the order of their
+                                extensions.
+                                See https://github.com/FoxIO-LLC/ja4 for more information.
+
+                                Defaults to false.
+                              type: boolean
+                          type: object
+                          x-kubernetes-validations:
+                          - message: at least one of the fields in [ja4 ja3] must
+                              be set
+                            rule: '[has(self.ja4),has(self.ja3)].filter(x,x==true).size()
+                              >= 1'
                         transportSocketConnectTimeout:
                           description: |-
                             TransportSocketConnectTimeout is the timeout for the transport socket to complete after a new connection is accepted.
