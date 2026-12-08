@@ -13,6 +13,7 @@ Clusters:
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.load_balancing_policies.maglev.v3.Maglev
           consistentHashingLbConfig:
+            hashBalanceFactor: 200
             hashPolicy:
             - cookie:
                 attributes:
@@ -45,6 +46,7 @@ Clusters:
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.load_balancing_policies.ring_hash.v3.RingHash
           consistentHashingLbConfig:
+            hashBalanceFactor: 150
             hashPolicy:
             - header:
                 headerName: x-user-id

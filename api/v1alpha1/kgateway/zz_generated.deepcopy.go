@@ -3930,6 +3930,11 @@ func (in *LoadBalancerMaglevConfig) DeepCopyInto(out *LoadBalancerMaglevConfig) 
 		*out = new(bool)
 		**out = **in
 	}
+	if in.HashBalanceFactor != nil {
+		in, out := &in.HashBalanceFactor, &out.HashBalanceFactor
+		*out = new(uint32)
+		**out = **in
+	}
 	if in.HashPolicies != nil {
 		in, out := &in.HashPolicies, &out.HashPolicies
 		*out = make([]HashPolicy, len(*in))
@@ -3980,6 +3985,11 @@ func (in *LoadBalancerRingHashConfig) DeepCopyInto(out *LoadBalancerRingHashConf
 	if in.UseHostnameForHashing != nil {
 		in, out := &in.UseHostnameForHashing, &out.UseHostnameForHashing
 		*out = new(bool)
+		**out = **in
+	}
+	if in.HashBalanceFactor != nil {
+		in, out := &in.HashBalanceFactor, &out.HashBalanceFactor
+		*out = new(uint32)
 		**out = **in
 	}
 	if in.HashPolicies != nil {
