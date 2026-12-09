@@ -301,7 +301,7 @@ func TestTranslateTLSConfig(t *testing.T) {
 		{
 			name: "should error with san and a secret without ca.crt",
 			tlsConfig: &kgateway.TLS{
-				SecretRef: &corev1.LocalObjectReference{
+				SecretRef: &gwv1.SecretObjectReference{
 					Name: "test-secret",
 				},
 				VerifySubjectAltNames: []string{"test.example.com"},
