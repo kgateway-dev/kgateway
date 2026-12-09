@@ -506,3 +506,85 @@ func TestBuildPolicyStatusExcludesForeignAncestors(t *testing.T) {
 	require.Len(t, gotStatus.Ancestors, 1)
 	require.Equal(t, gwv1.GatewayController("example-controller"), gotStatus.Ancestors[0].ControllerName)
 }
+
+func TestAddAttachmentConditionSharedPort(t *testing.T) {
+	tests := []struct {
+		name        string
+		state       reporter.PolicyAttachmentState
+		wantStatus  metav1.ConditionStatus
+		wantReason  shared.PolicyConditionReason
+		wantMessage string
+	}{
+		{
+			name:        "attached",
+			state:       reporter.PolicyAttachmentStateAttached | reporter.PolicyAttachmentStateSharedPort,
+			wantStatus:  metav1.ConditionTrue,
+			wantReason:  shared.PolicyReasonAttached,
+			wantMessage: reporter.PolicyAttachedMsg + ". " + reporter.PolicySharedPortMsg,
+		},
+		{
+			name:        "merged",
+			state:       reporter.PolicyAttachmentStateMerged | reporter.PolicyAttachmentStateSharedPort,
+			wantStatus:  metav1.ConditionTrue,
+			wantReason:  shared.PolicyReasonMerged,
+			wantMessage: reporter.PolicyMergedMsg + ". " + reporter.PolicySharedPortMsg,
+		},
+		{
+			name:        "overridden",
+			state:       reporter.PolicyAttachmentStateOverridden | reporter.PolicyAttachmentStateSharedPort,
+			wantStatus:  metav1.ConditionFalse,
+			wantReason:  shared.PolicyReasonOverridden,
+			wantMessage: reporter.PolicyOverriddenMsg,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			conditions := addAttachmentCondition(nil, tt.state)
+			require.Len(t, conditions, 1)
+			assert.Equal(t, string(shared.PolicyConditionAttached), conditions[0].Type)
+			assert.Equal(t, tt.wantStatus, conditions[0].Status)
+			assert.Equal(t, string(tt.wantReason), conditions[0].Reason)
+			assert.Equal(t, tt.wantMessage, conditions[0].Message)
+		})
+	}
+
+	t.Run("not an attachment on its own", func(t *testing.T) {
+		assert.Empty(t, addAttachmentCondition(nil, reporter.PolicyAttachmentStateSharedPort),
+			"a policy only marked as applying to a shared port must keep its pending Attached condition")
+	})
+}
+
+func TestSetConditionKeepsPartiallyValid(t *testing.T) {
+	accepted := func(reason shared.PolicyConditionReason, status metav1.ConditionStatus, message string) reporter.PolicyCondition {
+		return reporter.PolicyCondition{
+			Type:    string(shared.PolicyConditionAccepted),
+			Status:  status,
+			Reason:  string(reason),
+			Message: message,
+		}
+	}
+	valid := accepted(shared.PolicyReasonValid, metav1.ConditionTrue, reporter.PolicyAcceptedMsg)
+	partiallyValid := accepted(shared.PolicyReasonPartiallyValid, metav1.ConditionTrue, "some settings have no effect")
+	invalid := accepted(shared.PolicyReasonInvalid, metav1.ConditionFalse, "broken")
+
+	tests := []struct {
+		name       string
+		conditions []reporter.PolicyCondition
+		wantReason shared.PolicyConditionReason
+	}{
+		{"valid after partially valid", []reporter.PolicyCondition{partiallyValid, valid}, shared.PolicyReasonPartiallyValid},
+		{"partially valid after valid", []reporter.PolicyCondition{valid, partiallyValid}, shared.PolicyReasonPartiallyValid},
+		{"invalid after partially valid", []reporter.PolicyCondition{partiallyValid, invalid}, shared.PolicyReasonInvalid},
+		{"valid after invalid", []reporter.PolicyCondition{invalid, valid}, shared.PolicyReasonValid},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			report := &AncestorRefReport{}
+			for _, c := range tt.conditions {
+				report.SetCondition(c)
+			}
+			require.Len(t, report.Conditions, 1)
+			assert.Equal(t, string(tt.wantReason), report.Conditions[0].Reason)
+		})
+	}
+}

@@ -27,6 +27,14 @@ func (r *PolicyReport) AncestorRef(ref gwv1.ParentReference) reporter.AncestorRe
 }
 
 func (prr *AncestorRefReport) SetCondition(c reporter.PolicyCondition) {
+	// Each point of the translation that applies a policy reports it as accepted. A report that
+	// some of its settings have no effect says more than those do, so they do not replace it.
+	if c.Type == string(shared.PolicyConditionAccepted) && c.Reason == string(shared.PolicyReasonValid) {
+		existing := meta.FindStatusCondition(prr.Conditions, c.Type)
+		if existing != nil && existing.Reason == string(shared.PolicyReasonPartiallyValid) {
+			return
+		}
+	}
 	condition := metav1.Condition{
 		Type:               c.Type,
 		Status:             c.Status,
@@ -264,7 +272,7 @@ func addAttachmentCondition(conditions []metav1.Condition, attachmentState repor
 			Type:    string(shared.PolicyConditionAttached),
 			Status:  metav1.ConditionTrue,
 			Reason:  string(shared.PolicyReasonMerged),
-			Message: reporter.PolicyMergedMsg,
+			Message: attachedMessage(reporter.PolicyMergedMsg, attachmentState),
 		})
 
 	case attachmentState.Has(reporter.PolicyAttachmentStateAttached):
@@ -272,9 +280,18 @@ func addAttachmentCondition(conditions []metav1.Condition, attachmentState repor
 			Type:    string(shared.PolicyConditionAttached),
 			Status:  metav1.ConditionTrue,
 			Reason:  string(shared.PolicyReasonAttached),
-			Message: reporter.PolicyAttachedMsg,
+			Message: attachedMessage(reporter.PolicyAttachedMsg, attachmentState),
 		})
 	}
 
 	return existing
+}
+
+// attachedMessage returns the message of an Attached condition that is true: message, followed by
+// what the states that qualify an attachment say about it.
+func attachedMessage(message string, attachmentState reporter.PolicyAttachmentState) string {
+	if attachmentState.Has(reporter.PolicyAttachmentStateSharedPort) {
+		message += ". " + reporter.PolicySharedPortMsg
+	}
+	return message
 }

@@ -137,6 +137,82 @@ func (d *ListenerPolicyIR) GetClientCertificateValidation() *ir.ClientCertificat
 	return d.defaultPolicy.clientCertificateValidation
 }
 
+// PortScopedSettings returns the names of the settings the policy has, for a listener on port, that
+// Envoy applies to a whole port: proxyProtocol, tcpKeepalive and perConnectionBufferLimitBytes.
+func (d *ListenerPolicyIR) PortScopedSettings(port uint32) []string {
+	if d == nil {
+		return nil
+	}
+	cfg := d.forPort(port)
+	var names []string
+	if cfg.proxyProtocol != nil {
+		names = append(names, "proxyProtocol")
+	}
+	if cfg.tcpKeepalive != nil {
+		names = append(names, "tcpKeepalive")
+	}
+	if cfg.perConnectionBufferLimitBytes != nil {
+		names = append(names, "perConnectionBufferLimitBytes")
+	}
+	return names
+}
+
+// WithoutPortScoped returns the policy without the settings PortScopedSettings names. The filter
+// chain of a listener that shares its port takes this part of the policy: its port-scoped settings
+// are not applied, so they must not take part in the chain's merge with other policies either.
+func (d *ListenerPolicyIR) WithoutPortScoped() ir.PolicyIR {
+	if d == nil {
+		return d
+	}
+	out := &ListenerPolicyIR{
+		ct:            d.ct,
+		defaultPolicy: d.defaultPolicy.withoutPortScoped(),
+	}
+	if d.perPortPolicy != nil {
+		out.perPortPolicy = make(map[uint32]listenerPolicy, len(d.perPortPolicy))
+		for port, pol := range d.perPortPolicy {
+			out.perPortPolicy[port] = pol.withoutPortScoped()
+		}
+	}
+	return out
+}
+
+// AppliesToHTTPFilterChain reports whether the policy has, for a listener on port, any setting
+// that configures an HTTP filter chain.
+func (d *ListenerPolicyIR) AppliesToHTTPFilterChain(port uint32) bool {
+	if d == nil {
+		return false
+	}
+	cfg := d.forPort(port)
+	return cfg.http != nil || cfg.transportSocketConnectTimeout != nil || d.defaultPolicy.clientCertificateValidation != nil
+}
+
+// AppliesToTCPFilterChain reports whether the policy has, for a listener on port, any setting
+// that configures a TCP filter chain.
+func (d *ListenerPolicyIR) AppliesToTCPFilterChain(port uint32) bool {
+	if d == nil {
+		return false
+	}
+	cfg := d.forPort(port)
+	return cfg.tcp != nil || cfg.transportSocketConnectTimeout != nil
+}
+
+func (d listenerPolicy) withoutPortScoped() listenerPolicy {
+	d.proxyProtocol = nil
+	d.tcpKeepalive = nil
+	d.perConnectionBufferLimitBytes = nil
+	return d
+}
+
+// forPort returns the configuration that applies to a listener on port: the policy's entry for
+// the port if it has one, which replaces the default, and the default otherwise.
+func (d *ListenerPolicyIR) forPort(port uint32) listenerPolicy {
+	if pol, ok := d.perPortPolicy[port]; ok {
+		return pol
+	}
+	return d.defaultPolicy
+}
+
 // clone returns a copy of d that can be merged into without changing d. Merging assigns
 // fields, except for httpSettings, whose fields are merged into the struct in place.
 func (d listenerPolicy) clone() listenerPolicy {
@@ -191,8 +267,10 @@ type listenerPolicyPluginGwPass struct {
 	ir.UnimplementedProxyTranslationPass
 	reporter reporter.Reporter
 
-	healthCheckPolicy map[uint32]*healthcheckv3.HealthCheck
-	grpcStats         map[uint32]*grpcstatsv3.FilterConfig
+	// healthCheckPolicy and grpcStats hold, by filter chain name, the HTTP filters ApplyHCM found
+	// in the chain's policy, for HttpFilters to add to the same chain.
+	healthCheckPolicy map[string]*healthcheckv3.HealthCheck
+	grpcStats         map[string]*grpcstatsv3.FilterConfig
 }
 
 var _ ir.ProxyTranslationPass = &listenerPolicyPluginGwPass{}
@@ -280,8 +358,8 @@ func NewPlugin(ctx context.Context, commoncol *collections.CommonCollections) sd
 func NewGatewayTranslationPass(tctx ir.GwTranslationCtx, reporter reporter.Reporter) ir.ProxyTranslationPass {
 	return &listenerPolicyPluginGwPass{
 		reporter:          reporter,
-		healthCheckPolicy: map[uint32]*healthcheckv3.HealthCheck{},
-		grpcStats:         map[uint32]*grpcstatsv3.FilterConfig{},
+		healthCheckPolicy: map[string]*healthcheckv3.HealthCheck{},
+		grpcStats:         map[string]*grpcstatsv3.FilterConfig{},
 	}
 }
 
@@ -296,10 +374,7 @@ func (p *listenerPolicyPluginGwPass) getPolicy(policy ir.PolicyIR, port uint32) 
 		return listenerPolicy{}
 	}
 
-	if perPortCfg, found := pol.perPortPolicy[port]; found {
-		return perPortCfg
-	}
-	return pol.defaultPolicy
+	return pol.forPort(port)
 }
 
 func (p *listenerPolicyPluginGwPass) ApplyListenerPlugin(
@@ -322,10 +397,6 @@ func (p *listenerPolicyPluginGwPass) ApplyListenerPlugin(
 	if cfg.perConnectionBufferLimitBytes != nil {
 		out.PerConnectionBufferLimitBytes = &wrapperspb.UInt32Value{Value: *cfg.perConnectionBufferLimitBytes}
 	}
-	if http := cfg.http; http != nil {
-		p.healthCheckPolicy[pCtx.Port] = http.healthCheckPolicy
-		p.grpcStats[pCtx.Port] = http.grpcStats
-	}
 }
 
 // ApplyPostListener runs after FilterChains have been built so the plugin can set
@@ -347,10 +418,10 @@ func (p *listenerPolicyPluginGwPass) ApplyPostListener(
 	}
 }
 
-func (p *listenerPolicyPluginGwPass) HttpFilters(hCtx ir.HttpFiltersContext, fc ir.FilterChainCommon) ([]filters.StagedHttpFilter, error) {
+func (p *listenerPolicyPluginGwPass) HttpFilters(_ ir.HttpFiltersContext, fc ir.FilterChainCommon) ([]filters.StagedHttpFilter, error) {
 	var stagedFilters []filters.StagedHttpFilter
 
-	if healthCheckPolicy := p.healthCheckPolicy[hCtx.ListenerPort]; healthCheckPolicy != nil {
+	if healthCheckPolicy := p.healthCheckPolicy[fc.FilterChainName]; healthCheckPolicy != nil {
 		// Add the health check filter after the authz filter but before the rate limit filter
 		// This allows the health check filter to be secured by authz if needed, but ensures it won't be rate limited
 		stagedFilter, err := filters.NewStagedFilter(
@@ -364,7 +435,7 @@ func (p *listenerPolicyPluginGwPass) HttpFilters(hCtx ir.HttpFiltersContext, fc 
 		stagedFilters = append(stagedFilters, stagedFilter)
 	}
 
-	if grpcStats := p.grpcStats[hCtx.ListenerPort]; grpcStats != nil {
+	if grpcStats := p.grpcStats[fc.FilterChainName]; grpcStats != nil {
 		// Place the gRPC stats filter just before the router so it observes the
 		// final request/response and can emit per-method grpc-status metrics.
 		stagedFilter, err := filters.NewStagedFilter(
@@ -389,6 +460,15 @@ func (p *listenerPolicyPluginGwPass) ApplyHCM(
 	policy := cfg.http
 	if policy == nil {
 		return nil
+	}
+
+	// The health check and gRPC stats filters belong to this connection manager. HttpFilters adds
+	// them to the same filter chain, after ApplyHCM.
+	if policy.healthCheckPolicy != nil {
+		p.healthCheckPolicy[pCtx.FilterChainName] = policy.healthCheckPolicy
+	}
+	if policy.grpcStats != nil {
+		p.grpcStats[pCtx.FilterChainName] = policy.grpcStats
 	}
 
 	// translate access logging configuration

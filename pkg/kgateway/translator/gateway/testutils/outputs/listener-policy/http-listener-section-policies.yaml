@@ -1,0 +1,804 @@
+Clusters:
+- commonLbConfig:
+    localityWeightedLbConfig: {}
+  connectTimeout: 5s
+  edsClusterConfig:
+    edsConfig:
+      ads: {}
+      resourceApiVersion: V3
+  ignoreHealthOnHostRemoval: true
+  name: kube_default_example-svc_80
+  type: EDS
+- commonLbConfig:
+    localityWeightedLbConfig: {}
+  connectTimeout: 5s
+  edsClusterConfig:
+    edsConfig:
+      ads: {}
+      resourceApiVersion: V3
+  ignoreHealthOnHostRemoval: true
+  name: kube_tenant_tenant-svc_80
+  type: EDS
+Listeners:
+- address:
+    socketAddress:
+      address: '::'
+      ipv4Compat: true
+      portValue: 8080
+  filterChains:
+  - filters:
+    - name: envoy.filters.network.http_connection_manager
+      typedConfig:
+        '@type': type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+        earlyHeaderMutationExtensions:
+        - name: envoy.http.early_header_mutation.header_mutation
+          typedConfig:
+            '@type': type.googleapis.com/envoy.extensions.http.early_header_mutation.header_mutation.v3.HeaderMutation
+            mutations:
+            - remove: x-internal-user
+        httpFilters:
+        - name: envoy.filters.http.health_check
+          typedConfig:
+            '@type': type.googleapis.com/envoy.extensions.filters.http.health_check.v3.HealthCheck
+            headers:
+            - name: :path
+              stringMatch:
+                exact: /health
+            passThroughMode: false
+        - name: envoy.filters.http.grpc_stats
+          typedConfig:
+            '@type': type.googleapis.com/envoy.extensions.filters.http.grpc_stats.v3.FilterConfig
+            statsForAllMethods: true
+        - name: envoy.filters.http.router
+          typedConfig:
+            '@type': type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+        mergeSlashes: true
+        normalizePath: true
+        rds:
+          configSource:
+            ads: {}
+            resourceApiVersion: V3
+          routeConfigName: listener~8080
+        serverName: gateway-wide
+        statPrefix: http_8080
+        useRemoteAddress: true
+    name: listener~8080
+  metadata:
+    filterMetadata:
+      merge.ListenerPolicy.gateway.kgateway.dev:
+        default.httpSettings.earlyHeaderMutationExtensions:
+        - gateway.kgateway.dev/ListenerPolicy/default/sole-policy
+        default.httpSettings.grpcStats:
+        - gateway.kgateway.dev/ListenerPolicy/default/sole-policy
+        default.httpSettings.healthCheckPolicy:
+        - gateway.kgateway.dev/ListenerPolicy/default/sole-policy
+        default.httpSettings.serverName:
+        - gateway.kgateway.dev/ListenerPolicy/default/gateway-wide-policy
+        default.perConnectionBufferLimitBytes:
+        - gateway.kgateway.dev/ListenerPolicy/default/sole-policy
+  name: listener~8080
+  perConnectionBufferLimitBytes: 4096
+- address:
+    socketAddress:
+      address: '::'
+      ipv4Compat: true
+      portValue: 8081
+  filterChains:
+  - filters:
+    - name: envoy.filters.network.http_connection_manager
+      typedConfig:
+        '@type': type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+        httpFilters:
+        - name: envoy.filters.http.router
+          typedConfig:
+            '@type': type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+        maxRequestHeadersKb: 64
+        mergeSlashes: true
+        normalizePath: true
+        rds:
+          configSource:
+            ads: {}
+            resourceApiVersion: V3
+          routeConfigName: listener~8081
+        serverName: shared-a
+        statPrefix: http_8081
+        streamIdleTimeout: 30s
+        useRemoteAddress: true
+        xffNumTrustedHops: 1
+    name: listener~8081
+  metadata:
+    filterMetadata:
+      merge.ListenerPolicy.gateway.kgateway.dev:
+        default.httpSettings.maxRequestHeadersKb:
+        - gateway.kgateway.dev/ListenerPolicy/default/both-shared-policy
+        default.httpSettings.mergeStreamIdleTimeout:
+        - gateway.kgateway.dev/ListenerPolicy/default/shared-b-policy
+        default.httpSettings.serverName:
+        - gateway.kgateway.dev/ListenerPolicy/default/shared-a-policy
+        default.httpSettings.xffNumTrustedHops:
+        - gateway.kgateway.dev/ListenerPolicy/default/shared-a-policy
+        default.perConnectionBufferLimitBytes:
+        - gateway.kgateway.dev/ListenerPolicy/default/gateway-wide-policy
+  name: listener~8081
+  perConnectionBufferLimitBytes: 1024
+- address:
+    socketAddress:
+      address: '::'
+      ipv4Compat: true
+      portValue: 8083
+  filterChains:
+  - filters:
+    - name: envoy.filters.network.http_connection_manager
+      typedConfig:
+        '@type': type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+        httpFilters:
+        - name: envoy.filters.http.router
+          typedConfig:
+            '@type': type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+        mergeSlashes: true
+        normalizePath: true
+        rds:
+          configSource:
+            ads: {}
+            resourceApiVersion: V3
+          routeConfigName: listener~8083
+        serverName: no-routes
+        statPrefix: http_8083
+        useRemoteAddress: true
+    name: listener~8083
+  metadata:
+    filterMetadata:
+      merge.ListenerPolicy.gateway.kgateway.dev:
+        default.httpSettings.serverName:
+        - gateway.kgateway.dev/ListenerPolicy/default/no-routes-policy
+        default.perConnectionBufferLimitBytes:
+        - gateway.kgateway.dev/ListenerPolicy/default/gateway-wide-policy
+  name: listener~8083
+  perConnectionBufferLimitBytes: 1024
+- address:
+    socketAddress:
+      address: '::'
+      ipv4Compat: true
+      portValue: 8090
+  filterChains:
+  - filters:
+    - name: envoy.filters.network.http_connection_manager
+      typedConfig:
+        '@type': type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+        earlyHeaderMutationExtensions:
+        - name: envoy.http.early_header_mutation.header_mutation
+          typedConfig:
+            '@type': type.googleapis.com/envoy.extensions.http.early_header_mutation.header_mutation.v3.HeaderMutation
+            mutations:
+            - remove: x-internal-user
+        httpFilters:
+        - name: envoy.filters.http.router
+          typedConfig:
+            '@type': type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+        mergeSlashes: true
+        normalizePath: true
+        rds:
+          configSource:
+            ads: {}
+            resourceApiVersion: V3
+          routeConfigName: listener~8090
+        serverName: gateway-wide
+        statPrefix: http_8090
+        useRemoteAddress: true
+    name: listener~8090
+  metadata:
+    filterMetadata:
+      merge.ListenerPolicy.gateway.kgateway.dev:
+        default.httpSettings.earlyHeaderMutationExtensions:
+        - gateway.kgateway.dev/ListenerPolicy/default/with-listenerset-policy
+        default.httpSettings.serverName:
+        - gateway.kgateway.dev/ListenerPolicy/default/gateway-wide-policy
+        default.perConnectionBufferLimitBytes:
+        - gateway.kgateway.dev/ListenerPolicy/default/gateway-wide-policy
+  name: listener~8090
+  perConnectionBufferLimitBytes: 1024
+Routes:
+- ignorePortInHostMatching: true
+  metadata:
+    filterMetadata:
+      merge.ListenerPolicy.gateway.kgateway.dev:
+        default.httpSettings.earlyHeaderMutationExtensions:
+        - gateway.kgateway.dev/ListenerPolicy/default/sole-policy
+        default.httpSettings.grpcStats:
+        - gateway.kgateway.dev/ListenerPolicy/default/sole-policy
+        default.httpSettings.healthCheckPolicy:
+        - gateway.kgateway.dev/ListenerPolicy/default/sole-policy
+        default.httpSettings.serverName:
+        - gateway.kgateway.dev/ListenerPolicy/default/gateway-wide-policy
+        default.perConnectionBufferLimitBytes:
+        - gateway.kgateway.dev/ListenerPolicy/default/sole-policy
+  name: listener~8080
+  virtualHosts:
+  - domains:
+    - '*'
+    name: listener~8080~*
+    routes:
+    - match:
+        prefix: /
+      name: listener~8080~*-route-0-httproute-gateway-route-default-0-0-matcher-0
+      route:
+        cluster: kube_default_example-svc_80
+        clusterNotFoundResponseCode: INTERNAL_SERVER_ERROR
+- ignorePortInHostMatching: true
+  metadata:
+    filterMetadata:
+      merge.ListenerPolicy.gateway.kgateway.dev:
+        default.httpSettings.maxRequestHeadersKb:
+        - gateway.kgateway.dev/ListenerPolicy/default/both-shared-policy
+        default.httpSettings.mergeStreamIdleTimeout:
+        - gateway.kgateway.dev/ListenerPolicy/default/shared-b-policy
+        default.httpSettings.serverName:
+        - gateway.kgateway.dev/ListenerPolicy/default/shared-a-policy
+        default.httpSettings.xffNumTrustedHops:
+        - gateway.kgateway.dev/ListenerPolicy/default/shared-a-policy
+        default.perConnectionBufferLimitBytes:
+        - gateway.kgateway.dev/ListenerPolicy/default/gateway-wide-policy
+  name: listener~8081
+  virtualHosts:
+  - domains:
+    - a.example.com
+    name: listener~8081~a_example_com
+    routes:
+    - match:
+        prefix: /
+      name: listener~8081~a_example_com-route-0-httproute-gateway-route-default-0-0-matcher-0
+      route:
+        cluster: kube_default_example-svc_80
+        clusterNotFoundResponseCode: INTERNAL_SERVER_ERROR
+  - domains:
+    - b.example.com
+    name: listener~8081~b_example_com
+    routes:
+    - match:
+        prefix: /
+      name: listener~8081~b_example_com-route-0-httproute-gateway-route-default-0-0-matcher-0
+      route:
+        cluster: kube_default_example-svc_80
+        clusterNotFoundResponseCode: INTERNAL_SERVER_ERROR
+- ignorePortInHostMatching: true
+  metadata:
+    filterMetadata:
+      merge.ListenerPolicy.gateway.kgateway.dev:
+        default.httpSettings.serverName:
+        - gateway.kgateway.dev/ListenerPolicy/default/no-routes-policy
+        default.perConnectionBufferLimitBytes:
+        - gateway.kgateway.dev/ListenerPolicy/default/gateway-wide-policy
+  name: listener~8083
+- ignorePortInHostMatching: true
+  metadata:
+    filterMetadata:
+      merge.ListenerPolicy.gateway.kgateway.dev:
+        default.httpSettings.earlyHeaderMutationExtensions:
+        - gateway.kgateway.dev/ListenerPolicy/default/with-listenerset-policy
+        default.httpSettings.serverName:
+        - gateway.kgateway.dev/ListenerPolicy/default/gateway-wide-policy
+        default.perConnectionBufferLimitBytes:
+        - gateway.kgateway.dev/ListenerPolicy/default/gateway-wide-policy
+  name: listener~8090
+  virtualHosts:
+  - domains:
+    - gateway.example.com
+    name: listener~8090~gateway_example_com
+    routes:
+    - directResponse:
+        body:
+          inlineString: invalid route configuration detected and replaced with a direct
+            response.
+        status: 500
+      match:
+        prefix: /
+  - domains:
+    - tenant.example.com
+    name: listener~8090~tenant_example_com
+    routes:
+    - match:
+        prefix: /
+      name: listener~8090~tenant_example_com-route-0-httproute-tenant-route-tenant-0-0-matcher-0
+      route:
+        cluster: kube_tenant_tenant-svc_80
+        clusterNotFoundResponseCode: INTERNAL_SERVER_ERROR
+Statuses:
+  gateways:
+    default/example-gateway:
+      attachedListenerSets: 1
+      conditions:
+      - lastTransitionTime: null
+        message: Successfully accepted Gateway
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: null
+        message: Successfully programmed Gateway
+        reason: Programmed
+        status: "True"
+        type: Programmed
+      - lastTransitionTime: null
+        message: Successfully resolved all Gateway references
+        reason: ResolvedRefs
+        status: "True"
+        type: ResolvedRefs
+      listeners:
+      - attachedRoutes: 1
+        conditions:
+        - lastTransitionTime: null
+          message: Successfully accepted Listener
+          reason: Accepted
+          status: "True"
+          type: Accepted
+        - lastTransitionTime: null
+          message: Successfully verified that Listener has no conflicts
+          reason: NoConflicts
+          status: "False"
+          type: Conflicted
+        - lastTransitionTime: null
+          message: Successfully resolved all references
+          reason: ResolvedRefs
+          status: "True"
+          type: ResolvedRefs
+        - lastTransitionTime: null
+          message: Successfully programmed Listener
+          reason: Programmed
+          status: "True"
+          type: Programmed
+        name: sole
+        supportedKinds:
+        - group: gateway.networking.k8s.io
+          kind: HTTPRoute
+        - group: gateway.networking.k8s.io
+          kind: GRPCRoute
+      - attachedRoutes: 1
+        conditions:
+        - lastTransitionTime: null
+          message: Successfully accepted Listener
+          reason: Accepted
+          status: "True"
+          type: Accepted
+        - lastTransitionTime: null
+          message: Successfully verified that Listener has no conflicts
+          reason: NoConflicts
+          status: "False"
+          type: Conflicted
+        - lastTransitionTime: null
+          message: Successfully resolved all references
+          reason: ResolvedRefs
+          status: "True"
+          type: ResolvedRefs
+        - lastTransitionTime: null
+          message: Successfully programmed Listener
+          reason: Programmed
+          status: "True"
+          type: Programmed
+        name: shared-a
+        supportedKinds:
+        - group: gateway.networking.k8s.io
+          kind: HTTPRoute
+        - group: gateway.networking.k8s.io
+          kind: GRPCRoute
+      - attachedRoutes: 1
+        conditions:
+        - lastTransitionTime: null
+          message: Successfully accepted Listener
+          reason: Accepted
+          status: "True"
+          type: Accepted
+        - lastTransitionTime: null
+          message: Successfully verified that Listener has no conflicts
+          reason: NoConflicts
+          status: "False"
+          type: Conflicted
+        - lastTransitionTime: null
+          message: Successfully resolved all references
+          reason: ResolvedRefs
+          status: "True"
+          type: ResolvedRefs
+        - lastTransitionTime: null
+          message: Successfully programmed Listener
+          reason: Programmed
+          status: "True"
+          type: Programmed
+        name: shared-b
+        supportedKinds:
+        - group: gateway.networking.k8s.io
+          kind: HTTPRoute
+        - group: gateway.networking.k8s.io
+          kind: GRPCRoute
+      - attachedRoutes: 1
+        conditions:
+        - lastTransitionTime: null
+          message: |-
+            gateway.kgateway.dev/ListenerPolicy/default/invalid-policy/with-listenerset: unresolved backend reference
+            gateway.kgateway.dev/ListenerPolicy/default/invalid-policy/with-listenerset: Service default/missing-collector not found
+          reason: ListenerReplaced
+          status: "False"
+          type: Accepted
+        - lastTransitionTime: null
+          message: Successfully verified that Listener has no conflicts
+          reason: NoConflicts
+          status: "False"
+          type: Conflicted
+        - lastTransitionTime: null
+          message: Successfully resolved all references
+          reason: ResolvedRefs
+          status: "True"
+          type: ResolvedRefs
+        - lastTransitionTime: null
+          message: Successfully programmed Listener
+          reason: Programmed
+          status: "True"
+          type: Programmed
+        name: with-listenerset
+        supportedKinds:
+        - group: gateway.networking.k8s.io
+          kind: HTTPRoute
+        - group: gateway.networking.k8s.io
+          kind: GRPCRoute
+      - attachedRoutes: 0
+        conditions:
+        - lastTransitionTime: null
+          message: Successfully accepted Listener
+          reason: Accepted
+          status: "True"
+          type: Accepted
+        - lastTransitionTime: null
+          message: Successfully verified that Listener has no conflicts
+          reason: NoConflicts
+          status: "False"
+          type: Conflicted
+        - lastTransitionTime: null
+          message: Successfully resolved all references
+          reason: ResolvedRefs
+          status: "True"
+          type: ResolvedRefs
+        - lastTransitionTime: null
+          message: Successfully programmed Listener
+          reason: Programmed
+          status: "True"
+          type: Programmed
+        name: no-routes
+        supportedKinds:
+        - group: gateway.networking.k8s.io
+          kind: HTTPRoute
+        - group: gateway.networking.k8s.io
+          kind: GRPCRoute
+  httpRoutes:
+    default/gateway-route:
+      parents:
+      - conditions:
+        - lastTransitionTime: null
+          message: Successfully accepted Route
+          reason: Accepted
+          status: "True"
+          type: Accepted
+        - lastTransitionTime: null
+          message: Successfully resolved all references
+          reason: ResolvedRefs
+          status: "True"
+          type: ResolvedRefs
+        - lastTransitionTime: null
+          message: Successfully programmed Route
+          reason: Programmed
+          status: "True"
+          type: kgateway.dev/Programmed
+        controllerName: kgateway
+        parentRef:
+          group: ""
+          kind: ""
+          name: example-gateway
+          sectionName: shared-a
+      - conditions:
+        - lastTransitionTime: null
+          message: Successfully accepted Route
+          reason: Accepted
+          status: "True"
+          type: Accepted
+        - lastTransitionTime: null
+          message: Successfully resolved all references
+          reason: ResolvedRefs
+          status: "True"
+          type: ResolvedRefs
+        - lastTransitionTime: null
+          message: Successfully programmed Route
+          reason: Programmed
+          status: "True"
+          type: kgateway.dev/Programmed
+        controllerName: kgateway
+        parentRef:
+          group: ""
+          kind: ""
+          name: example-gateway
+          sectionName: shared-b
+      - conditions:
+        - lastTransitionTime: null
+          message: Successfully accepted Route
+          reason: Accepted
+          status: "True"
+          type: Accepted
+        - lastTransitionTime: null
+          message: Successfully resolved all references
+          reason: ResolvedRefs
+          status: "True"
+          type: ResolvedRefs
+        - lastTransitionTime: null
+          message: Successfully programmed Route
+          reason: Programmed
+          status: "True"
+          type: kgateway.dev/Programmed
+        controllerName: kgateway
+        parentRef:
+          group: ""
+          kind: ""
+          name: example-gateway
+          sectionName: sole
+      - conditions:
+        - lastTransitionTime: null
+          message: Successfully accepted Route
+          reason: Accepted
+          status: "True"
+          type: Accepted
+        - lastTransitionTime: null
+          message: Successfully resolved all references
+          reason: ResolvedRefs
+          status: "True"
+          type: ResolvedRefs
+        - lastTransitionTime: null
+          message: Successfully programmed Route
+          reason: Programmed
+          status: "True"
+          type: kgateway.dev/Programmed
+        controllerName: kgateway
+        parentRef:
+          group: ""
+          kind: ""
+          name: example-gateway
+          sectionName: with-listenerset
+    tenant/tenant-route:
+      parents:
+      - conditions:
+        - lastTransitionTime: null
+          message: Successfully accepted Route
+          reason: Accepted
+          status: "True"
+          type: Accepted
+        - lastTransitionTime: null
+          message: Successfully resolved all references
+          reason: ResolvedRefs
+          status: "True"
+          type: ResolvedRefs
+        - lastTransitionTime: null
+          message: Successfully programmed Route
+          reason: Programmed
+          status: "True"
+          type: kgateway.dev/Programmed
+        controllerName: kgateway
+        parentRef:
+          group: gateway.networking.k8s.io
+          kind: ListenerSet
+          name: tenant-listenerset
+          sectionName: tenant
+  listenerSets:
+    tenant/tenant-listenerset:
+      conditions:
+      - lastTransitionTime: null
+        message: Successfully accepted ListenerSet
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: null
+        message: Successfully programmed ListenerSet
+        reason: Programmed
+        status: "True"
+        type: Programmed
+      listeners:
+      - attachedRoutes: 1
+        conditions:
+        - lastTransitionTime: null
+          message: Successfully accepted Listener
+          reason: Accepted
+          status: "True"
+          type: Accepted
+        - lastTransitionTime: null
+          message: Successfully verified that Listener has no conflicts
+          reason: NoConflicts
+          status: "False"
+          type: Conflicted
+        - lastTransitionTime: null
+          message: Successfully resolved all references
+          reason: ResolvedRefs
+          status: "True"
+          type: ResolvedRefs
+        - lastTransitionTime: null
+          message: Successfully programmed Listener
+          reason: Programmed
+          status: "True"
+          type: Programmed
+        name: tenant
+        supportedKinds:
+        - group: gateway.networking.k8s.io
+          kind: HTTPRoute
+        - group: gateway.networking.k8s.io
+          kind: GRPCRoute
+  policies:
+    ListenerPolicy/default/both-shared-policy:
+      ancestors:
+      - ancestorRef:
+          group: gateway.networking.k8s.io
+          kind: Gateway
+          name: example-gateway
+          namespace: default
+        conditions:
+        - lastTransitionTime: null
+          message: Policy accepted
+          reason: Valid
+          status: "True"
+          type: Accepted
+        - lastTransitionTime: null
+          message: Merged with other policies in target(s) and attached
+          reason: Merged
+          status: "True"
+          type: Attached
+        controllerName: kgateway.dev/kgateway
+    ListenerPolicy/default/gateway-wide-policy:
+      ancestors:
+      - ancestorRef:
+          group: gateway.networking.k8s.io
+          kind: Gateway
+          name: example-gateway
+          namespace: default
+        conditions:
+        - lastTransitionTime: null
+          message: Policy accepted
+          reason: Valid
+          status: "True"
+          type: Accepted
+        - lastTransitionTime: null
+          message: Merged with other policies in target(s) and attached
+          reason: Merged
+          status: "True"
+          type: Attached
+        controllerName: kgateway.dev/kgateway
+    ListenerPolicy/default/invalid-no-routes-policy:
+      ancestors:
+      - ancestorRef:
+          group: gateway.networking.k8s.io
+          kind: Gateway
+          name: example-gateway
+          namespace: default
+        conditions:
+        - lastTransitionTime: null
+          message: 'unresolved backend reference: Service default/missing-collector
+            not found'
+          reason: Invalid
+          status: "False"
+          type: Accepted
+        - lastTransitionTime: null
+          message: ""
+          reason: Pending
+          status: "False"
+          type: Attached
+        controllerName: kgateway.dev/kgateway
+    ListenerPolicy/default/invalid-policy:
+      ancestors:
+      - ancestorRef:
+          group: gateway.networking.k8s.io
+          kind: Gateway
+          name: example-gateway
+          namespace: default
+        conditions:
+        - lastTransitionTime: null
+          message: 'unresolved backend reference: Service default/missing-collector
+            not found'
+          reason: Invalid
+          status: "False"
+          type: Accepted
+        - lastTransitionTime: null
+          message: ""
+          reason: Pending
+          status: "False"
+          type: Attached
+        controllerName: kgateway.dev/kgateway
+    ListenerPolicy/default/no-routes-policy:
+      ancestors:
+      - ancestorRef:
+          group: gateway.networking.k8s.io
+          kind: Gateway
+          name: example-gateway
+          namespace: default
+        conditions:
+        - lastTransitionTime: null
+          message: Policy accepted
+          reason: Valid
+          status: "True"
+          type: Accepted
+        - lastTransitionTime: null
+          message: Merged with other policies in target(s) and attached
+          reason: Merged
+          status: "True"
+          type: Attached
+        controllerName: kgateway.dev/kgateway
+    ListenerPolicy/default/shared-a-policy:
+      ancestors:
+      - ancestorRef:
+          group: gateway.networking.k8s.io
+          kind: Gateway
+          name: example-gateway
+          namespace: default
+        conditions:
+        - lastTransitionTime: null
+          message: Policy accepted
+          reason: Valid
+          status: "True"
+          type: Accepted
+        - lastTransitionTime: null
+          message: Merged with other policies in target(s) and attached. Also applies
+            to the other HTTP listeners on the same port, which share its connection
+            manager
+          reason: Merged
+          status: "True"
+          type: Attached
+        controllerName: kgateway.dev/kgateway
+    ListenerPolicy/default/shared-b-policy:
+      ancestors:
+      - ancestorRef:
+          group: gateway.networking.k8s.io
+          kind: Gateway
+          name: example-gateway
+          namespace: default
+        conditions:
+        - lastTransitionTime: null
+          message: Policy accepted
+          reason: Valid
+          status: "True"
+          type: Accepted
+        - lastTransitionTime: null
+          message: Merged with other policies in target(s) and attached. Also applies
+            to the other HTTP listeners on the same port, which share its connection
+            manager
+          reason: Merged
+          status: "True"
+          type: Attached
+        controllerName: kgateway.dev/kgateway
+    ListenerPolicy/default/sole-policy:
+      ancestors:
+      - ancestorRef:
+          group: gateway.networking.k8s.io
+          kind: Gateway
+          name: example-gateway
+          namespace: default
+        conditions:
+        - lastTransitionTime: null
+          message: Policy accepted
+          reason: Valid
+          status: "True"
+          type: Accepted
+        - lastTransitionTime: null
+          message: Merged with other policies in target(s) and attached
+          reason: Merged
+          status: "True"
+          type: Attached
+        controllerName: kgateway.dev/kgateway
+    ListenerPolicy/default/with-listenerset-policy:
+      ancestors:
+      - ancestorRef:
+          group: gateway.networking.k8s.io
+          kind: Gateway
+          name: example-gateway
+          namespace: default
+        conditions:
+        - lastTransitionTime: null
+          message: Policy accepted
+          reason: Valid
+          status: "True"
+          type: Accepted
+        - lastTransitionTime: null
+          message: Merged with other policies in target(s) and attached. Also applies
+            to the other HTTP listeners on the same port, which share its connection
+            manager
+          reason: Merged
+          status: "True"
+          type: Attached
+        controllerName: kgateway.dev/kgateway

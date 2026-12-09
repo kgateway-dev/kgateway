@@ -228,6 +228,24 @@ spec:
     sectionName: https
 ```
 
+All `HTTP` (not `HTTPS`) listeners on a port share one Envoy filter chain and
+`HttpConnectionManager`: Envoy cannot tell them apart before it reads a request's `Host`, and one
+connection can carry requests for several of them. A policy that targets one of them by
+`sectionName` therefore applies to all of them, including the listeners of ListenerSets on the
+port, and its `Attached` condition says so. When policies that target different listeners on the port set the same field, the oldest
+policy wins, and between policies created in the same second, the one whose namespace and name
+sort first. Each `HTTPS` listener has its own filter chain, so a policy that targets it stays
+with it.
+
+`proxyProtocol`, `tcpKeepalive` and `perConnectionBufferLimitBytes` configure the Envoy listener,
+which serves the whole port. An `HTTPS` or `TLS` listener shares its port with the other listeners
+on it, and a policy that targets it by `sectionName` applies to that listener only, so it does not
+apply these settings. Its `Accepted` condition names them and the listeners, with the reason
+`PartiallyValid`, or `Invalid` when nothing else of the policy is applied either. Set them in a
+policy that targets the Gateway, under `perPort` to limit them to one port. A policy that targets an
+`HTTP` or `TCP` listener does apply them: a `TCP` listener has its port to itself, and on an `HTTP`
+port the policy applies to the whole port.
+
 ## Behaviour differences to check
 
 Config translation is unchanged — the same input produces the same Envoy `HttpConnectionManager`.

@@ -1103,27 +1103,30 @@ func (p *PolicyIndex) getTargetingPoliciesMaybeForBackends(
 		})
 	}
 
-	slices.SortStableFunc(ret, func(a, b ir.PolicyAtt) int {
-		// Sort policies by their PrecedenceWeight for the same kind if the weights are different,
-		// then by creation time.
-		if a.GroupKind == b.GroupKind {
-			if a.PrecedenceWeight > b.PrecedenceWeight {
-				return -1
-			} else if a.PrecedenceWeight < b.PrecedenceWeight {
-				return 1
-			}
-		}
-		if c := a.PolicyIr.CreationTime().Compare(b.PolicyIr.CreationTime()); c != 0 {
-			return c
-		}
-		// Kubernetes creationTimestamp only has second granularity, so policies applied
-		// together (e.g. via a single `kubectl apply`) routinely tie on weight and creation
-		// time. Without a final deterministic tiebreaker the order would depend on upstream
-		// map iteration, which is randomized per process and produces nondeterministic merge
-		// results across control-plane restarts. Break ties on the policy identity.
-		return strings.Compare(policyAttSortKey(a), policyAttSortKey(b))
-	})
+	slices.SortStableFunc(ret, ComparePolicyAtts)
 	return ret
+}
+
+// ComparePolicyAtts orders the policies attached to one target from highest to lowest priority.
+func ComparePolicyAtts(a, b ir.PolicyAtt) int {
+	// Sort policies by their PrecedenceWeight for the same kind if the weights are different,
+	// then by creation time.
+	if a.GroupKind == b.GroupKind {
+		if a.PrecedenceWeight > b.PrecedenceWeight {
+			return -1
+		} else if a.PrecedenceWeight < b.PrecedenceWeight {
+			return 1
+		}
+	}
+	if c := a.PolicyIr.CreationTime().Compare(b.PolicyIr.CreationTime()); c != 0 {
+		return c
+	}
+	// Kubernetes creationTimestamp only has second granularity, so policies applied
+	// together (e.g. via a single `kubectl apply`) routinely tie on weight and creation
+	// time. Without a final deterministic tiebreaker the order would depend on upstream
+	// map iteration, which is randomized per process and produces nondeterministic merge
+	// results across control-plane restarts. Break ties on the policy identity.
+	return strings.Compare(policyAttSortKey(a), policyAttSortKey(b))
 }
 
 // policyAttSortKey returns a stable identity key for a PolicyAtt, used as the final

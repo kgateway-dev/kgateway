@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -99,6 +100,8 @@ type MergedListeners struct {
 	Listeners []*MergedListener
 	Queries   query.GatewayQueries
 	settings  ListenerTranslatorConfig
+	// portScoped collects what each listener makes of the port-scoped settings of its policies.
+	portScoped portScopedReport
 }
 
 func (ml *MergedListeners) AppendListener(
@@ -126,11 +129,12 @@ func (ml *MergedListeners) AppendListener(
 // newMergedListener returns a MergedListener for listener on port, without filter chains.
 func (ml *MergedListeners) newMergedListener(listener ir.Listener, port gwv1.PortNumber) *MergedListener {
 	return &MergedListener{
-		name:     GenerateListenerName(listener),
-		port:     port,
-		listener: listener,
-		gateway:  ml.parentGw,
-		settings: ml.settings,
+		name:       GenerateListenerName(listener),
+		port:       port,
+		listener:   listener,
+		gateway:    ml.parentGw,
+		settings:   ml.settings,
+		portScoped: &ml.portScoped,
 	}
 }
 
@@ -497,6 +501,7 @@ func (ml *MergedListeners) translateListeners(
 		listener := mergedListener.TranslateListener(kctx, ctx, queries, reporter)
 		listeners = append(listeners, listener)
 	}
+	ml.portScoped.report(reporter, ml.parentGw)
 	return listeners
 }
 
@@ -509,6 +514,8 @@ type MergedListener struct {
 	listener          ir.Listener
 	gateway           ir.Gateway
 	settings          ListenerTranslatorConfig
+	// portScoped is the report of the MergedListeners this listener belongs to.
+	portScoped *portScopedReport
 }
 
 func (ml *MergedListener) TranslateListener(
@@ -517,8 +524,11 @@ func (ml *MergedListener) TranslateListener(
 	queries query.GatewayQueries,
 	reporter reports.Reporter,
 ) ir.ListenerIR {
+	bindPort := uint32(ml.port) //nolint:gosec // G115: Gateway listener port is int32, always positive, safe to convert to uint32
+
 	// Translate HTTP filter chains
 	var httpFilterChains []ir.HttpFilterChainIR
+	var attachedPolicies ir.AttachedPolicies
 	if ml.httpFilterChain != nil {
 		httpFilterChain := ml.httpFilterChain.translateHttpFilterChain(
 			ctx,
@@ -526,6 +536,14 @@ func (ml *MergedListener) TranslateListener(
 			reporter,
 		)
 		httpFilterChains = append(httpFilterChains, httpFilterChain)
+		// Listeners of other protocols cannot share the port of an HTTP listener, so the
+		// ListenerPolicies of the HTTP filter chain configure the whole Envoy listener too.
+		attachedPolicies = httpFilterChain.AttachedPolicies
+		ml.httpFilterChain.reportSharedPolicies(reporter, ml.listener.PolicyAncestorRef, attachedPolicies.Policies[listenerPolicyGK])
+		for _, parent := range ml.httpFilterChain.parents {
+			ml.portScoped.addPortOwner(parent.attachedPolicies, ml.listener.PolicyAncestorRef, bindPort, portScopedPolicy.AppliesToHTTPFilterChain)
+			reportInvalidListenerPolicies(reporter, ml.listener.PolicyAncestorRef, parent.attachedPolicies)
+		}
 	}
 
 	// Translate HTTPS filter chains. Index the slice so each chain's Listener points
@@ -545,6 +563,8 @@ func (ml *MergedListener) TranslateListener(
 		}
 
 		httpFilterChains = append(httpFilterChains, *httpsFilterChain)
+		ml.portScoped.addPortSharer(ml.httpsFilterChains[i].attachedPolicies, ml.listener.PolicyAncestorRef,
+			string(ml.httpsFilterChains[i].listener.Name), bindPort, portScopedPolicy.AppliesToHTTPFilterChain)
 	}
 
 	// Translate TCP listeners (if any exist)
@@ -552,6 +572,16 @@ func (ml *MergedListener) TranslateListener(
 	for _, tfc := range ml.TcpFilterChains {
 		if tcpListener := tfc.translateTcpFilterChain(kctx, ctx, queries, ml.name, reporter, &ml.gateway); tcpListener != nil {
 			matchedTcpListeners = append(matchedTcpListeners, *tcpListener)
+			listener := tfc.parents.listener
+			if listener.Protocol == gwv1.TCPProtocolType {
+				// A TCP listener has its port to itself, as the HTTP filter chain does: no other
+				// listener can use the port. Its ListenerPolicies configure the Envoy listener too.
+				attachedPolicies = portScopedListenerPolicies(listener.AttachedPolicies, bindPort)
+				ml.portScoped.addPortOwner(listener.AttachedPolicies, ml.listener.PolicyAncestorRef, bindPort, portScopedPolicy.AppliesToTCPFilterChain)
+				continue
+			}
+			ml.portScoped.addPortSharer(listener.AttachedPolicies, ml.listener.PolicyAncestorRef,
+				string(listener.Name), bindPort, portScopedPolicy.AppliesToTCPFilterChain)
 		}
 	}
 
@@ -580,8 +610,8 @@ func (ml *MergedListener) TranslateListener(
 	return ir.ListenerIR{
 		Name:              ml.name,
 		BindAddress:       bindAddress,
-		BindPort:          uint32(ml.port),       //nolint:gosec // G115: Gateway listener port is int32, always positive, safe to convert to uint32
-		AttachedPolicies:  ir.AttachedPolicies{}, // TODO: find policies attached to listener and attach them <- this might not be possible due to listener merging. also a gw listener ~= envoy filter chain; and i don't believe we need policies there
+		BindPort:          bindPort,
+		AttachedPolicies:  attachedPolicies,
 		HttpFilterChain:   httpFilterChains,
 		TcpFilterChain:    matchedTcpListeners,
 		PolicyAncestorRef: ml.listener.PolicyAncestorRef,
@@ -735,7 +765,7 @@ func (tc *tcpFilterChain) translateTcpFilterChain(
 				TLS:             tlsConfig,
 			},
 			BackendRefs:      backends,
-			AttachedPolicies: tc.parents.listener.AttachedPolicies,
+			AttachedPolicies: tc.chainPolicies(),
 		}
 	case *ir.TlsRouteIR:
 		tRoute := r.Object.(*ir.TlsRouteIR)
@@ -809,11 +839,22 @@ func (tc *tcpFilterChain) translateTcpFilterChain(
 				TLS:             tlsConfig,
 			},
 			BackendRefs:      backends,
-			AttachedPolicies: tc.parents.listener.AttachedPolicies,
+			AttachedPolicies: tc.chainPolicies(),
 		}
 	default:
 		return nil
 	}
+}
+
+// chainPolicies returns the policies of the chain's listener that the filter chain takes. A TLS
+// listener shares its port with the other listeners on it; a TCP listener does not.
+func (tc *tcpFilterChain) chainPolicies() ir.AttachedPolicies {
+	listener := tc.parents.listener
+	if listener.Protocol == gwv1.TCPProtocolType {
+		return listener.AttachedPolicies
+	}
+	port := uint32(listener.Port) //nolint:gosec // G115: Gateway listener port is int32, always positive, safe to convert to uint32
+	return withoutPortScopedSettings(listener.AttachedPolicies, port, portScopedPolicy.AppliesToTCPFilterChain)
 }
 
 // acceptAttachedParentRefs sets the condition on each parentRef through which
@@ -1034,7 +1075,7 @@ func (httpFilterChain *httpFilterChain) translateHttpFilterChain(
 			Name:             vhostName,
 			Hostname:         host,
 			Rules:            vhostRoutes.ToRoutes(),
-			AttachedPolicies: attachedPolicies,
+			AttachedPolicies: withoutValidListenerPolicies(attachedPolicies),
 			ParentRef:        listenerRef,
 		})
 	}
@@ -1043,21 +1084,99 @@ func (httpFilterChain *httpFilterChain) translateHttpFilterChain(
 		return cmp.Compare(a.Name, b.Name)
 	})
 
-	// TODO: Make a similar change for other filter chains ???
 	return ir.HttpFilterChainIR{
 		FilterChainCommon: ir.FilterChainCommon{
 			FilterChainName: parentName,
 			StatPrefix:      buildStatPrefix("http", httpFilterChain.parents[0].gatewayListener.Port),
 		},
-		// Http plain text filter chains do not have attached policies.
-		// Because a single chain is shared across multiple gateway-api listeners, we don't have a clean way
-		// of applying listener level policies.
-		// For route policies this is not an issue, as they will be applied on the vhost.
-		// This is a problem for example if section name on HttpListener policy.
-		// it won't attach in that case..
-		// i'm pretty sure this is what we want, as we can't attach HCM policies to only some of the vhosts.
-		Vhosts: virtualHosts,
+		AttachedPolicies: httpFilterChain.listenerPolicies(),
+		Vhosts:           virtualHosts,
 	}
+}
+
+// listenerPolicies returns the valid ListenerPolicies of all the Gateway listeners the chain serves.
+//
+// The other policies of a listener apply to its virtual hosts. A ListenerPolicy configures the
+// connection: plain HTTP listeners on one port share one filter chain and connection manager,
+// because nothing tells them apart until a request's Host is read and one connection can carry
+// requests for several of them. A ListenerPolicy that targets one of them so applies to all of them,
+// like a perPort entry. Each policy is listed once, in the order the policies of one listener are, so
+// that which one wins a conflict does not depend on the order of the listeners.
+func (httpFilterChain *httpFilterChain) listenerPolicies() ir.AttachedPolicies {
+	var pols []ir.PolicyAtt
+	for _, parent := range httpFilterChain.parents {
+		for _, pol := range parent.attachedPolicies.Policies[listenerPolicyGK] {
+			// A ListenerPolicy with errors stays with its listener, which it replaces with a 500 response.
+			if len(pol.Errors) == 0 {
+				pols = append(pols, pol)
+			}
+		}
+	}
+	if len(pols) == 0 {
+		return ir.AttachedPolicies{}
+	}
+	// A policy that targets several of the listeners is listed once per listener, with a different
+	// SectionName, which the sort uses last: keep the first.
+	slices.SortStableFunc(pols, krtcollections.ComparePolicyAtts)
+	seen := make(map[string]bool, len(pols))
+	pols = slices.DeleteFunc(pols, func(pol ir.PolicyAtt) bool {
+		if pol.PolicyRef == nil {
+			// Not a policy object: nothing tells two of these apart, so keep them all.
+			return false
+		}
+		id := pol.PolicyRef.ID()
+		if seen[id] {
+			return true
+		}
+		seen[id] = true
+		return false
+	})
+	return ir.AttachedPolicies{Policies: map[schema.GroupKind][]ir.PolicyAtt{listenerPolicyGK: pols}}
+}
+
+// reportSharedPolicies marks, in their status, those of the chain's ListenerPolicies that apply to
+// listeners they do not target: the policies that do not target every listener the chain serves.
+func (httpFilterChain *httpFilterChain) reportSharedPolicies(reporter reports.Reporter, ancestorRef gwv1.ParentReference, policies []ir.PolicyAtt) {
+	for _, pol := range policies {
+		if pol.PolicyRef == nil {
+			continue
+		}
+		id := pol.PolicyRef.ID()
+		targets := func(parent httpFilterChainParent) bool {
+			return slices.ContainsFunc(parent.attachedPolicies.Policies[listenerPolicyGK], func(attached ir.PolicyAtt) bool {
+				return attached.PolicyRef != nil && attached.PolicyRef.ID() == id
+			})
+		}
+		if !slices.ContainsFunc(httpFilterChain.parents, func(parent httpFilterChainParent) bool { return !targets(parent) }) {
+			continue
+		}
+		reporter.Policy(reports.PolicyKey{
+			Group:     pol.PolicyRef.Group,
+			Kind:      pol.PolicyRef.Kind,
+			Namespace: pol.PolicyRef.Namespace,
+			Name:      pol.PolicyRef.Name,
+		}, pol.Generation).AncestorRef(ancestorRef).SetAttachmentState(reports.PolicyAttachmentStateSharedPort)
+	}
+}
+
+var listenerPolicyGK = wellknown.ListenerPolicyGVK.GroupKind()
+
+// withoutValidListenerPolicies returns attached without its valid ListenerPolicies, which apply to
+// the whole filter chain.
+func withoutValidListenerPolicies(attached ir.AttachedPolicies) ir.AttachedPolicies {
+	pols := attached.Policies[listenerPolicyGK]
+	if len(pols) == 0 {
+		return attached
+	}
+	// attached is shared with other translations: build a new map.
+	out := ir.AttachedPolicies{Policies: maps.Clone(attached.Policies)}
+	out.Policies[listenerPolicyGK] = slices.DeleteFunc(slices.Clone(pols), func(pol ir.PolicyAtt) bool {
+		return len(pol.Errors) == 0
+	})
+	if len(out.Policies[listenerPolicyGK]) == 0 {
+		delete(out.Policies, listenerPolicyGK)
+	}
+	return out
 }
 
 type httpsFilterChain struct {
@@ -1141,7 +1260,7 @@ func (hfc *httpsFilterChain) translateHttpsFilterChain(
 			Matcher:         matcher,
 			TLS:             tlsConfig,
 		},
-		AttachedPolicies: hfc.attachedPolicies,
+		AttachedPolicies: withoutPortScopedSettings(hfc.attachedPolicies, uint32(hfc.listener.Port), portScopedPolicy.AppliesToHTTPFilterChain), //nolint:gosec // G115: Gateway listener port is int32, always positive, safe to convert to uint32
 		Vhosts:           virtualHosts,
 	}, nil
 }
