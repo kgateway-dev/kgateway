@@ -47,7 +47,7 @@ Listeners:
             config:
               authorizationEndpoint: https://provider.com/auth
               credentials:
-                clientId: client-id-from-default-key
+                clientId: client-id-from-shared-secret
                 cookieNames:
                   bearerToken: AccessToken-6279ee9211fcc9e3
                   codeVerifier: OauthCodeVerifier-6279ee9211fcc9e3
@@ -85,7 +85,7 @@ Listeners:
             config:
               authorizationEndpoint: https://provider.com/auth
               credentials:
-                clientId: client-id-from-custom-key
+                clientId: client-id-from-separate-secret
                 cookieNames:
                   bearerToken: AccessToken-6279ed9211fcc830
                   codeVerifier: OauthCodeVerifier-6279ed9211fcc830
@@ -204,6 +204,14 @@ Routes:
       match:
         pathSeparatedPrefix: /route-2
       name: listener~8080~test_com-route-2-httproute-test-default-2-0-rule2-matcher-0
+    - directResponse:
+        body:
+          inlineString: invalid route configuration detected and replaced with a direct
+            response.
+        status: 500
+      match:
+        pathSeparatedPrefix: /route-3
+      name: listener~8080~test_com-route-3-httproute-test-default-3-0-rule3-matcher-0
 Secrets:
 - genericSecret:
     secret:
@@ -274,10 +282,10 @@ Statuses:
       parents:
       - conditions:
         - lastTransitionTime: null
-          message: 'Replaced Rule (0): gateway.kgateway.dev/TrafficPolicy/default/route-attachment-2/rule2:
-            extauth: default/oauth-route-2: error building OAuth2 config: missing
-            not found or empty in secret /Secret/default/oauth-client-id referenced
-            by GatewayExtension gateway.kgateway.dev/GatewayExtension/default/oauth-route-2'
+          message: 'Replaced Rule (0): gateway.kgateway.dev/TrafficPolicy/default/route-attachment-3/rule3:
+            extauth: default/oauth-route-3: error building OAuth2 config: client-id
+            not found or empty in secret /Secret/default/oauth-client-id-missing referenced
+            by GatewayExtension gateway.kgateway.dev/GatewayExtension/default/oauth-route-3'
           reason: RouteRuleReplaced
           status: "False"
           type: kgateway.dev/Programmed
@@ -345,8 +353,30 @@ Statuses:
         conditions:
         - lastTransitionTime: null
           message: 'extauth: default/oauth-route-2: error building OAuth2 config:
-            missing not found or empty in secret /Secret/default/oauth-client-id referenced
-            by GatewayExtension gateway.kgateway.dev/GatewayExtension/default/oauth-route-2'
+            client-id in secret /Secret/default/oauth-client-id-invalid-utf8 referenced
+            by GatewayExtension gateway.kgateway.dev/GatewayExtension/default/oauth-route-2
+            is not valid UTF-8'
+          reason: Invalid
+          status: "False"
+          type: Accepted
+        - lastTransitionTime: null
+          message: ""
+          reason: Pending
+          status: "False"
+          type: Attached
+        controllerName: kgateway.dev/kgateway
+    TrafficPolicy/default/route-attachment-3:
+      ancestors:
+      - ancestorRef:
+          group: gateway.networking.k8s.io
+          kind: Gateway
+          name: test
+          namespace: default
+        conditions:
+        - lastTransitionTime: null
+          message: 'extauth: default/oauth-route-3: error building OAuth2 config:
+            client-id not found or empty in secret /Secret/default/oauth-client-id-missing
+            referenced by GatewayExtension gateway.kgateway.dev/GatewayExtension/default/oauth-route-3'
           reason: Invalid
           status: "False"
           type: Accepted

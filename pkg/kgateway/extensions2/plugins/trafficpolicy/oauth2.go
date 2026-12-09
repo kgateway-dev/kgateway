@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	envoyjwtauthnv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/jwt_authn/v3"
@@ -421,9 +422,9 @@ func buildOAuth2ProviderConfig(
 	}, nil
 }
 
-// resolveOAuth2ClientID returns the inline client ID, or reads it from the Secret referenced by
-// clientIDRef. Envoy only accepts the client ID as a plain string, so a referenced value is
-// resolved by the control plane rather than delivered over SDS.
+// resolveOAuth2ClientID returns the inline client ID, or reads it from the 'client-id' key of the
+// Secret referenced by clientIDRef. Envoy only accepts the client ID as a plain string, so a
+// referenced value is resolved by the control plane rather than delivered over SDS.
 func resolveOAuth2ClientID(
 	krtctx krt.HandlerContext,
 	secrets *krtcollections.SecretIndex,
@@ -439,16 +440,20 @@ func resolveOAuth2ClientID(
 		return "", errors.New("oauth2 credentials must set either clientID or clientIDRef")
 	}
 	secret, err := secrets.GetSecret(krtctx, from,
-		gwv1.SecretObjectReference{Name: ref.Name, Namespace: new(gwv1.Namespace(ext.Namespace))},
+		gwv1.SecretObjectReference{Name: gwv1.ObjectName(ref.Name), Namespace: new(gwv1.Namespace(ext.Namespace))},
 	)
 	if err != nil {
 		return "", err
 	}
-	key := ptr.Deref(ref.Key, clientIDKey)
-	data, ok := secret.Data[key]
+	data, ok := secret.Data[clientIDKey]
 	if !ok || len(data) == 0 {
 		return "", fmt.Errorf("%s not found or empty in secret %s referenced by GatewayExtension %s",
-			key, secret.ResourceName(), ext.ResourceName())
+			clientIDKey, secret.ResourceName(), ext.ResourceName())
+	}
+	// Envoy's client ID is a protobuf string, which must be valid UTF-8 to be marshaled.
+	if !utf8.Valid(data) {
+		return "", fmt.Errorf("%s in secret %s referenced by GatewayExtension %s is not valid UTF-8",
+			clientIDKey, secret.ResourceName(), ext.ResourceName())
 	}
 	return string(data), nil
 }

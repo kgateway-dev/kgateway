@@ -226,3 +226,75 @@ spec:
         name: ext-proc
         port: 80
     messageTimeout: 2h
+---
+# GatewayExtension: oauth2 accepts an inline clientID
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: oauth2-client-id-inline
+spec:
+  oauth2:
+    backendRef:
+      name: oauth-provider
+      port: 443
+    tokenEndpoint: https://provider.com/token
+    authorizationEndpoint: https://provider.com/auth
+    credentials:
+      clientID: my-client
+      clientSecretRef:
+        name: oauth-client-secret
+---
+# GatewayExtension: oauth2 accepts a clientIDRef
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: oauth2-client-id-ref
+spec:
+  oauth2:
+    backendRef:
+      name: oauth-provider
+      port: 443
+    tokenEndpoint: https://provider.com/token
+    authorizationEndpoint: https://provider.com/auth
+    credentials:
+      clientIDRef:
+        name: oauth-client-secret
+      clientSecretRef:
+        name: oauth-client-secret
+---
+# GatewayExtension: oauth2 rejects both clientID and clientIDRef
+_err: exactly one of the fields in [clientID clientIDRef] must be set
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: oauth2-client-id-both
+spec:
+  oauth2:
+    backendRef:
+      name: oauth-provider
+      port: 443
+    tokenEndpoint: https://provider.com/token
+    authorizationEndpoint: https://provider.com/auth
+    credentials:
+      clientID: my-client
+      clientIDRef:
+        name: oauth-client-secret
+      clientSecretRef:
+        name: oauth-client-secret
+---
+# GatewayExtension: oauth2 rejects neither clientID nor clientIDRef
+_err: exactly one of the fields in [clientID clientIDRef] must be set
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: oauth2-client-id-neither
+spec:
+  oauth2:
+    backendRef:
+      name: oauth-provider
+      port: 443
+    tokenEndpoint: https://provider.com/token
+    authorizationEndpoint: https://provider.com/auth
+    credentials:
+      clientSecretRef:
+        name: oauth-client-secret

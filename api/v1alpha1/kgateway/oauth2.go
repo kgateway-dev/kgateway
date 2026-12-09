@@ -178,36 +178,20 @@ type OAuth2Credentials struct {
 	// +kubebuilder:validation:MinLength=1
 	ClientID *string `json:"clientID,omitempty"`
 
-	// ClientIDRef specifies a Secret in the GatewayExtension's namespace that contains the client ID,
-	// as an alternative to setting clientID inline.
+	// ClientIDRef specifies a Secret that contains the client ID stored in the key 'client-id',
+	// as an alternative to setting clientID inline. The Secret may be the same one referenced by
+	// clientSecretRef. Note that the client ID is not confidential: it is sent to the user's browser
+	// in the redirect to the authorization endpoint.
 	// Exactly one of clientID or clientIDRef must be set.
 	// Refer to https://datatracker.ietf.org/doc/html/rfc6749#section-2.3.1 for more details.
 	// +optional
-	ClientIDRef *OAuth2ClientIDSecretRef `json:"clientIDRef,omitempty"`
+	ClientIDRef *corev1.LocalObjectReference `json:"clientIDRef,omitempty"`
 
 	// ClientSecretRef specifies a Secret that contains the client secret stored in the key 'client-secret'
 	// to use in the authentication request to obtain the access token.
 	// Refer to https://datatracker.ietf.org/doc/html/rfc6749#section-2.3.1 for more details.
 	// +required
 	ClientSecretRef corev1.LocalObjectReference `json:"clientSecretRef"`
-}
-
-// OAuth2ClientIDSecretRef references the key of a Secret that contains the OAuth2 client ID.
-type OAuth2ClientIDSecretRef struct {
-	// Name is the name of the Secret. The Secret must be in the same namespace as the GatewayExtension.
-	// +required
-	Name gwv1.ObjectName `json:"name"`
-
-	// Key is the key in the Secret's data that contains the client ID.
-	// Defaults to 'client-id', so a single Secret can hold both the client ID and the
-	// client secret referenced by clientSecretRef.
-	// +optional
-	//
-	// +kubebuilder:default="client-id"
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=253
-	// +kubebuilder:validation:Pattern=`^[-._a-zA-Z0-9]+$`
-	Key *string `json:"key,omitempty"`
 }
 
 // OAuth2CookieNames specifies the names of the cookies used to store the tokens.

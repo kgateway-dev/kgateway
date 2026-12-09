@@ -1555,30 +1555,24 @@ spec:
                         type: string
                       clientIDRef:
                         description: |-
-                          ClientIDRef specifies a Secret in the GatewayExtension's namespace that contains the client ID,
-                          as an alternative to setting clientID inline.
+                          ClientIDRef specifies a Secret that contains the client ID stored in the key 'client-id',
+                          as an alternative to setting clientID inline. The Secret may be the same one referenced by
+                          clientSecretRef. Note that the client ID is not confidential: it is sent to the user's browser
+                          in the redirect to the authorization endpoint.
                           Exactly one of clientID or clientIDRef must be set.
                           Refer to https://datatracker.ietf.org/doc/html/rfc6749#section-2.3.1 for more details.
                         properties:
-                          key:
-                            default: client-id
-                            description: |-
-                              Key is the key in the Secret's data that contains the client ID.
-                              Defaults to 'client-id', so a single Secret can hold both the client ID and the
-                              client secret referenced by clientSecretRef.
-                            maxLength: 253
-                            minLength: 1
-                            pattern: ^[-._a-zA-Z0-9]+$
-                            type: string
                           name:
-                            description: Name is the name of the Secret. The Secret
-                              must be in the same namespace as the GatewayExtension.
-                            maxLength: 253
-                            minLength: 1
+                            default: ""
+                            description: |-
+                              Name of the referent.
+                              This field is effectively required, but due to backwards compatibility is
+                              allowed to be empty. Instances of this type with an empty value here are
+                              almost certainly wrong.
+                              More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                             type: string
-                        required:
-                        - name
                         type: object
+                        x-kubernetes-map-type: atomic
                       clientSecretRef:
                         description: |-
                           ClientSecretRef specifies a Secret that contains the client secret stored in the key 'client-secret'
