@@ -27,3 +27,52 @@
 [[IgnoredVulns]]
 id = "GO-2026-5932"
 reason = "Won't-fix design advisory for golang.org/x/crypto/openpgp; no fixed version will ever exist. tools/go.mod pins build-only tooling via `tool` directives (yamlfmt, goreleaser, cloud-provider-kind, setup-envtest) and none of its dependencies ship in a kgateway binary or image; openpgp is reachable only through goreleaser's own dependency graph, not through kgateway code"
+
+# GO-2026-6905 and GHSA-8r27-mm5g-38ww are the same bug in
+# github.com/blakesmith/ar: Reader.Read panics when an archive member header
+# has a negative size. No fixed version exists. The module has had no commits
+# since the pinned 2019 version, and the latest goreleaser (v2.20.5) and nfpm
+# (v2.49.0) still require it, so bumping goreleaser cannot clear it.
+#
+# The module reaches tools/go.mod only through goreleaser -> nfpm's .deb
+# packager. That code is not reachable:
+# - .goreleaser.yaml has no `nfpms` section, so goreleaser never runs nfpm.
+# - nfpm only writes ar archives (ar.NewWriter). Only its tests call
+#   ar.NewReader, so the vulnerable Reader.Read is never used.
+#
+# Re-verify with:
+#   cd tools && go mod why -m github.com/blakesmith/ar
+#   grep -n '^nfpms:' .goreleaser.yaml
+#   grep -rnw 'ar\.NewReader' "$(cd tools && go list -m -f '{{.Dir}}' github.com/goreleaser/nfpm/v2)/deb" | grep -v _test.go
+
+[[IgnoredVulns]]
+id = "GO-2026-6905"
+reason = "No fixed version of github.com/blakesmith/ar exists. It reaches tools/go.mod only through goreleaser's nfpm .deb packager, which kgateway never runs (.goreleaser.yaml has no nfpms section), and nfpm only writes ar archives, so the vulnerable Reader.Read is never called. Nothing in tools/go.mod ships in a kgateway binary or image"
+
+[[IgnoredVulns]]
+id = "GHSA-8r27-mm5g-38ww"
+reason = "Same bug as GO-2026-6905. No fixed version of github.com/blakesmith/ar exists. It reaches tools/go.mod only through goreleaser's nfpm .deb packager, which kgateway never runs (.goreleaser.yaml has no nfpms section), and nfpm only writes ar archives, so the vulnerable Reader.Read is never called. Nothing in tools/go.mod ships in a kgateway binary or image"
+
+# GO-2026-6225 is in github.com/chrismellard/docker-credential-acr-env. Its
+# Azure Container Registry hostname check is not anchored, so a host such as
+# x.azurecr.io.example.com is treated as ACR and is sent the Azure AD token.
+# No fixed version exists, and the module is no longer maintained.
+#
+# The module reaches tools/go.mod only through goreleaser's ko build step,
+# which imports it directly and through github.com/google/ko. That code is not
+# reachable: .goreleaser.yaml has no `kos` section, so goreleaser never runs
+# ko. kgateway images are built by the `dockers` section and pushed to
+# ghcr.io, not ACR.
+#
+# goreleaser's main branch has replaced this module with
+# github.com/osscontainertools/docker-credential-acr, but no release includes
+# that change yet (v2.20.5 is the latest). Remove this entry once a goreleaser
+# release that drops the module is pinned in tools/go.mod.
+#
+# Re-verify with:
+#   cd tools && go mod why -m github.com/chrismellard/docker-credential-acr-env
+#   grep -n '^kos:' .goreleaser.yaml
+
+[[IgnoredVulns]]
+id = "GO-2026-6225"
+reason = "No fixed version of github.com/chrismellard/docker-credential-acr-env exists. It reaches tools/go.mod only through goreleaser's ko build step, which kgateway never runs (.goreleaser.yaml has no kos section; images are built by the dockers section and pushed to ghcr.io). Nothing in tools/go.mod ships in a kgateway binary or image. Remove once a goreleaser release that replaces this module is pinned"

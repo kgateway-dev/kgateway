@@ -50,25 +50,32 @@ data:
     }
   # localhost cert and key generated with following command from https://letsencrypt.org/docs/certificates-for-localhost/
   # openssl req -x509 -out localhost.crt -keyout localhost.key  -newkey rsa:2048 -nodes -sha256 -subj '/CN=localhost' -extensions EXT -config <(printf "[dn]\nCN=localhost\n[req]\ndistinguished_name = dn\n[EXT]\nsubjectAltName=DNS:localhost\nkeyUsage=digitalSignature\nextendedKeyUsage=serverAuth")
+  # Self-signed, valid 100 years. Regenerate with:
+  #   openssl req -x509 -new -key localhost.key -sha256 -days 36500 \
+  #     -subj "/CN=localhost" \
+  #     -addext "subjectAltName=DNS:localhost" \
+  #     -addext "keyUsage=digitalSignature" \
+  #     -addext "extendedKeyUsage=serverAuth" \
+  #     -out localhost.crt
   localhost.crt: |
     -----BEGIN CERTIFICATE-----
-    MIIDDzCCAfegAwIBAgIUDa45J5PWX8wqY4yVpQw5UUZEtbQwDQYJKoZIhvcNAQEL
-    BQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MDcwNzE3NDEyNVoXDTM2MDcw
-    NDE3NDEyNVowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEF
-    AAOCAQ8AMIIBCgKCAQEAuznMjwbVdcx6pLSNaOn3J1hCBD0/qW0YIVoeAOEdsLQD
-    /saFzOsHizDs0Xua9Fl76yigAs4Xn7zpe4H+6zvEgQjfWqn126R+yIVHadMNueb6
-    xg7HDUXKsRGKisMRA92pDi8h2letB14Oa1eCRAJmjRLIPcTh7XMkR9o9qXqZUBU9
-    cOQPiQAiNpgQmXDiPHWc68NKyhXN1WtGxdnyfoiK1pQYDV/zQ/ItEHewMrkb19O7
-    mu+8XmvbEJaoV81TJJW/48P37Tb0lh6neKF61Pqg6D29yJMBVMajTemx9i/PxExe
-    xghM+DHyZF0TlXqEDFfjIlaupUMFhFGC8aVmx9wSaQIDAQABo1kwVzAUBgNVHREE
-    DTALgglsb2NhbGhvc3QwCwYDVR0PBAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUFBwMB
-    MB0GA1UdDgQWBBTdzMq7urczzYuzZYEhPeiWcKnhMzANBgkqhkiG9w0BAQsFAAOC
-    AQEAMG36nMyAazCbgORs9nS7eet2ziC0KOmZOPhhBqvilgEne0qI8MsWrIU8DVvy
-    ljIdmAVXeTyCJNNhiPFwKg7ERnypDKL7x9CuMoiYb0bZ7au3e+Col0qqw2NO/GIB
-    lkp4lVRLaE4/Dzxptv5o5yeA4lvrGOrsQhk/UwUfe49CQEVYUA+D8fnzvts+PV2t
-    OJHjkFMBPmlrqA/bLrJ8V3ADQOggDM1ZbklpJs2DQfqz1QLD039r1bb5M1XhRRa8
-    4kz1kuumem24BRwrSmvcMXzZPTqGpQ4zgC7mU9ke9xSnMtfAB97pxB4NlOQGGRq0
-    gTtoitt4Z7kqBzdLtfgeeUwDkg==
+    MIIDETCCAfmgAwIBAgIUDa45J5PWX8wqY4yVpQw5UUZEtbQwDQYJKoZIhvcNAQEL
+    BQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MCAXDTI2MTIwNDAwMDAwMFoYDzIxMjYx
+    MTEwMDAwMDAwWjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwggEiMA0GCSqGSIb3DQEB
+    AQUAA4IBDwAwggEKAoIBAQC7OcyPBtV1zHqktI1o6fcnWEIEPT+pbRghWh4A4R2w
+    tAP+xoXM6weLMOzRe5r0WXvrKKACzhefvOl7gf7rO8SBCN9aqfXbpH7IhUdp0w25
+    5vrGDscNRcqxEYqKwxED3akOLyHaV60HXg5rV4JEAmaNEsg9xOHtcyRH2j2peplQ
+    FT1w5A+JACI2mBCZcOI8dZzrw0rKFc3Va0bF2fJ+iIrWlBgNX/ND8i0Qd7AyuRvX
+    07ua77xea9sQlqhXzVMklb/jw/ftNvSWHqd4oXrU+qDoPb3IkwFUxqNN6bH2L8/E
+    TF7GCEz4MfJkXROVeoQMV+MiVq6lQwWEUYLxpWbH3BJpAgMBAAGjWTBXMB0GA1Ud
+    DgQWBBTdzMq7urczzYuzZYEhPeiWcKnhMzAUBgNVHREEDTALgglsb2NhbGhvc3Qw
+    CwYDVR0PBAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUFBwMBMA0GCSqGSIb3DQEBCwUA
+    A4IBAQAliu0PqxCzpZVDGBHtUxLsCydL477YXIZIzO8z/3/w3FkgHJOvA9L1C3/7
+    pCn3E5euMLT3mB0VoKru61E6JLokogmJSzdpZWNaA463SwgBUEU9lL9mzXBvK6uN
+    gnXqBFyliqjj4vCGR3JHhPqQ5eQGoSnERGmz4/glG/SuLw9cGG0Fi8RBCbLASDAa
+    Ow/Xl5D4XmhQghElY9V+Z5m4Zbn1c92m2afmJfEioOGar3Q8i7nQ8g8nFtORddD+
+    7VREtFVo0Ver/zj7oOERsZs+jES9ygNPQoowVky6sa3D3JEvcezFtCuE4m6gAidd
+    NOpoUOkMHXwRcYca/UWG+IX6shAU
     -----END CERTIFICATE-----
   localhost.key: |
     -----BEGIN PRIVATE KEY-----
