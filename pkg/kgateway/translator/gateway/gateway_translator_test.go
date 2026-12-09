@@ -530,6 +530,17 @@ func TestBasic(t *testing.T) {
 		})
 	})
 
+	t.Run("TrafficPolicy ExtAuth disable request body buffering", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"traffic-policy/extauth-disable-request-body-buffering.yaml"},
+			outputFile: "traffic-policy/extauth-disable-request-body-buffering.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "infra",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
 	// test the default and fully configured values for HTTP ExtAuth
 	t.Run("TrafficPolicy HTTP ExtAuth Full Config", func(t *testing.T) {
 		test(t, translatorTestCase{
@@ -1570,6 +1581,72 @@ func TestBasic(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"tls-routing/basic.yaml"},
 			outputFile: "tls-routing/basic-proxy.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("tlsroute narrower than its listener under a wildcard https listener on the same port", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"tls-routing/tlsroute-narrower-than-listener-under-https-wildcard.yaml"},
+			outputFile: "tls-routing/tlsroute-narrower-than-listener-under-https-wildcard.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("tls listeners of a port sharing an SNI domain give it to the more specific listener", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"tls-routing/sni-shared-across-listeners.yaml"},
+			outputFile: "tls-routing/sni-shared-across-listeners.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("tlsroute does not take the SNI domain of a more specific https listener on the port", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"tls-routing/sni-shared-with-https-listener.yaml"},
+			outputFile: "tls-routing/sni-shared-with-https-listener.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("tls listeners whose filter chains all lose their SNI domains report the port as not programmed", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"tls-routing/sni-lost-leaves-port-empty.yaml"},
+			outputFile: "tls-routing/sni-lost-leaves-port-empty.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("tlsroute that repeats a hostname matches it once", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"tls-routing/tlsroute-repeated-hostname.yaml"},
+			outputFile: "tls-routing/tlsroute-repeated-hostname.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("tls listener whose filter chains all lose their SNI domains still reports an invalid certificate", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"tls-routing/sni-lost-listener-invalid-cert.yaml"},
+			outputFile: "tls-routing/sni-lost-listener-invalid-cert.yaml",
 			gwNN: types.NamespacedName{
 				Namespace: "default",
 				Name:      "example-gateway",
@@ -3059,6 +3136,17 @@ func TestBasic(t *testing.T) {
 		})
 	})
 
+	t.Run("Backend Config Policy with TLS secret in another namespace allowed by ReferenceGrant", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"backendconfigpolicy/tls-cross-namespace-secret.yaml"},
+			outputFile: "backendconfigpolicy/tls-cross-namespace-secret.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
 	t.Run("Backend Config Policy with system ca TLS", func(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"backendconfigpolicy/tls-system-ca.yaml"},
@@ -3584,6 +3672,17 @@ func TestBasic(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"invalid-filter-chains/https-mixed-listeners.yaml"},
 			outputFile: "invalid-filter-chains/https-mixed-listeners.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("HTTPS listener with invalid secret ref under a wildcard listener on the same port", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"invalid-filter-chains/https-invalid-secret-ref-under-wildcard.yaml"},
+			outputFile: "invalid-filter-chains/https-invalid-secret-ref-under-wildcard.yaml",
 			gwNN: types.NamespacedName{
 				Namespace: "default",
 				Name:      "example-gateway",
@@ -4659,6 +4758,12 @@ func TestValidation(t *testing.T) {
 			name:      "BackendConfigPolicy Missing Secret",
 			category:  "backendconfigpolicy",
 			inputFile: "invalid-missing-secret.yaml",
+			minMode:   apisettings.ValidationStandard,
+		},
+		{
+			name:      "BackendConfigPolicy Cross-Namespace Secret Without ReferenceGrant",
+			category:  "backendconfigpolicy",
+			inputFile: "invalid-cross-namespace-secret-no-refgrant.yaml",
 			minMode:   apisettings.ValidationStandard,
 		},
 		{
