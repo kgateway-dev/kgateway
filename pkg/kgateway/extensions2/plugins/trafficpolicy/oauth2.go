@@ -197,10 +197,10 @@ func buildOAuth2ProviderConfig(
 		}
 		// Discovery runs off this queue: state is what it published for this extension, and the
 		// extension is re-translated whenever that changes, including when a provider that was
-		// down recovers. Until there is a state for the issuer this translation names, which
-		// includes the moment after the issuer was edited, the extension reports it pending.
+		// down recovers. Until there is a state it accepts, which includes the moment after the
+		// issuer was edited, the extension reports the issuer it names pending.
 		state := discoverer.state(krtctx, ext.ResourceName())
-		if state == nil || state.key != target.key {
+		if !target.accepts(state) {
 			return nil, pendingDiscoveryErr(target.discoveryURL, "")
 		}
 		if state.err != nil {

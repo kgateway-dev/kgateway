@@ -1023,3 +1023,93 @@ func TestOIDCDiscoveryStateEquals(t *testing.T) {
 	require.False(t, failed.Equals(oidcDiscoveryState{ext: "ext", key: base.key, err: errors.New("other")}),
 		"a different error message should not be equal")
 }
+
+// TestDiscoveryTargetAccepts pins which published states an extension builds from: its own
+// entry's outcome, or a working document for the same issuer under other trust material.
+func TestDiscoveryTargetAccepts(t *testing.T) {
+	ca := &ir.UpstreamTLSValidation{CAPEM: "ca"}
+	target := discoveryTarget{key: testKey("https://idp.example.com", nil)}
+	doc := &oidcProviderConfig{TokenEndpoint: "https://idp.example.com/token"}
+
+	tests := []struct {
+		name  string
+		state *oidcDiscoveryState
+		want  bool
+	}{
+		{name: "no state", state: nil, want: false},
+		{name: "own entry's document", state: &oidcDiscoveryState{key: target.key, cfg: doc}, want: true},
+		{name: "own entry's failure", state: &oidcDiscoveryState{key: target.key, err: errors.New("boom")}, want: true},
+		{
+			name:  "own entry pending",
+			state: &oidcDiscoveryState{key: target.key, err: pendingDiscoveryErr("https://idp.example.com", "")},
+			want:  true,
+		},
+		{
+			name:  "same issuer's document under other trust material",
+			state: &oidcDiscoveryState{key: testKey("https://idp.example.com", ca), cfg: doc},
+			want:  true,
+		},
+		{
+			name:  "same issuer's failure under other trust material",
+			state: &oidcDiscoveryState{key: testKey("https://idp.example.com", ca), err: errors.New("boom")},
+			want:  false,
+		},
+		{
+			name:  "another issuer's document",
+			state: &oidcDiscoveryState{key: testKey("https://other.example.com", nil), cfg: doc},
+			want:  false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, target.accepts(tt.state))
+		})
+	}
+}
+
+// TestOIDCCARotationKeepsWorkingDocument asserts a change to the trust material of an extension's
+// issuer, as a CA rotation of its backend makes, keeps the extension on its issuer's document
+// while the issuer is discovered again under the new trust material, rather than reporting it
+// pending; and that the document discovered under the new trust material then replaces it.
+func TestOIDCCARotationKeepsWorkingDocument(t *testing.T) {
+	r := require.New(t)
+
+	server := newGatedIssuer(t, "https://idp.example.com/token")
+	issuer := server.URL
+	oldCA := &ir.UpstreamTLSValidation{CAPEM: unrelatedCAPEM(t)}
+	newCA := &ir.UpstreamTLSValidation{CAPEM: unrelatedCAPEM(t)}
+	o := newTestDiscoverer(t)
+
+	server.release(0)
+	_, err := discoverSync(t, o, testExtensionSource, issuer, oldCA)
+	r.NoError(err)
+
+	// The CA rotates; the issuer's discovery under the new CA is held.
+	o.setTarget(testExtensionSource, issuer, newCA)
+	require.Eventually(t, func() bool { return server.requests.Load() == 2 }, 5*time.Second, 5*time.Millisecond)
+	rotated := testTarget(testExtensionSource, issuer, newCA)
+	for range 10 {
+		state := o.stateOf(testExtensionSource)
+		r.True(rotated.accepts(state), "the extension should keep building from its issuer's document")
+		r.NoError(state.err)
+		r.Equal("https://idp.example.com/token", state.cfg.TokenEndpoint)
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Rotated back before that completes: still the same issuer's document.
+	o.setTarget(testExtensionSource, issuer, oldCA)
+	require.Eventually(t, func() bool { return server.requests.Load() == 3 }, 5*time.Second, 5*time.Millisecond)
+	r.True(testTarget(testExtensionSource, issuer, oldCA).accepts(o.stateOf(testExtensionSource)))
+
+	// Rotated again, and this time the discovery completes.
+	server.release(2)
+	_, err = discoverSync(t, o, testExtensionSource, issuer, oldCA)
+	r.NoError(err)
+	o.setTarget(testExtensionSource, issuer, newCA)
+	require.Eventually(t, func() bool { return server.requests.Load() == 4 }, 5*time.Second, 5*time.Millisecond)
+	server.release(3)
+	cfg, err := discoverSync(t, o, testExtensionSource, issuer, newCA)
+	r.NoError(err)
+	r.Equal("https://idp.example.com/token", cfg.TokenEndpoint)
+	r.Equal(rotated.key, o.stateOf(testExtensionSource).key, "the new trust material's outcome should replace the kept document")
+}

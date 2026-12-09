@@ -275,12 +275,28 @@ func (t discoveryTarget) Equals(other discoveryTarget) bool {
 
 // oidcDiscoveryState is what the discoverer publishes for an extension: the outcome of the entry
 // at key it reads, or a pending error until there is one. key says which entry it is for: a
-// translation only builds from a state whose key is the one it resolves itself.
+// translation only builds from a state its target accepts.
 type oidcDiscoveryState struct {
 	ext string
 	key discoveryKey
 	cfg *oidcProviderConfig
 	err error
+}
+
+// accepts reports whether an extension whose target is t builds from s: the outcome of t's own
+// entry, or a document discovered for the same issuer under other trust material. The latter
+// keeps an extension working while a change to its backend's CA bundle, such as a rotation, is
+// discovered again: the issuer is the same, so the document is the same provider's, rather than
+// rejecting every TrafficPolicy using it for that round trip. A previous error is never kept,
+// and a changed issuer is reported pending until it is discovered.
+func (t discoveryTarget) accepts(s *oidcDiscoveryState) bool {
+	return s != nil && (s.key == t.key || t.keepsDocumentOf(s))
+}
+
+// keepsDocumentOf reports whether s holds a working document for t's issuer, whatever trust
+// material it was discovered under.
+func (t discoveryTarget) keepsDocumentOf(s *oidcDiscoveryState) bool {
+	return s.key.issuerURI == t.key.issuerURI && s.cfg != nil && s.err == nil
 }
 
 func (s oidcDiscoveryState) ResourceName() string {
@@ -593,6 +609,10 @@ func (o *oidcProviderConfigDiscoverer) detachLocked(ext string, key discoveryKey
 func (o *oidcProviderConfigDiscoverer) publishLocked(t discoveryTarget, e *discoveryEntry) {
 	if e.settled() {
 		o.states.ConditionalUpdateObject(oidcDiscoveryState{ext: t.ext, key: t.key, cfg: e.cfg, err: e.err})
+		return
+	}
+	if cur := o.states.GetKey(t.ext); cur != nil && t.keepsDocumentOf(cur) {
+		// Left in place until e has an outcome: see discoveryTarget.accepts.
 		return
 	}
 	o.states.ConditionalUpdateObject(oidcDiscoveryState{ext: t.ext, key: t.key, err: o.pendingErrLocked(e)})
