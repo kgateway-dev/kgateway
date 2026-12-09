@@ -6,13 +6,13 @@
 # Format reference: https://google.github.io/osv-scanner/configuration/
 
 # The following five CVEs are flagged against istio.io/istio, which we pin
-# to the Go pseudo-version `v0.0.0-20260605182440-f18fd540c0e8`.
+# to the Go pseudo-version `v0.0.0-20261202091015-c57599b1da59`. That is the
+# Istio 1.30.9 release commit.
 #
 # OSV-Scanner sorts the pseudo-version's literal "0.0.0" prefix below the
 # CVEs' fixed versions (Istio 1.x releases from 2019-2022) and concludes
-# "0.0.0 < 1.x", firing a false positive. In reality that pinned commit is
-# an Istio dev (main) build -its `VERSION` file reads "1.31" at the time 
-# this entry was added, which is many minor releases past every fix below.
+# "0.0.0 < 1.x", firing a false positive. Istio 1.30.9 is many minor releases
+# past every fix below.
 #
 # Each reason records the fixed Istio version and the version we were pinned
 # to at the time the entry was added, so a future reader can re-verify against
@@ -37,6 +37,47 @@ reason = "False positive: fixed in Istio 1.11.7 / 1.12.4 / 1.13.1. At the time t
 [[IgnoredVulns]]
 id = "CVE-2022-31045"
 reason = "False positive: fixed in Istio 1.12.18 / 1.13.5 / 1.14.1. At the time this entry was added our pin v0.0.0-20260605182440-f18fd540c0e8 was an Istio 1.31-dev build"
+
+# The following seven CVEs are flagged against the same istio.io/istio pin.
+#
+# Each advisory lists its fixed version as the pseudo-version of the fix
+# commit on Istio's `release-1.32` branch. Those commits are dated
+# 2026-12-02 19:11 UTC or later. The 1.30.9 release commit is dated
+# 2026-12-02 09:10 UTC, so OSV-Scanner treats it as older than the fixes.
+#
+# Istio 1.30.9 includes all seven fixes. They are the last seven commits on
+# `release-1.30`, ending at the 1.30.9 tag. Each reason names its commit.
+#
+# Re-verify in a clone of istio/istio with:
+#   git log --oneline -7 1.30.9
+
+[[IgnoredVulns]]
+id = "CVE-2026-145366"
+reason = "False positive: fixed in Istio 1.30.9 by commit 6f9191f841d3 (fix san tag-class identity confusion). Our pin v0.0.0-20261202091015-c57599b1da59 is the 1.30.9 release commit"
+
+[[IgnoredVulns]]
+id = "CVE-2026-145367"
+reason = "False positive: fixed in Istio 1.30.9 by commit da2d16b3e6cc (DENY AuthorizationPolicy on source.trustDomains is silently unenforced). Our pin v0.0.0-20261202091015-c57599b1da59 is the 1.30.9 release commit"
+
+[[IgnoredVulns]]
+id = "CVE-2026-145368"
+reason = "False positive: fixed in Istio 1.30.9 by commit 49126693478d (Fix istiod panic on xDS NACK for an unsubscribed type). Our pin v0.0.0-20261202091015-c57599b1da59 is the 1.30.9 release commit"
+
+[[IgnoredVulns]]
+id = "CVE-2026-145369"
+reason = "False positive: fixed in Istio 1.30.9 by commit a0bd9d69102c (validation: reject internal gateway-semantics and service-account annotations). Our pin v0.0.0-20261202091015-c57599b1da59 is the 1.30.9 release commit"
+
+[[IgnoredVulns]]
+id = "CVE-2026-145370"
+reason = "False positive: fixed in Istio 1.30.9 by commit 3a80c2e020ce (bound JWKS and OpenID discovery response size in istiod). Our pin v0.0.0-20261202091015-c57599b1da59 is the 1.30.9 release commit"
+
+[[IgnoredVulns]]
+id = "CVE-2026-145371"
+reason = "False positive: fixed in Istio 1.30.9 by commit bc80e3c2eb67 (Fix istiod panic when generating waypoint DNS clusters without endpoints). Our pin v0.0.0-20261202091015-c57599b1da59 is the 1.30.9 release commit"
+
+[[IgnoredVulns]]
+id = "CVE-2026-145372"
+reason = "False positive: fixed in Istio 1.30.9 by commit c57599b1da59 (Fix istiod crash on gateway-name label when Gateway API disabled). Our pin v0.0.0-20261202091015-c57599b1da59 is the 1.30.9 release commit"
 
 # GO-2026-5932 is not a versioned vulnerability but a permanent "won't fix"
 # design advisory: golang.org/x/crypto/openpgp is unmaintained and unsafe by
