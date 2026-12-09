@@ -352,7 +352,7 @@ func (p *listenerPolicyPluginGwPass) ApplyPostListener(
 		}
 	}
 	if cfg.tlsInspector != nil {
-		applyTLSFingerprinting(out, pCtx.FilterChainName, cfg.tlsInspector)
+		applyTLSFingerprinting(out, pCtx.FilterChainTLS, cfg.tlsInspector)
 	}
 }
 
@@ -644,10 +644,11 @@ func convertTLSFingerprinting(config *kgateway.TLSFingerprintingConfig) *envoy_t
 }
 
 // applyTLSFingerprinting enables the fingerprints in want on the listener's TLS inspector. A
-// listener that terminates TLS without matching on SNI, such as an HTTPS listener without a
-// hostname, has no inspector, so one is added. The inspector is shared by every filter chain on
-// the listener, so a fingerprint enabled for one chain is never turned off for another.
-func applyTLSFingerprinting(out *envoylistenerv3.Listener, filterChainName string, want *envoy_tls_inspector.TlsInspector) {
+// listener that accepts TLS without matching on SNI, such as an HTTPS listener without a
+// hostname, has no inspector, so one is added when chainTLS is set. The inspector is shared by
+// every filter chain on the listener, so a fingerprint enabled for one chain is never turned off
+// for another.
+func applyTLSFingerprinting(out *envoylistenerv3.Listener, chainTLS bool, want *envoy_tls_inspector.TlsInspector) {
 	ja4 := want.GetEnableJa4Fingerprinting().GetValue()
 	ja3 := want.GetEnableJa3Fingerprinting().GetValue()
 	if !ja4 && !ja3 {
@@ -677,7 +678,7 @@ func applyTLSFingerprinting(out *envoylistenerv3.Listener, filterChainName strin
 		return
 	}
 
-	if !filterChainTerminatesTLS(out, filterChainName) {
+	if !chainTLS {
 		return
 	}
 	inspector := &envoy_tls_inspector.TlsInspector{}
@@ -702,20 +703,6 @@ func enableFingerprints(inspector *envoy_tls_inspector.TlsInspector, ja4, ja3 bo
 	if ja3 {
 		inspector.EnableJa3Fingerprinting = wrapperspb.Bool(true)
 	}
-}
-
-// filterChainTerminatesTLS reports whether the named filter chain, or any chain when the name is
-// empty, terminates TLS.
-func filterChainTerminatesTLS(out *envoylistenerv3.Listener, filterChainName string) bool {
-	for _, fc := range out.GetFilterChains() {
-		if filterChainName != "" && fc.GetName() != filterChainName {
-			continue
-		}
-		if fc.GetTransportSocket() != nil {
-			return true
-		}
-	}
-	return false
 }
 
 func (p *listenerPolicyPluginGwPass) applyProxyProtocol(

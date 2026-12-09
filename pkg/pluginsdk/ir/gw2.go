@@ -160,6 +160,8 @@ type TcpIR struct {
 	FilterChainCommon
 	BackendRefs      []BackendRefIR
 	AttachedPolicies AttachedPolicies
+	// TLSPassthrough marks a chain that proxies TLS without terminating it.
+	TLSPassthrough bool
 }
 
 // this is 1:1 with envoy deployments
