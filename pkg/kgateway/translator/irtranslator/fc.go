@@ -215,11 +215,9 @@ func (h *hcmNetworkFilterTranslator) computeNetworkFilters(l ir.HttpFilterChainI
 	// 1. Initialize the HttpConnectionManager (HCM)
 	httpConnectionManager := h.initializeHCM()
 
-	// 2. Apply HttpFilters
-	var err error
-	httpConnectionManager.HttpFilters = h.computeHttpFilters(l)
-
-	// 3. Allow any HCM plugins to make their changes, with respect to any changes the core plugin made
+	// 2. Allow any HCM plugins to make their changes, with respect to any changes the core plugin made.
+	// This runs before the HttpFilters are computed, so that a plugin can add the filters the
+	// chain's policies call for.
 	var attachedPolicies ir.AttachedPolicies
 	// Listener policies take precedence over gateway policies, so they are ordered first
 	attachedPolicies.Append(l.AttachedPolicies, h.gateway.AttachedHttpPolicies)
@@ -229,9 +227,10 @@ func (h *hcmNetworkFilterTranslator) computeNetworkFilters(l ir.HttpFilterChainI
 		ancestorRef: h.policyAncestorRef,
 	}, func(pass *TranslationPass, pol *ir.PolicyAtt) error {
 		pctx := &ir.HcmContext{
-			ListenerPort: h.lis.BindPort,
-			Policy:       pol.PolicyIr,
-			Gateway:      h.gateway,
+			ListenerPort:    h.lis.BindPort,
+			FilterChainName: l.FilterChainName,
+			Policy:          pol.PolicyIr,
+			Gateway:         h.gateway,
 		}
 		if err := pass.ApplyHCM(pctx, httpConnectionManager); err != nil {
 			h.listenerReporter.SetCondition(sdkreporter.ListenerCondition{
@@ -243,6 +242,9 @@ func (h *hcmNetworkFilterTranslator) computeNetworkFilters(l ir.HttpFilterChainI
 		}
 		return nil
 	})
+
+	// 3. Apply HttpFilters
+	httpConnectionManager.HttpFilters = h.computeHttpFilters(l)
 
 	// TODO: should we enable websockets by default?
 

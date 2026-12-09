@@ -65,6 +65,8 @@ spec:
       certificateRefs:
       - name: server-cert-b
 ---
+# proxyProtocol configures the whole Envoy listener on port 8443, so it also applies to
+# tenant-b-https, and the policy's status says so.
 apiVersion: gateway.kgateway.dev/v1alpha1
 kind: ListenerPolicy
 metadata:

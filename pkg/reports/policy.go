@@ -260,19 +260,27 @@ func addAttachmentCondition(conditions []metav1.Condition, attachmentState repor
 		})
 
 	case attachmentState.Has(reporter.PolicyAttachmentStateMerged):
+		message := reporter.PolicyMergedMsg
+		if attachmentState.Has(reporter.PolicyAttachmentStateSharedPort) {
+			message = reporter.PolicyMergedSharedPortMsg
+		}
 		meta.SetStatusCondition(&existing, metav1.Condition{
 			Type:    string(shared.PolicyConditionAttached),
 			Status:  metav1.ConditionTrue,
 			Reason:  string(shared.PolicyReasonMerged),
-			Message: reporter.PolicyMergedMsg,
+			Message: message,
 		})
 
 	case attachmentState.Has(reporter.PolicyAttachmentStateAttached):
+		message := reporter.PolicyAttachedMsg
+		if attachmentState.Has(reporter.PolicyAttachmentStateSharedPort) {
+			message = reporter.PolicyAttachedSharedPortMsg
+		}
 		meta.SetStatusCondition(&existing, metav1.Condition{
 			Type:    string(shared.PolicyConditionAttached),
 			Status:  metav1.ConditionTrue,
 			Reason:  string(shared.PolicyReasonAttached),
-			Message: reporter.PolicyAttachedMsg,
+			Message: message,
 		})
 	}
 

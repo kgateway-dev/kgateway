@@ -128,8 +128,12 @@ type RouteContext struct {
 
 type HcmContext struct {
 	ListenerPort uint32
-	Policy       PolicyIR
-	Gateway      GatewayIR
+	// FilterChainName is the name of the filter chain whose HttpConnectionManager this is.
+	// HttpFilters is called for the same chain after ApplyHCM, with this name in its
+	// FilterChainCommon, so a plugin can derive the chain's HTTP filters from its policy.
+	FilterChainName string
+	Policy          PolicyIR
+	Gateway         GatewayIR
 }
 
 type TcpProxyContext struct {
@@ -206,6 +210,7 @@ type ProxyTranslationPass interface {
 	UpstreamHttpFilters(hCtx HttpFiltersContext, fc FilterChainCommon) ([]filters.StagedUpstreamHttpFilter, error)
 
 	// called 1 time per filter chain after listeners and allows tweaking HCM settings.
+	// It runs before HttpFilters is called for the same filter chain.
 	ApplyHCM(
 		pCtx *HcmContext,
 		out *envoy_hcm.HttpConnectionManager) error

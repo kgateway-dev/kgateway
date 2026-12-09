@@ -71,6 +71,9 @@ type ListenerIR struct {
 
 	PolicyAncestorRef gwv1.ParentReference
 
+	// AttachedPolicies are the policies of the listener's Gateway listeners that configure the
+	// whole Envoy listener, and so every Gateway listener on its port. Gateway-wide policies are
+	// not included: they are in GatewayIR.
 	AttachedPolicies AttachedPolicies
 }
 

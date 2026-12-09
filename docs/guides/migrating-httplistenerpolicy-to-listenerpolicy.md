@@ -228,6 +228,23 @@ spec:
     sectionName: https
 ```
 
+Listeners that share a port also share part of the Envoy configuration, so a policy that targets
+one of them applies that part to the others too, including the listeners of ListenerSets on the
+port:
+
+- `proxyProtocol`, `tcpKeepalive` and `perConnectionBufferLimitBytes` configure the Envoy listener,
+  which serves the whole port.
+- All `HTTP` (not `HTTPS`) listeners on a port share one filter chain and `HttpConnectionManager`:
+  Envoy cannot tell them apart before it reads a request's `Host`, and one connection can carry
+  requests for several of them. `httpSettings` and `transportSocketConnectTimeout` apply to all of
+  them.
+
+When this happens, the policy's `Attached` condition says that it also applies to the other
+listeners on the port. When policies that target different listeners on the port set the same
+field, the oldest policy wins, and between policies created in the same second, the one whose
+namespace and name sort first. Each `HTTPS` listener has
+its own filter chain, so `httpSettings` targeting it stay with it.
+
 ## Behaviour differences to check
 
 Config translation is unchanged — the same input produces the same Envoy `HttpConnectionManager`.
