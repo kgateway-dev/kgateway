@@ -298,3 +298,40 @@ spec:
     credentials:
       clientSecretRef:
         name: oauth-client-secret
+---
+# GatewayExtension: oauth2 rejects an empty clientIDRef
+_err: clientIDRef.name must be set
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: oauth2-client-id-ref-empty
+spec:
+  oauth2:
+    backendRef:
+      name: oauth-provider
+      port: 443
+    tokenEndpoint: https://provider.com/token
+    authorizationEndpoint: https://provider.com/auth
+    credentials:
+      clientIDRef: {}
+      clientSecretRef:
+        name: oauth-client-secret
+---
+# GatewayExtension: oauth2 rejects a clientIDRef with an empty name
+_err: clientIDRef.name must be set
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: oauth2-client-id-ref-empty-name
+spec:
+  oauth2:
+    backendRef:
+      name: oauth-provider
+      port: 443
+    tokenEndpoint: https://provider.com/token
+    authorizationEndpoint: https://provider.com/auth
+    credentials:
+      clientIDRef:
+        name: ""
+      clientSecretRef:
+        name: oauth-client-secret

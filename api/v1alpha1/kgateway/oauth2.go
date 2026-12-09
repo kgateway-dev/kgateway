@@ -185,6 +185,8 @@ type OAuth2Credentials struct {
 	// Exactly one of clientID or clientIDRef must be set.
 	// Refer to https://datatracker.ietf.org/doc/html/rfc6749#section-2.3.1 for more details.
 	// +optional
+	//
+	// +kubebuilder:validation:XValidation:message="clientIDRef.name must be set",rule="self.name != ''"
 	ClientIDRef *corev1.LocalObjectReference `json:"clientIDRef,omitempty"`
 
 	// ClientSecretRef specifies a Secret that contains the client secret stored in the key 'client-secret'

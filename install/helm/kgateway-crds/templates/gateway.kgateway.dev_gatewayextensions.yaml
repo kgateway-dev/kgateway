@@ -1573,6 +1573,9 @@ spec:
                             type: string
                         type: object
                         x-kubernetes-map-type: atomic
+                        x-kubernetes-validations:
+                        - message: clientIDRef.name must be set
+                          rule: self.name != ''
                       clientSecretRef:
                         description: |-
                           ClientSecretRef specifies a Secret that contains the client secret stored in the key 'client-secret'
