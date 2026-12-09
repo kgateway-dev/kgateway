@@ -183,6 +183,9 @@ func validatePrefixRewrite(rewrite string, errs *[]error) {
 
 // ValidatePrefixRewrite will validate the rewrite using url.Parse. Then it will evaluate the Path of the rewrite.
 func ValidatePrefixRewrite(s string) error {
+	if s == "" {
+		return nil
+	}
 	u, err := url.Parse(s)
 	if err != nil {
 		return err
@@ -197,7 +200,7 @@ func ValidateRoutePath(s string) error {
 	if s == "" {
 		return nil
 	}
-	if !validPathRegex.Match([]byte(s)) {
+	if !validPathRegex.MatchString(s) {
 		return ValidRoutePatternError
 	}
 	for _, invalid := range invalidPathSequences {

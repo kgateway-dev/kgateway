@@ -79,15 +79,12 @@ func translateGatewayHTTPRouteRulesUtil(
 			routesVisited,
 			delegatingParent,
 		)
-		for _, outputRoute := range outputRoutes {
-			// The above function will return a nil route if a matcher fails to apply plugins
-			// properly. This is a signal to the caller that the route should be dropped.
-			//		if outputRoute == nil {
-			//			continue
-			//		}
-
-			*outputs = append(*outputs, outputRoute)
+		if len(*outputs) == 0 {
+			// Nothing to append to, so adopt the rule's routes instead of copying them.
+			*outputs = outputRoutes
+			continue
 		}
+		*outputs = append(*outputs, outputRoutes...)
 	}
 }
 
@@ -112,7 +109,8 @@ func translateGatewayHTTPRouteRule(
 		// HTTPRoute name.namespace.
 		uniqueRouteName := gwroute.UniqueRouteName(ruleIdx, idx, rule.Name)
 
-		outputRoute := ir.HttpRouteRuleMatchIR{
+		// Build the rule IR in its slot: it is several hundred bytes, and routes never regrows.
+		routes = append(routes, ir.HttpRouteRuleMatchIR{
 			ExtensionRefs:        rule.ExtensionRefs,
 			AttachedPolicies:     rule.AttachedPolicies,
 			Parent:               parent,
@@ -127,14 +125,15 @@ func translateGatewayHTTPRouteRule(
 			DelegatingParent:     delegatingParent,
 			PrecedenceWeight:     parent.PrecedenceWeight,
 			RouteAcceptanceError: rule.Err,
-		}
+		})
+		outputRoute := &routes[len(routes)-1]
 
 		if len(rule.Backends) > 0 {
 			setRouteAction(
 				ctx,
 				gwroute,
 				rule,
-				&outputRoute,
+				outputRoute,
 				reporter,
 				baseReporter,
 				match,
@@ -158,9 +157,6 @@ func translateGatewayHTTPRouteRule(
 
 		// TODO: need to be sure we can remove this if, and that we handle it later. routes with now backends might still have extensions
 		// on them that make them useful, but we processes these later
-		// if len(outputRoute.Backends) > 0 {
-		routes = append(routes, outputRoute)
-		// }
 	}
 	return routes
 }

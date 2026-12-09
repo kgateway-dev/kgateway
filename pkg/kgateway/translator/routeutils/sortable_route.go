@@ -9,7 +9,8 @@ import (
 )
 
 type SortableRoute struct {
-	Route       ir.HttpRouteRuleMatchIR
+	// Route points at the caller's rule IR, which is several hundred bytes; ToRoutes copies it out.
+	Route       *ir.HttpRouteRuleMatchIR
 	RouteObject metav1.Object
 	// RouteHostname is the route's own hostname that produced the virtual host
 	// this route is sorted in, or "" when the route has no hostnames. Routes
@@ -48,16 +49,16 @@ func (a *SortableRoute) CompareTo(b *SortableRoute) int {
 func (a SortableRoutes) ToRoutes() []ir.HttpRouteRuleMatchIR {
 	routes := make([]ir.HttpRouteRuleMatchIR, 0, len(a))
 	for _, route := range a {
-		routes = append(routes, route.Route)
+		routes = append(routes, *route.Route)
 	}
 	return routes
 }
 
 func ToSortable(obj metav1.Object, routeHostname string, routes []ir.HttpRouteRuleMatchIR) SortableRoutes {
-	var wrappers SortableRoutes
-	for i, route := range routes {
+	wrappers := make(SortableRoutes, 0, len(routes))
+	for i := range routes {
 		wrappers = append(wrappers, &SortableRoute{
-			Route:         route,
+			Route:         &routes[i],
 			RouteObject:   obj,
 			RouteHostname: routeHostname,
 			Idx:           i,
