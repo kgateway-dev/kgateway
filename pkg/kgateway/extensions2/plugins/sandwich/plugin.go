@@ -37,6 +37,7 @@ import (
 	proxy_protocol "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/listener/proxy_protocol/v3"
 	sfsnetwork "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/network/set_filter_state/v3"
 	"github.com/envoyproxy/go-control-plane/pkg/wellknown"
+	istionetutil "istio.io/istio/pilot/pkg/networking/util"
 	"istio.io/istio/pilot/pkg/util/protoconv"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
@@ -152,6 +153,8 @@ var (
 
 	// ProxyProtocolTLVAuthorityNetworkFilter takes the identity from dynamic
 	// metadata and moves it to the well-known filter state Istio uses in RBAC.
+	// It also stores the connection's direct remote address, which Istio's RBAC
+	// matches source IP rules against.
 	// This allows re-using Istio's control plane as a library to implement
 	// AuthorizationPolicy support.
 	ProxyProtocolTLVAuthorityNetworkFilter = &envoylistenerv3.Filter{
@@ -175,6 +178,26 @@ var (
 						},
 					},
 					SharedWithUpstream: sfsvalue.FilterStateValue_ONCE,
+				}, {
+					// Istio's RBAC builder matches source IPs (ipBlocks) against this key
+					// when it reads the peer from filter state. The direct remote address
+					// is the peer of the connection itself, not the source address from
+					// the PROXY header. This is the address a direct_remote_ip matcher uses.
+					Key: &sfsvalue.FilterStateValue_ObjectKey{
+						ObjectKey: istionetutil.PeerDirectRemoteIPFilterStateKey,
+					},
+					FactoryKey: istionetutil.PeerDirectRemoteAddressFilterStateFactory,
+					Value: &sfsvalue.FilterStateValue_FormatString{
+						FormatString: &envoycorev3.SubstitutionFormatString{
+							Format: &envoycorev3.SubstitutionFormatString_TextFormatSource{
+								TextFormatSource: &envoycorev3.DataSource{
+									Specifier: &envoycorev3.DataSource_InlineString{
+										InlineString: "%DOWNSTREAM_DIRECT_REMOTE_ADDRESS%",
+									},
+								},
+							},
+						},
+					},
 				}},
 			}),
 		},
