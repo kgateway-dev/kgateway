@@ -548,6 +548,7 @@ spec:
                                                                 specifies the deadline
                                                                 for receiving a response
                                                                 from the backend.
+                                                              maxLength: 32
                                                               type: string
                                                               x-kubernetes-validations:
                                                               - message: invalid duration
@@ -585,6 +586,7 @@ spec:
                                                                 for establishing a
                                                                 connection to the
                                                                 destination.
+                                                              maxLength: 32
                                                               type: string
                                                               x-kubernetes-validations:
                                                               - message: invalid duration
@@ -606,6 +608,7 @@ spec:
                                                                   description: |-
                                                                     interval specifies the number of seconds between keep-alive probes.
                                                                     If unset, this defaults to 180s.
+                                                                  maxLength: 32
                                                                   type: string
                                                                   x-kubernetes-validations:
                                                                   - message: invalid
@@ -629,6 +632,7 @@ spec:
                                                                   description: |-
                                                                     time specifies the number of seconds a connection needs to be idle before keep-alive probes start being sent.
                                                                     If unset, this defaults to 180s.
+                                                                  maxLength: 32
                                                                   type: string
                                                                   x-kubernetes-validations:
                                                                   - message: invalid
@@ -1329,6 +1333,7 @@ spec:
                                         description: requestTimeout specifies the
                                           deadline for receiving a response from the
                                           backend.
+                                        maxLength: 32
                                         type: string
                                         x-kubernetes-validations:
                                         - message: invalid duration value
@@ -1357,6 +1362,7 @@ spec:
                                       connectTimeout:
                                         description: connectTimeout defines the deadline
                                           for establishing a connection to the destination.
+                                        maxLength: 32
                                         type: string
                                         x-kubernetes-validations:
                                         - message: invalid duration value
@@ -1372,6 +1378,7 @@ spec:
                                             description: |-
                                               interval specifies the number of seconds between keep-alive probes.
                                               If unset, this defaults to 180s.
+                                            maxLength: 32
                                             type: string
                                             x-kubernetes-validations:
                                             - message: invalid duration value
@@ -1391,6 +1398,7 @@ spec:
                                             description: |-
                                               time specifies the number of seconds a connection needs to be idle before keep-alive probes start being sent.
                                               If unset, this defaults to 180s.
+                                            maxLength: 32
                                             type: string
                                             x-kubernetes-validations:
                                             - message: invalid duration value
@@ -1987,6 +1995,7 @@ spec:
                                     requestTimeout:
                                       description: requestTimeout specifies the deadline
                                         for receiving a response from the backend.
+                                      maxLength: 32
                                       type: string
                                       x-kubernetes-validations:
                                       - message: invalid duration value
@@ -2115,6 +2124,7 @@ spec:
                                                   : true'
                                             cacheDuration:
                                               default: 5m
+                                              maxLength: 32
                                               type: string
                                               x-kubernetes-validations:
                                               - message: invalid duration value
@@ -2211,6 +2221,7 @@ spec:
                                     connectTimeout:
                                       description: connectTimeout defines the deadline
                                         for establishing a connection to the destination.
+                                      maxLength: 32
                                       type: string
                                       x-kubernetes-validations:
                                       - message: invalid duration value
@@ -2225,6 +2236,7 @@ spec:
                                           description: |-
                                             interval specifies the number of seconds between keep-alive probes.
                                             If unset, this defaults to 180s.
+                                          maxLength: 32
                                           type: string
                                           x-kubernetes-validations:
                                           - message: invalid duration value
@@ -2243,6 +2255,7 @@ spec:
                                           description: |-
                                             time specifies the number of seconds a connection needs to be idle before keep-alive probes start being sent.
                                             If unset, this defaults to 180s.
+                                          maxLength: 32
                                           type: string
                                           x-kubernetes-validations:
                                           - message: invalid duration value
@@ -2726,6 +2739,7 @@ spec:
                                               description: requestTimeout specifies
                                                 the deadline for receiving a response
                                                 from the backend.
+                                              maxLength: 32
                                               type: string
                                               x-kubernetes-validations:
                                               - message: invalid duration value
@@ -2755,6 +2769,7 @@ spec:
                                               description: connectTimeout defines
                                                 the deadline for establishing a connection
                                                 to the destination.
+                                              maxLength: 32
                                               type: string
                                               x-kubernetes-validations:
                                               - message: invalid duration value
@@ -2771,6 +2786,7 @@ spec:
                                                   description: |-
                                                     interval specifies the number of seconds between keep-alive probes.
                                                     If unset, this defaults to 180s.
+                                                  maxLength: 32
                                                   type: string
                                                   x-kubernetes-validations:
                                                   - message: invalid duration value
@@ -2790,6 +2806,7 @@ spec:
                                                   description: |-
                                                     time specifies the number of seconds a connection needs to be idle before keep-alive probes start being sent.
                                                     If unset, this defaults to 180s.
+                                                  maxLength: 32
                                                   type: string
                                                   x-kubernetes-validations:
                                                   - message: invalid duration value
@@ -3461,6 +3478,7 @@ spec:
                       requestTimeout:
                         description: requestTimeout specifies the deadline for receiving
                           a response from the backend.
+                        maxLength: 32
                         type: string
                         x-kubernetes-validations:
                         - message: invalid duration value
@@ -3583,6 +3601,7 @@ spec:
                                     ? has(self.port) : true'
                               cacheDuration:
                                 default: 5m
+                                maxLength: 32
                                 type: string
                                 x-kubernetes-validations:
                                 - message: invalid duration value
@@ -3677,6 +3696,7 @@ spec:
                       connectTimeout:
                         description: connectTimeout defines the deadline for establishing
                           a connection to the destination.
+                        maxLength: 32
                         type: string
                         x-kubernetes-validations:
                         - message: invalid duration value
@@ -3691,6 +3711,7 @@ spec:
                             description: |-
                               interval specifies the number of seconds between keep-alive probes.
                               If unset, this defaults to 180s.
+                            maxLength: 32
                             type: string
                             x-kubernetes-validations:
                             - message: invalid duration value
@@ -3709,6 +3730,7 @@ spec:
                             description: |-
                               time specifies the number of seconds a connection needs to be idle before keep-alive probes start being sent.
                               If unset, this defaults to 180s.
+                            maxLength: 32
                             type: string
                             x-kubernetes-validations:
                             - message: invalid duration value
