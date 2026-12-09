@@ -3828,6 +3828,83 @@ func TestBasic(t *testing.T) {
 		})
 	})
 
+	t.Run("ListenerPolicy targeting plain HTTP listener by sectionName is unsupported", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/http-section-name-unsupported.yaml"},
+			outputFile: "listener-policy/http-section-name-unsupported.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("ListenerPolicy healthCheck and grpcStats scoped to HTTPS sectionName filter chain", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/https-section-name-http-filters.yaml"},
+			outputFile: "listener-policy/https-section-name-http-filters.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("ListenerPolicy targeting HTTPS sectionName with mixed port-wide fields strips port-wide fields and reports PartiallyValid", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/https-section-name-mixed-port-wide-invalid.yaml"},
+			outputFile: "listener-policy/https-section-name-mixed-port-wide-invalid.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("ListenerPolicy targeting TLS Terminate sectionName with mixed port-wide field preserves mTLS and reports PartiallyValid", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/tls-terminate-section-name-mtls-invalid.yaml"},
+			outputFile: "listener-policy/tls-terminate-section-name-mtls-invalid.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("ListenerPolicy targeting both HTTP and HTTPS sectionNames reports PartiallyValid and attaches to HTTPS", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/mixed-http-https-section-name.yaml"},
+			outputFile: "listener-policy/mixed-http-https-section-name.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("ListenerPolicy invalid optional mTLS section falls back to Gateway-wide required mTLS", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/tls-terminate-optional-section-falls-back-to-gw-mtls.yaml"},
+			outputFile: "listener-policy/tls-terminate-optional-section-falls-back-to-gw-mtls.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("ListenerPolicy with valid Gateway-wide and invalid sectionName targetRefs applies Gateway-wide buffer limit", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/dual-gateway-and-section-buffer-limit.yaml"},
+			outputFile: "listener-policy/dual-gateway-and-section-buffer-limit.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
 	t.Run("ListenerPolicy per-port entry keeps the gateway-wide transport socket connect timeout", func(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"listener-policy/transport-socket-connect-timeout-per-port-entry.yaml"},

@@ -127,9 +127,10 @@ type RouteContext struct {
 }
 
 type HcmContext struct {
-	ListenerPort uint32
-	Policy       PolicyIR
-	Gateway      GatewayIR
+	ListenerPort    uint32
+	FilterChainName string
+	Policy          PolicyIR
+	Gateway         GatewayIR
 }
 
 type TcpProxyContext struct {

@@ -43,7 +43,15 @@ type ListenerPolicyList struct {
 // ListenerPolicySpec defines the desired state of a listener policy.
 type ListenerPolicySpec struct {
 	// TargetRefs specifies the target resources by reference to attach the policy to.
-	// Only supports `Gateway` resources
+	// Only supports `Gateway` resources.
+	//
+	// Targeting a specific listener with `sectionName` is supported for HTTPS, TLS, and TCP listeners,
+	// and only for filter-chain-scoped settings (`clientCertificateValidation`, `transportSocketConnectTimeout`,
+	// `httpSettings`, and `tcpSettings`). Port-wide Envoy listener settings (`proxyProtocol`, `tcpKeepalive`,
+	// and `perConnectionBufferLimitBytes`) cannot be configured with `sectionName` and must target the
+	// Gateway without `sectionName` (using `default` or `perPort`). Plain HTTP listeners on the same port
+	// share a single filter chain, so `sectionName` is not supported on plain HTTP listeners; use `default`
+	// or `perPort` instead.
 	// +optional
 	//
 	// +kubebuilder:validation:MinItems=1
@@ -52,6 +60,7 @@ type ListenerPolicySpec struct {
 	TargetRefs []shared.LocalPolicyTargetReferenceWithSectionName `json:"targetRefs,omitempty"`
 
 	// TargetSelectors specifies the target selectors to select `Gateway` resources to attach the policy to.
+	// See `targetRefs` for `sectionName` scoping rules.
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="self.all(r, r.kind == 'Gateway' && (!has(r.group) || r.group == 'gateway.networking.k8s.io'))",message="targetSelectors may only reference Gateway resource"
 	TargetSelectors []shared.LocalPolicyTargetSelectorWithSectionName `json:"targetSelectors,omitempty"`

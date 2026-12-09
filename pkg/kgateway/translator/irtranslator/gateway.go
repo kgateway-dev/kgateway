@@ -66,6 +66,8 @@ func (t *Translator) Translate(ctx context.Context, gw ir.GatewayIR, reporter sd
 		}
 	}
 
+	reportRejectedSectionPolicies(reporter, gw)
+
 	return res
 }
 

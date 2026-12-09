@@ -107,13 +107,16 @@ func TestConvertGrpcStats(t *testing.T) {
 // TestGrpcStatsHttpFilter verifies the plugin renders the grpc_stats HTTP filter
 // into the HCM chain before the router, and omits it when unset.
 func TestGrpcStatsHttpFilter(t *testing.T) {
-	const port = uint32(8080)
+	const (
+		port            = uint32(8080)
+		filterChainName = "https-8080"
+	)
 
 	t.Run("no grpc_stats filter when unset", func(t *testing.T) {
 		p := &listenerPolicyPluginGwPass{
-			grpcStats: map[uint32]*grpcstatsv3.FilterConfig{},
+			grpcStats: map[string]*grpcstatsv3.FilterConfig{},
 		}
-		got, err := p.HttpFilters(ir.HttpFiltersContext{ListenerPort: port}, ir.FilterChainCommon{})
+		got, err := p.HttpFilters(ir.HttpFiltersContext{ListenerPort: port}, ir.FilterChainCommon{FilterChainName: filterChainName})
 		require.NoError(t, err)
 		assert.Empty(t, got)
 	})
@@ -125,9 +128,9 @@ func TestGrpcStatsHttpFilter(t *testing.T) {
 			},
 		}
 		p := &listenerPolicyPluginGwPass{
-			grpcStats: map[uint32]*grpcstatsv3.FilterConfig{port: cfg},
+			grpcStats: map[string]*grpcstatsv3.FilterConfig{filterChainName: cfg},
 		}
-		got, err := p.HttpFilters(ir.HttpFiltersContext{ListenerPort: port}, ir.FilterChainCommon{})
+		got, err := p.HttpFilters(ir.HttpFiltersContext{ListenerPort: port}, ir.FilterChainCommon{FilterChainName: filterChainName})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 

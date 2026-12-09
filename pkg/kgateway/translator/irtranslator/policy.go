@@ -2,6 +2,8 @@ package irtranslator
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 
 	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -254,5 +256,115 @@ func reportRouteConfigPolicyErrors(r reporter.Reporter, gw ir.GatewayIR, listene
 			Reason:  reporter.GatewayReplacedReason,
 			Message: policy.FormatErrors(),
 		})
+	}
+}
+
+// reportRejectedSectionPolicies reports status for sectionName-targeted ListenerPolicy attachments
+// that were rejected during listener grouping. It runs after all listeners have been translated so
+// policies with both valid and rejected targets on the same ancestor report Accepted=True
+// (PartiallyValid) alongside their real Attached=True state, while policies with no applied targets
+// on that ancestor report Invalid without altering shared reporter precedence rules.
+func reportRejectedSectionPolicies(rp reporter.Reporter, gw ir.GatewayIR) {
+	if rp == nil {
+		return
+	}
+	type groupKey struct {
+		policy   reporter.PolicyKey
+		ancestor string
+	}
+	type aggregated struct {
+		key                  reporter.PolicyKey
+		ancestorRef          gwv1.ParentReference
+		generation           int64
+		appliedOnAncestor    bool
+		hasNonProtocolReject bool
+		messages             []string
+	}
+	var order []groupKey
+	groups := make(map[groupKey]*aggregated)
+
+	for _, l := range gw.Listeners {
+		for _, rej := range l.RejectedSectionPolicies {
+			if rej.PolicyRef == nil {
+				continue
+			}
+			pk := reporter.PolicyKey{
+				Group:     rej.PolicyRef.Group,
+				Kind:      rej.PolicyRef.Kind,
+				Namespace: rej.PolicyRef.Namespace,
+				Name:      rej.PolicyRef.Name,
+			}
+			var ns string
+			if rej.AncestorRef.Namespace != nil {
+				ns = string(*rej.AncestorRef.Namespace)
+			}
+			var grp, kind string
+			if rej.AncestorRef.Group != nil {
+				grp = string(*rej.AncestorRef.Group)
+			}
+			if rej.AncestorRef.Kind != nil {
+				kind = string(*rej.AncestorRef.Kind)
+			}
+			gk := groupKey{
+				policy:   pk,
+				ancestor: fmt.Sprintf("%s/%s/%s/%s", grp, kind, ns, rej.AncestorRef.Name),
+			}
+			agg, ok := groups[gk]
+			if !ok {
+				agg = &aggregated{
+					key:         pk,
+					ancestorRef: rej.AncestorRef,
+					generation:  rej.Generation,
+				}
+				groups[gk] = agg
+				order = append(order, gk)
+			}
+			agg.appliedOnAncestor = agg.appliedOnAncestor || rej.AppliedOnAncestor
+			if !rej.ProtocolInapplicable {
+				agg.hasNonProtocolReject = true
+			}
+			if rej.Message != "" && !slices.Contains(agg.messages, rej.Message) {
+				agg.messages = append(agg.messages, rej.Message)
+			}
+		}
+	}
+
+	for _, gk := range order {
+		agg := groups[gk]
+		msg := strings.Join(agg.messages, "; ")
+		r := rp.Policy(agg.key, agg.generation).AncestorRef(agg.ancestorRef)
+		switch {
+		case agg.appliedOnAncestor:
+			r.SetCondition(reporter.PolicyCondition{
+				Type:               string(shared.PolicyConditionAccepted),
+				Status:             metav1.ConditionTrue,
+				Reason:             string(shared.PolicyReasonPartiallyValid),
+				Message:            msg,
+				ObservedGeneration: agg.generation,
+			})
+		case !agg.hasNonProtocolReject:
+			r.SetCondition(reporter.PolicyCondition{
+				Type:               string(shared.PolicyConditionAccepted),
+				Status:             metav1.ConditionTrue,
+				Reason:             string(shared.PolicyReasonValid),
+				Message:            reporter.PolicyAcceptedMsg,
+				ObservedGeneration: agg.generation,
+			})
+			r.SetCondition(reporter.PolicyCondition{
+				Type:               string(shared.PolicyConditionAttached),
+				Status:             metav1.ConditionFalse,
+				Reason:             string(shared.PolicyReasonInvalid),
+				Message:            msg,
+				ObservedGeneration: agg.generation,
+			})
+		default:
+			r.SetCondition(reporter.PolicyCondition{
+				Type:               string(shared.PolicyConditionAccepted),
+				Status:             metav1.ConditionFalse,
+				Reason:             string(shared.PolicyReasonInvalid),
+				Message:            msg,
+				ObservedGeneration: agg.generation,
+			})
+		}
 	}
 }

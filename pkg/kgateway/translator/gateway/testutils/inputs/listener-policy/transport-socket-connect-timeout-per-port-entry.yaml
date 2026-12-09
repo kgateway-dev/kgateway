@@ -37,11 +37,11 @@ spec:
     transportSocketConnectTimeout: 5s
 ---
 # A perPort entry is used instead of its policy's default, not on top of it. This entry only
-# sets a buffer limit, so it must not hide the gateway-wide timeout on the TLS listener.
+# sets tcpSettings, so it must not hide the gateway-wide timeout on the TLS listener.
 apiVersion: gateway.kgateway.dev/v1alpha1
 kind: ListenerPolicy
 metadata:
-  name: tls-per-port-buffer-limit
+  name: tls-per-port-tcp-settings
 spec:
   targetRefs:
   - group: gateway.networking.k8s.io
@@ -51,13 +51,17 @@ spec:
   perPort:
   - port: 8443
     listener:
-      perConnectionBufferLimitBytes: 4096
+      tcpSettings:
+        accessLog:
+        - fileSink:
+            path: /dev/stdout
+            stringFormat: "%DOWNSTREAM_REMOTE_ADDRESS%\n"
 ---
 # The same for an HTTPS listener.
 apiVersion: gateway.kgateway.dev/v1alpha1
 kind: ListenerPolicy
 metadata:
-  name: https-per-port-buffer-limit
+  name: https-per-port-http-settings
 spec:
   targetRefs:
   - group: gateway.networking.k8s.io
@@ -67,7 +71,8 @@ spec:
   perPort:
   - port: 9443
     listener:
-      perConnectionBufferLimitBytes: 4096
+      httpSettings:
+        serverName: example
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: TLSRoute
