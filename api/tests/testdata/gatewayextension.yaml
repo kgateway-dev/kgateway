@@ -226,3 +226,57 @@ spec:
         name: ext-proc
         port: 80
     messageTimeout: 2h
+---
+# GatewayExtension: extAuth accepts percentEnabled of 0
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: gwext-extauth-percent-enabled-zero
+spec:
+  extAuth:
+    grpcService:
+      backendRef:
+        name: ext-authz
+        port: 80
+    percentEnabled: 0
+---
+# GatewayExtension: extAuth accepts percentEnabled of 100
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: gwext-extauth-percent-enabled-hundred
+spec:
+  extAuth:
+    httpService:
+      backendRef:
+        name: ext-authz
+        port: 80
+    percentEnabled: 100
+---
+# GatewayExtension: extAuth rejects a negative percentEnabled
+_err: 'spec.extAuth.percentEnabled in body should be greater than or equal to 0'
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: gwext-extauth-percent-enabled-negative
+spec:
+  extAuth:
+    grpcService:
+      backendRef:
+        name: ext-authz
+        port: 80
+    percentEnabled: -1
+---
+# GatewayExtension: extAuth rejects a percentEnabled above 100
+_err: 'spec.extAuth.percentEnabled in body should be less than or equal to 100'
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: gwext-extauth-percent-enabled-too-large
+spec:
+  extAuth:
+    grpcService:
+      backendRef:
+        name: ext-authz
+        port: 80
+    percentEnabled: 101

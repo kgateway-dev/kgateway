@@ -87,6 +87,16 @@ type ExtAuthProvider struct {
 	// +kubebuilder:default=false
 	FailOpen bool `json:"failOpen,omitempty"`
 
+	// PercentEnabled specifies the percentage of matching requests for which the ext auth
+	// filter calls the ext auth service. Requests outside this percentage skip the filter
+	// entirely and pass through without being checked.
+	// Defaults to 100 (the ext auth service is always called) if not set.
+	// See [envoy docs](https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/filters/http/ext_authz/v3/ext_authz.proto#envoy-v3-api-field-extensions-filters-http-ext-authz-v3-extauthz-filter-enabled) for more info.
+	// +optional
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=100
+	PercentEnabled *int32 `json:"percentEnabled,omitempty"`
+
 	// ClearRouteCache determines if the route cache should be cleared to allow the
 	// external authentication service to correctly affect routing decisions.
 	// +optional

@@ -39,6 +39,9 @@ func NewTestingSuite(ctx context.Context, testInst *e2e.TestInstallation) suite.
 		"TestRouteTargetedExtAuthPolicy": {
 			Manifests: []string{securedRouteManifest, insecureRouteManifest},
 		},
+		"TestExtAuthPercentEnabledZero": {
+			Manifests: []string{securedRouteManifest, percentDisabledRouteManifest},
+		},
 		// The buffer filter's placement is a property of the whole filter chain, so the staged and
 		// default-staged routes cannot share a listener: they run as separate test cases.
 		"TestBufferFilterStageEnforcesAheadOfExtAuth": {
@@ -176,6 +179,39 @@ func (s *testingSuite) TestRouteTargetedExtAuthPolicy() {
 					Body:       gomega.ContainSubstring(tc.expectedUpstreamBodyContents),
 				},
 				opts...)
+		})
+	}
+}
+
+// TestExtAuthPercentEnabledZero tests that a GatewayExtension with percentEnabled: 0 never calls
+// the ext auth service, so requests pass through unchecked, while a route using a provider without
+// percentEnabled is still enforced.
+func (s *testingSuite) TestExtAuthPercentEnabledZero() {
+	testCases := []struct {
+		name           string
+		hostname       string
+		expectedStatus int
+	}{
+		{
+			name:           "request without allow header passes through when percentEnabled is 0",
+			hostname:       "percentdisabled.com",
+			expectedStatus: http.StatusOK,
+		},
+		{
+			name:           "request without allow header is still denied on secured route",
+			hostname:       "secureroute.com",
+			expectedStatus: http.StatusForbidden,
+		},
+	}
+
+	for _, tc := range testCases {
+		s.Run(tc.name, func() {
+			common.BaseGateway.Send(
+				s.T(),
+				&testmatchers.HttpResponse{StatusCode: tc.expectedStatus},
+				curl.WithHostHeader(tc.hostname),
+				curl.WithPort(80),
+			)
 		})
 	}
 }

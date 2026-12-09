@@ -209,6 +209,7 @@ func gatewayExtensionBuilder(
 			if len(gExt.ExtAuth.HeadersToForward) > 0 {
 				p.ExtAuth.AllowedHeaders = buildStringListMatcher(gExt.ExtAuth.HeadersToForward)
 			}
+			p.ExtAuth.FilterEnabled = buildExtAuthFilterEnabled(p.Name, gExt.ExtAuth.PercentEnabled)
 
 		case gExt.ExtProc != nil:
 			envoyGrpcService, err := ResolveExtGrpcService(krtctx, commoncol.BackendIndex, gExt.ObjectSource, &gExt.ExtProc.GrpcService)
@@ -489,6 +490,26 @@ func buildRateLimitFilter(providerName string, grpcService *envoycorev3.GrpcServ
 	}
 
 	return envoyRateLimit
+}
+
+// buildExtAuthFilterEnabled returns the ext_authz FilterEnabled setting for the given
+// GatewayExtension, or nil when percentEnabled is unset so Envoy keeps its default of always
+// calling the auth service. The runtime key is scoped by providerName (the GatewayExtension's
+// namespace/name) so distinct ExtAuth providers in the same proxy can be tuned independently.
+//
+// Envoy evaluates FilterEnabled and FilterEnabledMetadata together (both must allow the request),
+// so the existing FilterEnabledMetadata used by extAuth.disable is unaffected. DenyAtDisable is
+// intentionally left unset: setting it would make Envoy deny requests whenever the filter is
+// disabled, which would break extAuth.disable since it relies on FilterEnabledMetadata.
+func buildExtAuthFilterEnabled(providerName string, percentEnabled *int32) *envoycorev3.RuntimeFractionalPercent {
+	percent := toFractionalPercent(percentEnabled)
+	if percent == nil {
+		return nil
+	}
+	return &envoycorev3.RuntimeFractionalPercent{
+		RuntimeKey:   fmt.Sprintf("ext_authz.%s.filter_enabled", strings.ReplaceAll(providerName, "/", ".")),
+		DefaultValue: percent,
+	}
 }
 
 func convertXRL(in kgateway.XRateLimitHeadersStandard) ratev3.RateLimit_XRateLimitHeadersRFCVersion {

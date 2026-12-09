@@ -542,6 +542,18 @@ func TestBasic(t *testing.T) {
 		})
 	})
 
+	// test percentEnabled (filter_enabled) on gRPC and HTTP ExtAuth providers
+	t.Run("TrafficPolicy ExtAuth percentEnabled rollout", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"traffic-policy/extauth-rollout.yaml"},
+			outputFile: "traffic-policy/extauth-rollout.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "infra",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
 	t.Run("TrafficPolicy ExtAuth with cross-namespace GatewayExtension", func(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"traffic-policy/extauth-cross-namespace.yaml"},

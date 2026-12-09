@@ -1771,6 +1771,11 @@ func (in *ExtAuthProvider) DeepCopyInto(out *ExtAuthProvider) {
 		*out = make([]string, len(*in))
 		copy(*out, *in)
 	}
+	if in.PercentEnabled != nil {
+		in, out := &in.PercentEnabled, &out.PercentEnabled
+		*out = new(int32)
+		**out = **in
+	}
 	if in.WithRequestBody != nil {
 		in, out := &in.WithRequestBody, &out.WithRequestBody
 		*out = new(ExtAuthBufferSettings)
