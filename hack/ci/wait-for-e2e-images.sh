@@ -33,8 +33,10 @@ deadline=$((SECONDS + 2700))
 while (( SECONDS < deadline )); do
   # Inspect the latest execution of the build job in this run. This also supports
   # rerunning only failed shards, which reuse the successful build and its artifact.
-  # The artifact can be downloaded as soon as its upload step succeeds, about a
-  # minute before the job's post-job cache saves finish, so that is enough.
+  # The artifact is usually downloadable as soon as its upload step succeeds,
+  # about a minute before the job's post-job cache saves finish, so that is
+  # enough. The artifact service can lag by a few seconds; the workflow's
+  # download step retries to cover that.
   if ! state=$(gh api --paginate \
     "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" \
     --jq '.jobs[] | select(.name == env.BUILD_JOB_NAME)

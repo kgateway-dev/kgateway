@@ -3,12 +3,9 @@ package backendconfigpolicy
 import (
 	"errors"
 	"fmt"
-	"net/netip"
-	"strings"
 
 	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	envoytlsv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/tls/v3"
-	envoymatcher "github.com/envoyproxy/go-control-plane/envoy/type/matcher/v3"
 	"istio.io/istio/pkg/kube/krt"
 	"k8s.io/utils/ptr"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
@@ -16,6 +13,7 @@ import (
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
 	eiutils "github.com/kgateway-dev/kgateway/v2/internal/envoyinit/pkg/utils"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/extensions2/pluginutils"
+	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/translator/sslutils"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/wellknown"
 	"github.com/kgateway-dev/kgateway/v2/pkg/krtcollections"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
@@ -150,13 +148,19 @@ func buildCertificateContext(tlsData *tlsData, tlsContext *envoytlsv3.CommonTlsC
 }
 
 func buildValidationContext(tlsData *tlsData, tlsConfig *kgateway.TLS, tlsContext *envoytlsv3.CommonTlsContext) error {
-	sanMatchers := verifySanListToTypedMatchSanList(tlsConfig.VerifySubjectAltNames)
+	sanMatchers := sslutils.VerifySanListToTypedMatchSanList(tlsConfig.VerifySubjectAltNames)
 
-	// If the user opted to use the system CA bundle, configure a CombinedValidationContext
-	// that references the SDS secret for the system CA set, and attach SAN matchers if any.
-	if tlsConfig.WellKnownCACertificates != nil {
-		switch *tlsConfig.WellKnownCACertificates {
+	// If the user opted to use the system CA bundle, or named no trust source at all,
+	// configure a CombinedValidationContext that references the SDS secret for the
+	// system CA set, and attach SAN matchers if any.
+	if wellKnown := effectiveWellKnownCACertificates(tlsConfig); wellKnown != nil {
+		switch *wellKnown {
 		case gwv1.WellKnownCACertificatesSystem:
+			// A public CA vouches for every hostname it has issued for, so without an
+			// explicit SAN list, pin the certificate to the SNI we are sending.
+			if len(sanMatchers) == 0 && tlsConfig.Sni != nil {
+				sanMatchers = sslutils.VerifySanListToTypedMatchSanList([]string{*tlsConfig.Sni})
+			}
 			combined := &envoytlsv3.CommonTlsContext_CombinedValidationContext{
 				CombinedValidationContext: &envoytlsv3.CommonTlsContext_CombinedCertificateValidationContext{
 					DefaultValidationContext: &envoytlsv3.CertificateValidationContext{
@@ -170,7 +174,9 @@ func buildValidationContext(tlsData *tlsData, tlsConfig *kgateway.TLS, tlsContex
 			tlsContext.ValidationContextType = combined
 			return nil
 		default:
-			logger.Error("unsupported WellKnownCACertificates value", "value", *tlsConfig.WellKnownCACertificates)
+			// Falling through would leave the context without validation, so Envoy
+			// would accept any certificate the backend presents.
+			return fmt.Errorf("unsupported wellKnownCACertificates value %q: only %q is supported", *wellKnown, gwv1.WellKnownCACertificatesSystem)
 		}
 	}
 
@@ -201,6 +207,21 @@ func buildValidationContext(tlsData *tlsData, tlsConfig *kgateway.TLS, tlsContex
 	}
 	tlsContext.ValidationContextType = validationCtx
 
+	return nil
+}
+
+// effectiveWellKnownCACertificates returns the well-known CA set to validate the
+// backend against. The CRD requires exactly one trust source, but a policy stored
+// before that was enforced (such as one with insecureSkipVerify: false) can name
+// none. Such a policy is validated against the system CA set rather than skipping
+// validation. Callers handle insecureSkipVerify: true before reaching here.
+func effectiveWellKnownCACertificates(tlsConfig *kgateway.TLS) *gwv1.WellKnownCACertificatesType {
+	if tlsConfig.WellKnownCACertificates != nil {
+		return tlsConfig.WellKnownCACertificates
+	}
+	if tlsConfig.SecretRef == nil && tlsConfig.Files == nil {
+		return new(gwv1.WellKnownCACertificatesSystem)
+	}
 	return nil
 }
 
@@ -278,47 +299,5 @@ func parseTLSVersion(tlsVersion *kgateway.TLSVersion) (envoytlsv3.TlsParameters_
 		return envoytlsv3.TlsParameters_TLS_AUTO, nil
 	default:
 		return 0, fmt.Errorf("invalid TLS version: %s", *tlsVersion)
-	}
-}
-
-func verifySanListToTypedMatchSanList(sanList []string) []*envoytlsv3.SubjectAltNameMatcher {
-	var matchSanList []*envoytlsv3.SubjectAltNameMatcher
-	for _, san := range sanList {
-		if ip, err := netip.ParseAddr(san); err == nil {
-			// A certificate can carry an IP address as an IP SAN or as a DNS SAN. Match both, so
-			// certificates that matched the DNS-only matcher before still match. The IP matcher
-			// uses the canonical form of the address, which is the form Envoy compares IP SANs in.
-			matchSanList = append(matchSanList,
-				exactSanMatcher(envoytlsv3.SubjectAltNameMatcher_IP_ADDRESS, ip.String()),
-				exactSanMatcher(envoytlsv3.SubjectAltNameMatcher_DNS, san),
-			)
-			continue
-		}
-		matchSanList = append(matchSanList, exactSanMatcher(sanTypeOf(san), san))
-	}
-	return matchSanList
-}
-
-func exactSanMatcher(sanType envoytlsv3.SubjectAltNameMatcher_SanType, san string) *envoytlsv3.SubjectAltNameMatcher {
-	return &envoytlsv3.SubjectAltNameMatcher{
-		SanType: sanType,
-		Matcher: &envoymatcher.StringMatcher{
-			MatchPattern: &envoymatcher.StringMatcher_Exact{Exact: san},
-		},
-	}
-}
-
-// sanTypeOf picks the SAN type to match a verifySubjectAltNames entry that is not an IP address
-// against. Typed matchers only compare against a single SAN type, so a DNS-only matcher never
-// matches a certificate that carries its identity as a URI (such as a SPIFFE ID) or an email
-// address.
-func sanTypeOf(san string) envoytlsv3.SubjectAltNameMatcher_SanType {
-	switch {
-	case strings.Contains(san, ":"):
-		return envoytlsv3.SubjectAltNameMatcher_URI
-	case strings.Contains(san, "@"):
-		return envoytlsv3.SubjectAltNameMatcher_EMAIL
-	default:
-		return envoytlsv3.SubjectAltNameMatcher_DNS
 	}
 }

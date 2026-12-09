@@ -3,7 +3,7 @@
 # This CA is used to sign the client certificates for supported signature algorithms testing
 # Generated with:
 #   openssl genrsa -out ca-sigalgs-key.pem 2048
-#   openssl req -new -x509 -days 365 -key ca-sigalgs-key.pem -out ca-sigalgs-cert.pem -subj "/CN=Test CA Sig Algs/O=Test Org"
+#   openssl req -new -x509 -days 36500 -key ca-sigalgs-key.pem -out ca-sigalgs-cert.pem -subj "/CN=Test CA Sig Algs/O=Test Org"
 #   # Then the certificate content below is from ca-sigalgs-cert.pem
 apiVersion: v1
 kind: ConfigMap
@@ -13,22 +13,22 @@ metadata:
 data:
   ca.crt: |
     -----BEGIN CERTIFICATE-----
-    MIIDPTCCAiWgAwIBAgIUFthhyZWT1FM7oPfP8kYpt+L7YW8wDQYJKoZIhvcNAQEL
+    MIIDPzCCAiegAwIBAgIUHx5K0ycMTDJBS9zH21aGT72pnGwwDQYJKoZIhvcNAQEL
     BQAwLjEZMBcGA1UEAwwQVGVzdCBDQSBTaWcgQWxnczERMA8GA1UECgwIVGVzdCBP
-    cmcwHhcNMjYwNjIzMTMwNTQ3WhcNMjcwNjIzMTMwNTQ3WjAuMRkwFwYDVQQDDBBU
-    ZXN0IENBIFNpZyBBbGdzMREwDwYDVQQKDAhUZXN0IE9yZzCCASIwDQYJKoZIhvcN
-    AQEBBQADggEPADCCAQoCggEBANiWHWP1/nHR75Uxs4aGzt/lfBfpgkyajEUmL1nt
-    X6XxMO2Go4Lmr2Dk3EZXrMXCLQdgmE7bIuFUz3eszV2QvuCSw7+BrNDGsnGuLMpZ
-    bDBe/M607x3NMs9mnaUnSwDrIrQWNQ+hJV/MYSvyMN1P7Tf5zhrSU/6y56SKBtdf
-    zb8mfTRmQxFvQpLvoCVXoirY1AlOLWcw6sh5cnp23rcwwMljJz2QIXNjrAcAQDmA
-    rI7SSbcTkkC00teSl9vpOuSzhZp9/af4efLkw81Zjy27BNyLxUNgiSniynfHc5kJ
-    GvhhNIt8L9k5sQGGx2lzIeIWLsMw4yI5qIlVw7z5Ky9Cew0CAwEAAaNTMFEwHQYD
-    VR0OBBYEFG3lAc1zIvJpI36siFjBHMjHn4SeMB8GA1UdIwQYMBaAFG3lAc1zIvJp
-    I36siFjBHMjHn4SeMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggEB
-    AIsvR1JX/Wy33QaLHyFcfeU5kPGdQWK7uTeTiJIw07+2nDzz7fo6uL93G5CpptF8
-    kGOuJIVt/eNQD2CacYssn5dTZbG6GaslexiuZZBp3p/UYTmJgzIvCisI8lP3GA6w
-    ySHEXKHgY14JLPLMLB36XN4OaqVqxoeMdp5/Bj3V7k7Pnv/s0T/A/+KiRYrp/NKu
-    lhDlGrt/x6qsLSvCoa+ZH/c2if49HNIIm1JWVTMvykHiyRUcpbEaFaqNMfqN5ow8
-    DSJvZTOQXEP72q4UZjknzfcCYDIEdqD5eSJBXjAflUonjvWkvjkyALWVIh+Smmlh
-    Zn8CmSKj5nj9IPEuIt02u/8=
+    cmcwIBcNMjYxMjAzMjAyNzQ5WhgPMjEyNjExMDkyMDI3NDlaMC4xGTAXBgNVBAMM
+    EFRlc3QgQ0EgU2lnIEFsZ3MxETAPBgNVBAoMCFRlc3QgT3JnMIIBIjANBgkqhkiG
+    9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuerZwn4Nn17lfvCaKYPKWI9OIK7nHLVlZQBr
+    cT5TPDfbjCRT8EKU4+7VFGLPTX7OzhA+KgAmOFMTYI6creuKexJAMYVh3dOzxkIx
+    B4sHR31lQunHOlDnox7z+TlIufWHUYalcpSHwkjpDZOBCrPVCE8E67I4z5LkXDWU
+    336hZfWtKm77m/hB5dDUkVEIfbcEzKTHfwJeKlhWqybPi2tHaVDkoOWlZQHiVlEj
+    wASiNoMcPdy2EAY663BwoUqTmRopwgYGrnhJUTC6hHTJQjdugq+JlTIw9yPNdK5k
+    KgfdpzeB3fW3K4Qx2NJ51JY1UrzLtzgw8vuB5KJ0nbowMGsyCQIDAQABo1MwUTAP
+    BgNVHRMBAf8EBTADAQH/MB0GA1UdDgQWBBTHKqQn8IH10ZxkuKHBexMCRALqjTAf
+    BgNVHSMEGDAWgBTHKqQn8IH10ZxkuKHBexMCRALqjTANBgkqhkiG9w0BAQsFAAOC
+    AQEAWVe5RswQczkEXSieWfJOrXITOcgx7ktPUOSVeYLTg8oUmWjjAvt47RFQs3tS
+    5OlBnQTeGN+QXQRAYpda+AelFpbE1/87mW09/MocccauP/wBwWI9dMghao8UCT4J
+    7wv9sgWvWNiWMQTqYG7OLMNiZ1eSX/zC0mVt8Hj2LCWqHp5FWzolp9g8DRcfohL6
+    1/XWRVx+KgJAqqqfs7sbsGu7gLsg6NJhhYTSP/adrq1e1ZIxP33C/9TpZhFeSJB3
+    T5maFTgPDNjhrogi8FCVO/hxFuiALHZ6zW75iTZ+08vRCvZjDO0gucPK7VrGyGka
+    MJbPOwJAZhiWcCT3u96Gl8F1HQ==
     -----END CERTIFICATE-----

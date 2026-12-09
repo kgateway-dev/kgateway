@@ -58,8 +58,8 @@ func SanitizeCookieName(name string) string {
 
 // SanitizeHeaderName ensures the header name is valid per RFC 7230 and Gateway API conventions.
 // - Only allowed header chars: ^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$
-// - Not empty, not too long (max 256 chars)
-// - Replaces illegal characters with '_'
+// - Defaults empty input to "header"
+// - Replaces illegal characters with '-'
 func SanitizeHeaderName(name string) string {
 	if len(name) == 0 {
 		return "header"
