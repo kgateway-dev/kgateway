@@ -1,6 +1,6 @@
 module github.com/kgateway-dev/kgateway/v2
 
-go 1.27.4
+go 1.27.5
 
 godebug x509negativeserial=1
 
@@ -18,8 +18,8 @@ require (
 	github.com/aws/smithy-go v1.27.1
 	github.com/cncf/xds/go v0.0.0-20260202195803-dba9d589def2
 	github.com/envoyproxy/go-control-plane v0.14.1-0.20260702184136-1cd1226616f5
-	github.com/envoyproxy/go-control-plane/contrib v1.36.1-0.20261017072358-cded3a6731eb
-	github.com/envoyproxy/go-control-plane/envoy v1.40.1-0.20261017072358-cded3a6731eb
+	github.com/envoyproxy/go-control-plane/contrib v1.36.1-0.20261205014310-073e958de748
+	github.com/envoyproxy/go-control-plane/envoy v1.40.1-0.20261205014310-073e958de748
 	github.com/envoyproxy/go-control-plane/ratelimit v0.1.1-0.20250507123352-93990c5ec02f
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/ghodss/yaml v1.0.1-0.20190212211648-25d852aebe32
@@ -56,9 +56,9 @@ require (
 	google.golang.org/grpc v1.85.0
 	google.golang.org/protobuf v1.36.12
 	helm.sh/helm/v3 v3.21.3
-	istio.io/api v1.32.0
-	istio.io/client-go v1.32.0
-	istio.io/istio v0.0.0-20261107013529-19cc19624069
+	istio.io/api v1.32.0-alpha.0.0.20261130232941-0b6d841b7a80
+	istio.io/client-go v1.32.0-alpha.0.0.20261130233341-e4c9ab5d963f
+	istio.io/istio v0.0.0-20261207212314-c04288dc250d
 	k8s.io/api v0.37.1
 	k8s.io/apiextensions-apiserver v0.37.1
 	k8s.io/apimachinery v0.37.1
