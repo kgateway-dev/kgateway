@@ -2,6 +2,9 @@
 
 ## Coding Conventions
 
+For Gateway API → IR → Envoy descriptions and comments, follow the
+[translation terminology guide](translation-terminology.md).
+
 - Bash
     - [Shell Style Guide](https://google.github.io/styleguide/shellguide.html)
 - Go
