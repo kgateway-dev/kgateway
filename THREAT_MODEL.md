@@ -24,6 +24,22 @@ This threat model is intended for **deployers and security engineers** responsib
 * Envoy internals deployed by kgateway
 * Operator-applied configuration
 
+### Operator Trust
+
+kgateway treats the operator as a trusted party. Operators are the people or automation who install and configure kgateway, for example through Helm values, GatewayClasses, GatewayParameters, or other configuration that shapes the proxy deployments kgateway creates.
+
+Operators decide how kgateway and its managed resources are deployed, including pod and container security settings, service accounts, mounted volumes, and the Envoy configuration those resources run with. kgateway applies this configuration as given. A configuration that reduces security, such as running a proxy with elevated privileges, is a decision made by the operator and is not considered a vulnerability in kgateway.
+
+Operators are therefore responsible for:
+
+* Limiting who can modify kgateway installation and configuration resources, using Kubernetes RBAC
+* Following least-privilege principles when they change defaults
+* Reviewing configuration changes before they are applied, for example through GitOps and code review
+
+> "With great power comes great responsibility."
+>
+> \- Uncle Ben, *Spider-Man*
+
 ## Key Assets at Risk
 
 * Traffic routing control: Compromise could allow intercepting/misrouting requests
