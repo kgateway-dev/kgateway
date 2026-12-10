@@ -20,7 +20,7 @@ import (
 	"github.com/kgateway-dev/kgateway/v2/pkg/reports"
 )
 
-func TestFilterHTTPListenerIsolationHostnames(t *testing.T) {
+func TestPortHostnamesOwnedHostnames(t *testing.T) {
 	tests := []struct {
 		name             string
 		currentHostname  *gwv1.Hostname
@@ -135,9 +135,13 @@ func TestFilterHTTPListenerIsolationHostnames(t *testing.T) {
 				parents = append(parents, listenerIsolationParent(fmt.Sprintf("sibling-%d", i), hostname))
 			}
 
-			got := filterHTTPListenerIsolationHostnames(current, parents, tt.inputHostnames)
+			listeners := make([]portListener, 0, len(parents))
+			for _, parent := range parents {
+				listeners = append(listeners, portListener{name: parent.gatewayListenerName, listener: parent.gatewayListener})
+			}
+			got := newPortHostnames(listeners).ownedHostnames(current.gatewayListener, tt.inputHostnames)
 			if diff := cmp.Diff(tt.wantHostnames, got); diff != "" {
-				t.Fatalf("filterHTTPListenerIsolationHostnames() mismatch (-want +got):\n%s", diff)
+				t.Fatalf("ownedHostnames() mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}
