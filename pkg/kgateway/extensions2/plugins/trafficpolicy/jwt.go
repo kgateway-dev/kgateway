@@ -283,6 +283,9 @@ func translateTokenSource(provider kgateway.JWTProvider, out *jwtauthnv3.JwtProv
 	if queryParams := provider.TokenSource.QueryParameter; queryParams != nil {
 		out.FromParams = []string{*queryParams}
 	}
+	if cookie := provider.TokenSource.Cookie; cookie != nil {
+		out.FromCookies = []string{string(*cookie)}
+	}
 }
 
 type backendResolver interface {

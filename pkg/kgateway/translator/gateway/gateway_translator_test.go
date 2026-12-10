@@ -4238,6 +4238,17 @@ func TestBasic(t *testing.T) {
 		})
 	})
 
+	t.Run("JWT Policy with cookie token source", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"jwt/token-source-cookie.yaml"},
+			outputFile: "jwt/token-source-cookie.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
 	t.Run("JWT Policy with cache", func(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"jwt/cache.yaml"},
