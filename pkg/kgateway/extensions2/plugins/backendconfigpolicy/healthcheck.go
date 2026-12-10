@@ -1,6 +1,8 @@
 package backendconfigpolicy
 
 import (
+	"encoding/hex"
+
 	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
@@ -61,22 +63,25 @@ func translateHealthCheck(hc *kgateway.HealthCheck) *envoycorev3.HealthCheck {
 	return healthCheck
 }
 
-// translateHealthCheckPayload maps a payload to Envoy's Payload. Note the naming
-// mismatch: Envoy's Payload.text is hex-encoded, so our Hex maps to it, while our
-// plain Text is sent as raw bytes via Payload.binary.
+// translateHealthCheckPayload maps a payload to Envoy's Payload. Envoy's
+// Payload.text holds hex-encoded bytes, so Hex is passed through and Text is
+// hex-encoded. Payload.binary is never used: Envoy's TCP health checker loads
+// the send payload only from Payload.text and silently sends nothing for a
+// binary one.
 func translateHealthCheckPayload(p *kgateway.HealthCheckPayload) *envoycorev3.HealthCheck_Payload {
 	if p == nil {
 		return nil
 	}
+	var encoded string
 	switch {
 	case p.Text != nil:
-		return &envoycorev3.HealthCheck_Payload{
-			Payload: &envoycorev3.HealthCheck_Payload_Binary{Binary: []byte(*p.Text)},
-		}
+		encoded = hex.EncodeToString([]byte(*p.Text))
 	case p.Hex != nil:
-		return &envoycorev3.HealthCheck_Payload{
-			Payload: &envoycorev3.HealthCheck_Payload_Text{Text: *p.Hex},
-		}
+		encoded = *p.Hex
+	default:
+		return nil
 	}
-	return nil
+	return &envoycorev3.HealthCheck_Payload{
+		Payload: &envoycorev3.HealthCheck_Payload_Text{Text: encoded},
+	}
 }

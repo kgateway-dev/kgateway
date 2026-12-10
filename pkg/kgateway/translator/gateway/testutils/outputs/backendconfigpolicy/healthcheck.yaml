@@ -49,10 +49,10 @@ Clusters:
     interval: 5s
     tcpHealthCheck:
       receive:
-      - binary: K1BPTkc=
+      - text: 2b504f4e47
       - text: 0d0a
       send:
-        binary: UElORw0K
+        text: 50494e470d0a
     timeout: 1s
     unhealthyThreshold: 2
   ignoreHealthOnHostRemoval: true

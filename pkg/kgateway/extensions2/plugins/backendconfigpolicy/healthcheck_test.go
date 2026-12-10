@@ -141,10 +141,10 @@ func TestTranslateHealthCheck(t *testing.T) {
 				HealthChecker: &envoycorev3.HealthCheck_TcpHealthCheck_{
 					TcpHealthCheck: &envoycorev3.HealthCheck_TcpHealthCheck{
 						Send: &envoycorev3.HealthCheck_Payload{
-							Payload: &envoycorev3.HealthCheck_Payload_Binary{Binary: []byte("PING\r\n")},
+							Payload: &envoycorev3.HealthCheck_Payload_Text{Text: "50494e470d0a"},
 						},
 						Receive: []*envoycorev3.HealthCheck_Payload{
-							{Payload: &envoycorev3.HealthCheck_Payload_Binary{Binary: []byte("+PONG")}},
+							{Payload: &envoycorev3.HealthCheck_Payload_Text{Text: "2b504f4e47"}},
 							{Payload: &envoycorev3.HealthCheck_Payload_Text{Text: "0d0a"}},
 						},
 					},

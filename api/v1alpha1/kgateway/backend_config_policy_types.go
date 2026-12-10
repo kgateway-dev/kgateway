@@ -1041,16 +1041,17 @@ type HealthCheckGrpc struct {
 // See [Envoy documentation](https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/core/v3/health_check.proto#config-core-v3-healthcheck-tcphealthcheck) for more details.
 type HealthCheckTcp struct {
 	// Send is the payload written to the backend once the connection is
-	// established. If unset, nothing is sent; if Receive is also unset, the
-	// check only verifies that a connection can be established.
+	// established. If unset, nothing is sent. Send only takes effect when
+	// Receive is set: without Receive the check passes as soon as the
+	// connection is established.
 	// +optional
 	Send *HealthCheckPayload `json:"send,omitempty"`
 
 	// Receive lists the payloads the backend response must contain for the
 	// host to be considered healthy. Each payload must be found in the
 	// response, in the order listed, but not necessarily contiguously.
-	// If empty, any response (or none) after a successful connect and send
-	// is considered healthy.
+	// If empty, the check is connect-only: the host is healthy as soon as a
+	// connection is established, and Send is not used.
 	// +optional
 	// +listType=atomic
 	// +kubebuilder:validation:MaxItems=16
