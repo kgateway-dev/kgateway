@@ -152,6 +152,32 @@ func TestTranslateHealthCheck(t *testing.T) {
 			},
 		},
 		{
+			name: "TCP receive-only health check opens a fresh connection per probe",
+			config: &kgateway.HealthCheck{
+				Timeout:            metav1.Duration{Duration: time.Second},
+				Interval:           metav1.Duration{Duration: 5 * time.Second},
+				UnhealthyThreshold: 2,
+				HealthyThreshold:   1,
+				Tcp: &kgateway.HealthCheckTcp{
+					Receive: []kgateway.HealthCheckPayload{{Text: new("220 ")}},
+				},
+			},
+			expected: &envoycorev3.HealthCheck{
+				Timeout:            durationpb.New(time.Second),
+				Interval:           durationpb.New(5 * time.Second),
+				UnhealthyThreshold: &wrapperspb.UInt32Value{Value: 2},
+				HealthyThreshold:   &wrapperspb.UInt32Value{Value: 1},
+				ReuseConnection:    wrapperspb.Bool(false),
+				HealthChecker: &envoycorev3.HealthCheck_TcpHealthCheck_{
+					TcpHealthCheck: &envoycorev3.HealthCheck_TcpHealthCheck{
+						Receive: []*envoycorev3.HealthCheck_Payload{
+							{Payload: &envoycorev3.HealthCheck_Payload_Text{Text: "32323020"}},
+						},
+					},
+				},
+			},
+		},
+		{
 			name: "HTTP health check with multiple status ranges",
 			config: &kgateway.HealthCheck{
 				Timeout:            metav1.Duration{Duration: 5 * time.Second},

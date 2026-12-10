@@ -58,6 +58,13 @@ func translateHealthCheck(hc *kgateway.HealthCheck) *envoycorev3.HealthCheck {
 		healthCheck.HealthChecker = &envoycorev3.HealthCheck_TcpHealthCheck_{
 			TcpHealthCheck: tcpHealthCheck,
 		}
+		// A receive-only check waits for a server banner, which a server sends
+		// once per connection. Envoy reuses health check connections by default,
+		// so every probe after the first would wait on the open connection for a
+		// banner that never comes and time out. Open a fresh connection per probe.
+		if hc.Tcp.Send == nil && len(hc.Tcp.Receive) > 0 {
+			healthCheck.ReuseConnection = wrapperspb.Bool(false)
+		}
 	}
 
 	return healthCheck

@@ -23,6 +23,7 @@ var (
 	missingTargetManifest         = filepath.Join(fsutils.MustGetThisDir(), "testdata", "missing-target.yaml")
 	upstreamProxyProtocolManifest = filepath.Join(fsutils.MustGetThisDir(), "testdata", "upstream-proxy-protocol.yaml")
 	tunnelManifest                = filepath.Join(fsutils.MustGetThisDir(), "testdata", "tunnel.yaml")
+	tcpHealthCheckManifest        = filepath.Join(fsutils.MustGetThisDir(), "testdata", "tcp-healthcheck.yaml")
 
 	// objects
 	proxyObjectMeta = metav1.ObjectMeta{

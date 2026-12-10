@@ -115,3 +115,36 @@ spec:
     interval: 5s
     unhealthyThreshold: 2
     healthyThreshold: 1
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: smtp-banner
+  labels:
+    app: smtp-banner
+    service: smtp-banner
+spec:
+  ports:
+    - name: tcp
+      port: 25
+      targetPort: 25
+  selector:
+    app: smtp-banner
+---
+kind: BackendConfigPolicy
+apiVersion: gateway.kgateway.dev/v1alpha1
+metadata:
+  name: smtp-banner-hc-policy
+spec:
+  targetRefs:
+    - name: smtp-banner
+      group: ""
+      kind: Service
+  healthCheck:
+    tcp:
+      receive:
+        - text: "220 "
+    timeout: 1s
+    interval: 5s
+    unhealthyThreshold: 2
+    healthyThreshold: 1
