@@ -129,6 +129,28 @@ func TestExtAuthIREquals(t *testing.T) {
 }
 
 func TestExtAuthForSpec(t *testing.T) {
+	t.Run("configures request body buffering opt-out", func(t *testing.T) {
+		for _, tt := range []struct {
+			name string
+			body *kgateway.ExtAuthRouteBufferSettings
+		}{
+			{name: "omitted"},
+			{name: "disable", body: &kgateway.ExtAuthRouteBufferSettings{Disable: &shared.PolicyDisable{}}},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				config := buildExtAuthPerRouteFilterConfig(&kgateway.ExtAuthPolicy{WithRequestBody: tt.body})
+				if tt.body == nil {
+					require.Nil(t, config, "default buffering must not add a per-route override")
+					return
+				}
+				require.NotNil(t, config)
+				require.NoError(t, config.ValidateAll())
+				require.True(t, config.GetCheckSettings().GetDisableRequestBodyBuffering())
+				require.Nil(t, config.GetCheckSettings().GetWithRequestBody())
+			})
+		}
+	})
+
 	t.Run("configures request body settings", func(t *testing.T) {
 		// Setup
 		spec := &kgateway.TrafficPolicy{Spec: kgateway.TrafficPolicySpec{
@@ -136,10 +158,9 @@ func TestExtAuthForSpec(t *testing.T) {
 				ExtensionRef: &shared.NamespacedObjectReference{
 					Name: "test-extension",
 				},
-				WithRequestBody: &kgateway.ExtAuthBufferSettings{
-					MaxRequestBytes:     1024,
+				WithRequestBody: &kgateway.ExtAuthRouteBufferSettings{
+					MaxRequestBytes:     new(int32(1024)),
 					AllowPartialMessage: true,
-					PackAsBytes:         true,
 				},
 			},
 		}}
@@ -152,8 +173,30 @@ func TestExtAuthForSpec(t *testing.T) {
 		require.NotNil(t, extauthPerRoute.GetCheckSettings().WithRequestBody)
 		assert.Equal(t, uint32(1024), extauthPerRoute.GetCheckSettings().WithRequestBody.MaxRequestBytes)
 		assert.True(t, extauthPerRoute.GetCheckSettings().WithRequestBody.AllowPartialMessage)
-		assert.True(t, extauthPerRoute.GetCheckSettings().WithRequestBody.PackAsBytes)
+		assert.False(t, extauthPerRoute.GetCheckSettings().WithRequestBody.PackAsBytes, "Envoy ignores per-route packAsBytes")
+		assert.False(t, extauthPerRoute.GetCheckSettings().GetDisableRequestBodyBuffering())
 	})
+}
+
+func TestExtAuthIRRequestBodyBufferingEquals(t *testing.T) {
+	makeIR := func(body *kgateway.ExtAuthRouteBufferSettings) *extAuthIR {
+		return &extAuthIR{
+			perProviderConfig: []*perProviderExtAuthConfig{{
+				perRouteConfig: buildExtAuthPerRouteFilterConfig(&kgateway.ExtAuthPolicy{WithRequestBody: body}),
+			}},
+		}
+	}
+	disabled := func() *kgateway.ExtAuthRouteBufferSettings {
+		return &kgateway.ExtAuthRouteBufferSettings{Disable: &shared.PolicyDisable{}}
+	}
+	buffered := func() *kgateway.ExtAuthRouteBufferSettings {
+		return &kgateway.ExtAuthRouteBufferSettings{MaxRequestBytes: new(int32(1024))}
+	}
+
+	assert.True(t, makeIR(disabled()).Equals(makeIR(disabled())), "identical buffering settings should be equal")
+	assert.False(t, makeIR(disabled()).Equals(makeIR(buffered())), "buffering changes must trigger translation")
+	assert.False(t, makeIR(buffered()).Equals(makeIR(disabled())), "equality must be symmetric")
+	assert.False(t, makeIR(disabled()).Equals(makeIR(nil)), "removing the opt-out must trigger translation")
 }
 
 func TestApplyForRoute(t *testing.T) {

@@ -5,6 +5,13 @@ name: On Merge Queue Branch Delete
 
 on: delete
 
+# Declared so this workflow does not depend on the repository's default
+# GITHUB_TOKEN permissions. actions: write is for cancelling runs of deleted
+# merge-queue branches.
+permissions:
+  contents: read
+  actions: write
+
 jobs:
   handle-delete:
     # The delete event can be triggered for either a tag or a branch.

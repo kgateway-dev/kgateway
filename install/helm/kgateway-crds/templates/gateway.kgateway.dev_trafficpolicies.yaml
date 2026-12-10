@@ -999,16 +999,29 @@ spec:
                     type: object
                   withRequestBody:
                     description: |-
-                      WithRequestBody allows the request body to be buffered and sent to the auth service.
+                      WithRequestBody overrides how the request body is buffered and sent to the
+                      auth service referenced by extensionRef, on the routes this policy applies to.
+                      Set maxRequestBytes to buffer the body, or disable to turn off buffering that
+                      the GatewayExtension enables.
                       Warning buffering has implications for streaming and therefore performance.
                     properties:
                       allowPartialMessage:
-                        default: false
                         description: |-
                           AllowPartialMessage determines if partial messages should be allowed.
                           When true, requests will be sent to the auth service even if they exceed maxRequestBytes.
                           The default behavior is false.
                         type: boolean
+                      disable:
+                        description: |-
+                          Disable turns off request body buffering that the GatewayExtension enables.
+                          The auth check then runs on headers alone: the request body is not sent to
+                          the auth service, and the GatewayExtension's maxRequestBytes limit does not
+                          apply. Use it for routes that carry large or streaming bodies.
+
+                          Unlike extAuth.disable, this follows normal policy priority: a policy that
+                          wins the merge for this provider replaces it, together with its
+                          contextExtensions.
+                        type: object
                       maxRequestBytes:
                         description: |-
                           MaxRequestBytes sets the maximum size of a message body to buffer.
@@ -1017,17 +1030,15 @@ spec:
                         maximum: 2147483647
                         minimum: 1
                         type: integer
-                      packAsBytes:
-                        default: false
-                        description: |-
-                          PackAsBytes determines if the body should be sent as raw bytes.
-                          When true, the body is sent as raw bytes in the raw_body field.
-                          When false, the body is sent as UTF-8 string in the body field.
-                          The default behavior is false.
-                        type: boolean
-                    required:
-                    - maxRequestBytes
                     type: object
+                    x-kubernetes-validations:
+                    - message: allowPartialMessage cannot be set when disable is set
+                      rule: '!(has(self.disable) && has(self.allowPartialMessage)
+                        && self.allowPartialMessage)'
+                    - message: exactly one of the fields in [maxRequestBytes disable]
+                        must be set
+                      rule: '[has(self.maxRequestBytes),has(self.disable)].filter(x,x==true).size()
+                        == 1'
                 type: object
                 x-kubernetes-validations:
                 - message: exactly one of the fields in [extensionRef disable] must
@@ -2027,6 +2038,18 @@ spec:
                           Gateway. If the Gateway has more than one port or HTTPS filter chain, each
                           one enforces the limit separately. To share the bucket across the replicas
                           of a Gateway, set shareAcrossGateway.
+
+                          Buckets are kept in memory by each Envoy pod and are not persisted. A
+                          bucket starts full, with maxTokens tokens, and starts full again whenever
+                          the pod restarts or Envoy reloads the configuration that holds the bucket.
+                          That configuration is the Envoy route configuration of the HTTP port or
+                          HTTPS filter chain, so any change to any route served there reloads it,
+                          including a change that another route owner makes to their own HTTPRoute
+                          on a shared Gateway. Changes to the listener reload it too.
+                          shareAcrossGateway divides the rate between replicas but does not change
+                          this. A local rate limit is therefore not a guarantee against other users
+                          of the Gateway or across replicas. For limits that must hold, use global,
+                          which counts requests in an external rate limit service.
                         properties:
                           fillInterval:
                             description: |-
