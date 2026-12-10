@@ -1,12 +1,18 @@
 package trafficpolicy
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
+	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
+	envoyroutev3 "github.com/envoyproxy/go-control-plane/envoy/config/route/v3"
+	ratelimitv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/common/ratelimit/v3"
 	localratelimitv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/local_ratelimit/v3"
 	typev3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -225,14 +231,268 @@ func TestToLocalRateLimitFilterConfigShareAcrossGateway(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := toLocalRateLimitFilterConfig(&kgateway.LocalRateLimitPolicy{
+			got, err := toLocalRateLimitFilterConfig(&kgateway.LocalRateLimitPolicy{
 				TokenBucket:        tokenBucket,
 				ShareAcrossGateway: tt.shareAcrossGateway,
 			})
+			require.NoError(t, err)
 			assert.Equal(t, tt.wantLocalCluster, got.GetLocalClusterRateLimit() != nil)
 			assert.False(t, got.GetLocalRateLimitPerDownstreamConnection(),
 				"per-connection rate limiting is incompatible with local_cluster_rate_limit")
 			assert.Equal(t, uint32(100), got.GetTokenBucket().GetMaxTokens())
+		})
+	}
+}
+
+func TestToLocalRateLimitFilterConfigDescriptors(t *testing.T) {
+	defaultBucket := &kgateway.TokenBucket{
+		MaxTokens:     100,
+		TokensPerFill: new(int32(10)),
+		FillInterval:  metav1.Duration{Duration: time.Second},
+	}
+	descriptorBucket := kgateway.TokenBucket{
+		MaxTokens:     5,
+		TokensPerFill: new(int32(1)),
+		FillInterval:  metav1.Duration{Duration: 2 * time.Second},
+	}
+	policy := &kgateway.LocalRateLimitPolicy{
+		TokenBucket: defaultBucket,
+		Descriptors: []kgateway.LocalRateLimitDescriptor{
+			{
+				Entries: []kgateway.RateLimitDescriptorEntry{{
+					Type: kgateway.RateLimitDescriptorEntryTypeGeneric,
+					Generic: &kgateway.RateLimitDescriptorEntryGeneric{
+						Key:   "service",
+						Value: "api",
+					},
+				}},
+				TokenBucket: descriptorBucket,
+			},
+			{
+				Entries: []kgateway.RateLimitDescriptorEntry{{
+					Type:   kgateway.RateLimitDescriptorEntryTypeHeader,
+					Header: new("x-user-id"),
+				}},
+				TokenBucket: descriptorBucket,
+			},
+			{
+				Entries: []kgateway.RateLimitDescriptorEntry{{
+					Type: kgateway.RateLimitDescriptorEntryTypeRemoteAddress,
+				}},
+				TokenBucket: descriptorBucket,
+			},
+			{
+				Entries: []kgateway.RateLimitDescriptorEntry{{
+					Type: kgateway.RateLimitDescriptorEntryTypePath,
+				}},
+				TokenBucket: descriptorBucket,
+			},
+		},
+		AlwaysConsumeDefaultTokenBucket: new(false),
+		MaxDynamicDescriptors:           new(int32(100)),
+	}
+
+	got, err := toLocalRateLimitFilterConfig(policy)
+	require.NoError(t, err)
+	require.NoError(t, got.ValidateAll())
+
+	wantDescriptorBucket := &typev3.TokenBucket{
+		MaxTokens:     5,
+		TokensPerFill: wrapperspb.UInt32(1),
+		FillInterval:  durationpb.New(2 * time.Second),
+	}
+	want := &localratelimitv3.LocalRateLimit{
+		StatPrefix: localRateLimitStatPrefix,
+		TokenBucket: &typev3.TokenBucket{
+			MaxTokens:     100,
+			TokensPerFill: wrapperspb.UInt32(10),
+			FillInterval:  durationpb.New(time.Second),
+		},
+		FilterEnabled: &envoycorev3.RuntimeFractionalPercent{
+			RuntimeKey: localRatelimitFilterEnabledRuntimeKey,
+			DefaultValue: &typev3.FractionalPercent{
+				Numerator:   100,
+				Denominator: typev3.FractionalPercent_HUNDRED,
+			},
+		},
+		FilterEnforced: &envoycorev3.RuntimeFractionalPercent{
+			RuntimeKey: localRatelimitFilterEnforcedRuntimeKey,
+			DefaultValue: &typev3.FractionalPercent{
+				Numerator:   100,
+				Denominator: typev3.FractionalPercent_HUNDRED,
+			},
+		},
+		Descriptors: []*ratelimitv3.LocalRateLimitDescriptor{
+			{
+				Entries:     []*ratelimitv3.RateLimitDescriptor_Entry{{Key: "service", Value: "api"}},
+				TokenBucket: wantDescriptorBucket,
+			},
+			{
+				Entries:     []*ratelimitv3.RateLimitDescriptor_Entry{{Key: "x-user-id"}},
+				TokenBucket: wantDescriptorBucket,
+			},
+			{
+				Entries:     []*ratelimitv3.RateLimitDescriptor_Entry{{Key: remoteAddressDescriptorKey}},
+				TokenBucket: wantDescriptorBucket,
+			},
+			{
+				Entries:     []*ratelimitv3.RateLimitDescriptor_Entry{{Key: pathDescriptorKey}},
+				TokenBucket: wantDescriptorBucket,
+			},
+		},
+		RateLimits: []*envoyroutev3.RateLimit{
+			{Actions: []*envoyroutev3.RateLimit_Action{{
+				ActionSpecifier: &envoyroutev3.RateLimit_Action_GenericKey_{
+					GenericKey: &envoyroutev3.RateLimit_Action_GenericKey{
+						DescriptorKey:   "service",
+						DescriptorValue: "api",
+					},
+				},
+			}}},
+			{Actions: []*envoyroutev3.RateLimit_Action{{
+				ActionSpecifier: &envoyroutev3.RateLimit_Action_RequestHeaders_{
+					RequestHeaders: &envoyroutev3.RateLimit_Action_RequestHeaders{
+						HeaderName:    "x-user-id",
+						DescriptorKey: "x-user-id",
+					},
+				},
+			}}},
+			{Actions: []*envoyroutev3.RateLimit_Action{{
+				ActionSpecifier: &envoyroutev3.RateLimit_Action_RemoteAddress_{
+					RemoteAddress: &envoyroutev3.RateLimit_Action_RemoteAddress{},
+				},
+			}}},
+			{Actions: []*envoyroutev3.RateLimit_Action{{
+				ActionSpecifier: &envoyroutev3.RateLimit_Action_RequestHeaders_{
+					RequestHeaders: &envoyroutev3.RateLimit_Action_RequestHeaders{
+						HeaderName:    ":path",
+						DescriptorKey: pathDescriptorKey,
+					},
+				},
+			}}},
+		},
+		AlwaysConsumeDefaultTokenBucket: wrapperspb.Bool(false),
+		MaxDynamicDescriptors:           wrapperspb.UInt32(100),
+	}
+	assert.True(t, proto.Equal(want, got), "unexpected local rate limit config\nwant: %s\ngot:  %s", want, got)
+}
+
+func TestToLocalRateLimitFilterConfigDescriptorErrors(t *testing.T) {
+	validBucket := kgateway.TokenBucket{
+		MaxTokens:    1,
+		FillInterval: metav1.Duration{Duration: time.Second},
+	}
+	validDescriptor := kgateway.LocalRateLimitDescriptor{
+		Entries: []kgateway.RateLimitDescriptorEntry{{
+			Type: kgateway.RateLimitDescriptorEntryTypeRemoteAddress,
+		}},
+		TokenBucket: validBucket,
+	}
+
+	tests := []struct {
+		name    string
+		policy  *kgateway.LocalRateLimitPolicy
+		wantErr string
+	}{
+		{
+			name: "missing default token bucket",
+			policy: &kgateway.LocalRateLimitPolicy{
+				Descriptors: []kgateway.LocalRateLimitDescriptor{validDescriptor},
+			},
+			wantErr: "local rate limit descriptors require the default token bucket to be set",
+		},
+		{
+			name: "empty descriptor entries",
+			policy: &kgateway.LocalRateLimitPolicy{
+				TokenBucket: &validBucket,
+				Descriptors: []kgateway.LocalRateLimitDescriptor{{
+					TokenBucket: validBucket,
+				}},
+			},
+			wantErr: "local rate limit descriptor 0 must contain at least one entry",
+		},
+		{
+			name: "duplicate descriptors",
+			policy: &kgateway.LocalRateLimitPolicy{
+				TokenBucket: &validBucket,
+				Descriptors: []kgateway.LocalRateLimitDescriptor{
+					validDescriptor,
+					validDescriptor,
+				},
+			},
+			wantErr: "local rate limit descriptor 1 duplicates an earlier descriptor",
+		},
+		{
+			name: "malformed header entry",
+			policy: &kgateway.LocalRateLimitPolicy{
+				TokenBucket: &validBucket,
+				Descriptors: []kgateway.LocalRateLimitDescriptor{{
+					Entries: []kgateway.RateLimitDescriptorEntry{{
+						Type: kgateway.RateLimitDescriptorEntryTypeHeader,
+					}},
+					TokenBucket: validBucket,
+				}},
+			},
+			wantErr: "local rate limit descriptor 0: header entry requires Header field to be set",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := toLocalRateLimitFilterConfig(tt.policy)
+			require.EqualError(t, err, tt.wantErr)
+		})
+	}
+}
+
+// Envoy no longer requires a descriptor's fill interval to be a multiple of the default
+// token bucket's, so a per-client bucket can refill faster than the default one.
+func TestToLocalRateLimitFilterConfigDescriptorIntervalIndependentOfDefault(t *testing.T) {
+	policy := &kgateway.LocalRateLimitPolicy{
+		TokenBucket: &kgateway.TokenBucket{
+			MaxTokens:    1000,
+			FillInterval: metav1.Duration{Duration: time.Minute},
+		},
+		Descriptors: []kgateway.LocalRateLimitDescriptor{{
+			Entries: []kgateway.RateLimitDescriptorEntry{{
+				Type: kgateway.RateLimitDescriptorEntryTypeRemoteAddress,
+			}},
+			TokenBucket: kgateway.TokenBucket{
+				MaxTokens:    10,
+				FillInterval: metav1.Duration{Duration: 1500 * time.Millisecond},
+			},
+		}},
+	}
+
+	got, err := toLocalRateLimitFilterConfig(policy)
+	require.NoError(t, err)
+	require.Len(t, got.GetDescriptors(), 1)
+	assert.Equal(t, 1500*time.Millisecond, got.GetDescriptors()[0].GetTokenBucket().GetFillInterval().AsDuration())
+	require.NoError(t, got.ValidateAll())
+}
+
+// isEmptyLocalRateLimitPolicy decides whether a policy disables local rate limiting, so it must
+// account for every field. Setting any single field must make the policy non-empty; this fails
+// when a field is added to LocalRateLimitPolicy without updating isEmptyLocalRateLimitPolicy.
+func TestIsEmptyLocalRateLimitPolicyCoversAllFields(t *testing.T) {
+	require.True(t, isEmptyLocalRateLimitPolicy(&kgateway.LocalRateLimitPolicy{}), "zero policy should be empty")
+
+	policyType := reflect.TypeFor[kgateway.LocalRateLimitPolicy]()
+	for i := range policyType.NumField() {
+		field := policyType.Field(i)
+		t.Run(field.Name, func(t *testing.T) {
+			policy := &kgateway.LocalRateLimitPolicy{}
+			value := reflect.ValueOf(policy).Elem().Field(i)
+			switch field.Type.Kind() {
+			case reflect.Pointer:
+				value.Set(reflect.New(field.Type.Elem()))
+			case reflect.Slice:
+				value.Set(reflect.MakeSlice(field.Type, 1, 1))
+			default:
+				t.Fatalf("unhandled kind %s for field %s; extend this test", field.Type.Kind(), field.Name)
+			}
+			assert.False(t, isEmptyLocalRateLimitPolicy(policy),
+				"setting %s should make the policy non-empty; update isEmptyLocalRateLimitPolicy", field.Name)
 		})
 	}
 }
