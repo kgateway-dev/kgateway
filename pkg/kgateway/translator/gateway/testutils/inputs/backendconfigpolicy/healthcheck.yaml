@@ -79,3 +79,39 @@ spec:
     interval: 2s
     unhealthyThreshold: 3
     healthyThreshold: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-tcp
+  labels:
+    app: redis-tcp
+    service: redis-tcp
+spec:
+  ports:
+    - name: tcp
+      port: 6379
+      targetPort: 6379
+  selector:
+    app: redis-tcp
+---
+kind: BackendConfigPolicy
+apiVersion: gateway.kgateway.dev/v1alpha1
+metadata:
+  name: redis-tcp-hc-policy
+spec:
+  targetRefs:
+    - name: redis-tcp
+      group: ""
+      kind: Service
+  healthCheck:
+    tcp:
+      send:
+        text: "PING\r\n"
+      receive:
+        - text: "+PONG"
+        - hex: "0d0a"
+    timeout: 1s
+    interval: 5s
+    unhealthyThreshold: 2
+    healthyThreshold: 1

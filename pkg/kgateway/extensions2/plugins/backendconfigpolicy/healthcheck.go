@@ -46,7 +46,37 @@ func translateHealthCheck(hc *kgateway.HealthCheck) *envoycorev3.HealthCheck {
 		if hc.Grpc.Authority != nil {
 			healthCheck.GetGrpcHealthCheck().Authority = *hc.Grpc.Authority
 		}
+	} else if hc.Tcp != nil {
+		tcpHealthCheck := &envoycorev3.HealthCheck_TcpHealthCheck{
+			Send: translateHealthCheckPayload(hc.Tcp.Send),
+		}
+		for i := range hc.Tcp.Receive {
+			tcpHealthCheck.Receive = append(tcpHealthCheck.Receive, translateHealthCheckPayload(&hc.Tcp.Receive[i]))
+		}
+		healthCheck.HealthChecker = &envoycorev3.HealthCheck_TcpHealthCheck_{
+			TcpHealthCheck: tcpHealthCheck,
+		}
 	}
 
 	return healthCheck
+}
+
+// translateHealthCheckPayload maps a payload to Envoy's Payload. Note the naming
+// mismatch: Envoy's Payload.text is hex-encoded, so our Hex maps to it, while our
+// plain Text is sent as raw bytes via Payload.binary.
+func translateHealthCheckPayload(p *kgateway.HealthCheckPayload) *envoycorev3.HealthCheck_Payload {
+	if p == nil {
+		return nil
+	}
+	switch {
+	case p.Text != nil:
+		return &envoycorev3.HealthCheck_Payload{
+			Payload: &envoycorev3.HealthCheck_Payload_Binary{Binary: []byte(*p.Text)},
+		}
+	case p.Hex != nil:
+		return &envoycorev3.HealthCheck_Payload{
+			Payload: &envoycorev3.HealthCheck_Payload_Text{Text: *p.Hex},
+		}
+	}
+	return nil
 }
