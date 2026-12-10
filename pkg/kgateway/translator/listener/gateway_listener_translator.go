@@ -1656,6 +1656,8 @@ func listenerPolicyCertSource(attachedPolicies ir.AttachedPolicies) *clientCertS
 	seen := make(map[refKey]bool)
 	var refs []caCertRef
 	var require bool
+	// Untrusted certificates are accepted only if every policy that configures validation accepts them.
+	allowInsecureFallback := true
 	for _, polAtt := range attachedPolicies.Policies[wellknown.ListenerPolicyGVK.GroupKind()] {
 		listenerPol, ok := polAtt.PolicyIr.(*listenerpolicy.ListenerPolicyIR)
 		if !ok || listenerPol == nil || polAtt.PolicyRef == nil {
@@ -1688,11 +1690,12 @@ func listenerPolicyCertSource(attachedPolicies ir.AttachedPolicies) *clientCertS
 			})
 		}
 		require = require || certVal.RequireClientCertificate
+		allowInsecureFallback = allowInsecureFallback && certVal.AllowInsecureFallback
 	}
 	if len(refs) == 0 {
 		return nil
 	}
-	return &clientCertSource{name: "ListenerPolicy", refs: refs, require: require}
+	return &clientCertSource{name: "ListenerPolicy", refs: refs, require: require, allowInsecureFallback: allowInsecureFallback}
 }
 
 // buildCaCertificateReference fetches and extracts a CA certificate from either a ConfigMap or Secret

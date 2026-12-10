@@ -1327,7 +1327,31 @@ type ClientCertificateValidationConfig struct {
 	// +kubebuilder:validation:MaxItems=8
 	// +required
 	CACertificateRefs []gwv1.ObjectReference `json:"caCertificateRefs"`
+
+	// TrustChainVerification controls whether a presented client certificate must chain to one of the
+	// CA certificates. It is independent of Mode: Mode decides whether a certificate must be presented,
+	// TrustChainVerification decides whether a presented certificate must be trusted.
+	// Verify (the default) rejects the connection if the certificate does not chain to a trusted CA.
+	// AcceptUntrusted completes the TLS handshake with an untrusted certificate. Use it only when the
+	// certificate is checked later, for example by an RBAC or ext auth policy; on its own it gives no
+	// assurance of the client's identity.
+	// When several ListenerPolicies configure client certificate validation for the same listener, the
+	// listener accepts untrusted certificates only if every one of them sets AcceptUntrusted.
+	// +kubebuilder:validation:Enum=Verify;AcceptUntrusted
+	// +optional
+	TrustChainVerification *TrustChainVerification `json:"trustChainVerification,omitempty"`
 }
+
+// TrustChainVerification specifies whether a client certificate must chain to a trusted CA.
+type TrustChainVerification string
+
+const (
+	// TrustChainVerificationVerify rejects client certificates that do not chain to a trusted CA.
+	TrustChainVerificationVerify TrustChainVerification = "Verify"
+
+	// TrustChainVerificationAcceptUntrusted accepts client certificates that do not chain to a trusted CA.
+	TrustChainVerificationAcceptUntrusted TrustChainVerification = "AcceptUntrusted"
+)
 
 // ClientCertificateValidationMode specifies how client certificate validation is enforced.
 type ClientCertificateValidationMode string
