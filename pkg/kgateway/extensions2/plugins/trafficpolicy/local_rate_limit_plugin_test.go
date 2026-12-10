@@ -2,6 +2,7 @@ package trafficpolicy
 
 import (
 	"reflect"
+	"strconv"
 	"testing"
 	"time"
 
@@ -324,24 +325,24 @@ func TestToLocalRateLimitFilterConfigDescriptors(t *testing.T) {
 		},
 		Descriptors: []*ratelimitv3.LocalRateLimitDescriptor{
 			{
-				Entries:     []*ratelimitv3.RateLimitDescriptor_Entry{{Key: "service", Value: "api"}},
+				Entries:     []*ratelimitv3.RateLimitDescriptor_Entry{discriminatorEntry(0), {Key: "service", Value: "api"}},
 				TokenBucket: wantDescriptorBucket,
 			},
 			{
-				Entries:     []*ratelimitv3.RateLimitDescriptor_Entry{{Key: "x-user-id"}},
+				Entries:     []*ratelimitv3.RateLimitDescriptor_Entry{discriminatorEntry(1), {Key: "x-user-id"}},
 				TokenBucket: wantDescriptorBucket,
 			},
 			{
-				Entries:     []*ratelimitv3.RateLimitDescriptor_Entry{{Key: remoteAddressDescriptorKey}},
+				Entries:     []*ratelimitv3.RateLimitDescriptor_Entry{discriminatorEntry(2), {Key: remoteAddressDescriptorKey}},
 				TokenBucket: wantDescriptorBucket,
 			},
 			{
-				Entries:     []*ratelimitv3.RateLimitDescriptor_Entry{{Key: pathDescriptorKey}},
+				Entries:     []*ratelimitv3.RateLimitDescriptor_Entry{discriminatorEntry(3), {Key: pathDescriptorKey}},
 				TokenBucket: wantDescriptorBucket,
 			},
 		},
 		RateLimits: []*envoyroutev3.RateLimit{
-			{Actions: []*envoyroutev3.RateLimit_Action{{
+			{Actions: []*envoyroutev3.RateLimit_Action{discriminatorAction(0), {
 				ActionSpecifier: &envoyroutev3.RateLimit_Action_GenericKey_{
 					GenericKey: &envoyroutev3.RateLimit_Action_GenericKey{
 						DescriptorKey:   "service",
@@ -349,7 +350,7 @@ func TestToLocalRateLimitFilterConfigDescriptors(t *testing.T) {
 					},
 				},
 			}}},
-			{Actions: []*envoyroutev3.RateLimit_Action{{
+			{Actions: []*envoyroutev3.RateLimit_Action{discriminatorAction(1), {
 				ActionSpecifier: &envoyroutev3.RateLimit_Action_RequestHeaders_{
 					RequestHeaders: &envoyroutev3.RateLimit_Action_RequestHeaders{
 						HeaderName:    "x-user-id",
@@ -357,12 +358,12 @@ func TestToLocalRateLimitFilterConfigDescriptors(t *testing.T) {
 					},
 				},
 			}}},
-			{Actions: []*envoyroutev3.RateLimit_Action{{
+			{Actions: []*envoyroutev3.RateLimit_Action{discriminatorAction(2), {
 				ActionSpecifier: &envoyroutev3.RateLimit_Action_RemoteAddress_{
 					RemoteAddress: &envoyroutev3.RateLimit_Action_RemoteAddress{},
 				},
 			}}},
-			{Actions: []*envoyroutev3.RateLimit_Action{{
+			{Actions: []*envoyroutev3.RateLimit_Action{discriminatorAction(3), {
 				ActionSpecifier: &envoyroutev3.RateLimit_Action_RequestHeaders_{
 					RequestHeaders: &envoyroutev3.RateLimit_Action_RequestHeaders{
 						HeaderName:    ":path",
@@ -399,7 +400,30 @@ func TestToLocalRateLimitFilterConfigDescriptorErrors(t *testing.T) {
 			policy: &kgateway.LocalRateLimitPolicy{
 				Descriptors: []kgateway.LocalRateLimitDescriptor{validDescriptor},
 			},
-			wantErr: "local rate limit descriptors require the default token bucket to be set",
+			wantErr: "local rate limit tokenBucket is required unless the policy is empty",
+		},
+		// Envoy rejects a per-route config without a token bucket, so any non-empty policy
+		// must fail translation rather than reach the proxy.
+		{
+			name: "maxDynamicDescriptors without token bucket",
+			policy: &kgateway.LocalRateLimitPolicy{
+				MaxDynamicDescriptors: new(int32(10)),
+			},
+			wantErr: "local rate limit tokenBucket is required unless the policy is empty",
+		},
+		{
+			name: "alwaysConsumeDefaultTokenBucket without token bucket",
+			policy: &kgateway.LocalRateLimitPolicy{
+				AlwaysConsumeDefaultTokenBucket: new(false),
+			},
+			wantErr: "local rate limit tokenBucket is required unless the policy is empty",
+		},
+		{
+			name: "percentEnabled without token bucket",
+			policy: &kgateway.LocalRateLimitPolicy{
+				PercentEnabled: new(int32(50)),
+			},
+			wantErr: "local rate limit tokenBucket is required unless the policy is empty",
 		},
 		{
 			name: "empty descriptor entries",
@@ -494,5 +518,87 @@ func TestIsEmptyLocalRateLimitPolicyCoversAllFields(t *testing.T) {
 			assert.False(t, isEmptyLocalRateLimitPolicy(policy),
 				"setting %s should make the policy non-empty; update isEmptyLocalRateLimitPolicy", field.Name)
 		})
+	}
+}
+
+func discriminatorEntry(index int) *ratelimitv3.RateLimitDescriptor_Entry {
+	return &ratelimitv3.RateLimitDescriptor_Entry{Key: localDescriptorDiscriminatorKey, Value: strconv.Itoa(index)}
+}
+
+func discriminatorAction(index int) *envoyroutev3.RateLimit_Action {
+	return &envoyroutev3.RateLimit_Action{
+		ActionSpecifier: &envoyroutev3.RateLimit_Action_GenericKey_{
+			GenericKey: &envoyroutev3.RateLimit_Action_GenericKey{
+				DescriptorKey:   localDescriptorDiscriminatorKey,
+				DescriptorValue: strconv.Itoa(index),
+			},
+		},
+	}
+}
+
+// A Header descriptor and a Generic descriptor with the same key generate the same key/value pair
+// when the header carries the generic value. Without a discriminator, Envoy matches both generated
+// descriptors to the static bucket and consumes it twice. Using Envoy's entry matching rules (same
+// keys in order, empty config value is a wildcard), check that each generated descriptor can match
+// only the configured descriptor it came from.
+func TestLocalRateLimitDescriptorsDoNotOverlap(t *testing.T) {
+	bucket := kgateway.TokenBucket{MaxTokens: 1, FillInterval: metav1.Duration{Duration: time.Second}}
+	got, err := toLocalRateLimitFilterConfig(&kgateway.LocalRateLimitPolicy{
+		TokenBucket: &kgateway.TokenBucket{MaxTokens: 100, FillInterval: metav1.Duration{Duration: time.Second}},
+		Descriptors: []kgateway.LocalRateLimitDescriptor{
+			{
+				Entries:     []kgateway.RateLimitDescriptorEntry{{Type: kgateway.RateLimitDescriptorEntryTypeHeader, Header: new("x-user-id")}},
+				TokenBucket: bucket,
+			},
+			{
+				Entries: []kgateway.RateLimitDescriptorEntry{{
+					Type:    kgateway.RateLimitDescriptorEntryTypeGeneric,
+					Generic: &kgateway.RateLimitDescriptorEntryGeneric{Key: "x-user-id", Value: "alice"},
+				}},
+				TokenBucket: bucket,
+			},
+		},
+	})
+	require.NoError(t, err)
+	require.Len(t, got.GetRateLimits(), 2)
+
+	// Generate the request descriptors for a request carrying x-user-id: alice.
+	type entry struct{ key, value string }
+	generate := func(rl *envoyroutev3.RateLimit) []entry {
+		var out []entry
+		for _, action := range rl.GetActions() {
+			switch {
+			case action.GetGenericKey() != nil:
+				out = append(out, entry{action.GetGenericKey().GetDescriptorKey(), action.GetGenericKey().GetDescriptorValue()})
+			case action.GetRequestHeaders() != nil:
+				require.Equal(t, "x-user-id", action.GetRequestHeaders().GetHeaderName())
+				out = append(out, entry{action.GetRequestHeaders().GetDescriptorKey(), "alice"})
+			default:
+				t.Fatalf("unexpected action %v", action)
+			}
+		}
+		return out
+	}
+	matches := func(request []entry, config *ratelimitv3.LocalRateLimitDescriptor) bool {
+		if len(request) != len(config.GetEntries()) {
+			return false
+		}
+		for i, e := range config.GetEntries() {
+			if request[i].key != e.GetKey() || (e.GetValue() != "" && request[i].value != e.GetValue()) {
+				return false
+			}
+		}
+		return true
+	}
+
+	for i, rl := range got.GetRateLimits() {
+		request := generate(rl)
+		var matched []int
+		for j, d := range got.GetDescriptors() {
+			if matches(request, d) {
+				matched = append(matched, j)
+			}
+		}
+		assert.Equal(t, []int{i}, matched, "request descriptor from rule %d should select only descriptor %d", i, i)
 	}
 }

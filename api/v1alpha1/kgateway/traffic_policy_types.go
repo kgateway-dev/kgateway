@@ -489,7 +489,7 @@ type RateLimit struct {
 
 // LocalRateLimitPolicy configures local rate limiting using a token bucket.
 // +kubebuilder:validation:XValidation:rule="!has(self.shareAcrossGateway) || !self.shareAcrossGateway || has(self.tokenBucket)",message="shareAcrossGateway requires tokenBucket to be set"
-// +kubebuilder:validation:XValidation:rule="!has(self.descriptors) || has(self.tokenBucket)",message="descriptors require tokenBucket to be set"
+// +kubebuilder:validation:XValidation:rule="has(self.tokenBucket) || (!has(self.descriptors) && !has(self.alwaysConsumeDefaultTokenBucket) && !has(self.maxDynamicDescriptors))",message="descriptors, alwaysConsumeDefaultTokenBucket, and maxDynamicDescriptors require tokenBucket to be set"
 type LocalRateLimitPolicy struct {
 	// TokenBucket configures the local rate limiter's token bucket.
 	//
@@ -563,6 +563,7 @@ type LocalRateLimitPolicy struct {
 	// key and value.
 	// +optional
 	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=16
 	Descriptors []LocalRateLimitDescriptor `json:"descriptors,omitempty"`
 
 	// AlwaysConsumeDefaultTokenBucket determines whether the default TokenBucket is also
@@ -585,6 +586,7 @@ type LocalRateLimitDescriptor struct {
 	// Entries are matched in the configured order.
 	// +required
 	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=8
 	Entries []RateLimitDescriptorEntry `json:"entries"`
 
 	// TokenBucket is the rate limit applied to requests matching this descriptor.

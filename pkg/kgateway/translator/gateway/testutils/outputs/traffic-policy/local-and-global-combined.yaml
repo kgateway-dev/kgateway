@@ -239,6 +239,8 @@ Routes:
           alwaysConsumeDefaultTokenBucket: false
           descriptors:
           - entries:
+            - key: kgateway_local_descriptor
+              value: "0"
             - key: X-User-Type
             tokenBucket:
               fillInterval: 1s
@@ -254,6 +256,9 @@ Routes:
             runtimeKey: local_rate_limit_enforced
           rateLimits:
           - actions:
+            - genericKey:
+                descriptorKey: kgateway_local_descriptor
+                descriptorValue: "0"
             - requestHeaders:
                 descriptorKey: X-User-Type
                 headerName: X-User-Type

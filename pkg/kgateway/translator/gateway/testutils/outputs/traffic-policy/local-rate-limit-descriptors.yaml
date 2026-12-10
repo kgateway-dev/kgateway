@@ -65,6 +65,8 @@ Routes:
           alwaysConsumeDefaultTokenBucket: false
           descriptors:
           - entries:
+            - key: kgateway_local_descriptor
+              value: "0"
             - key: x-user-id
             - key: service
               value: api
@@ -73,12 +75,16 @@ Routes:
               maxTokens: 5
               tokensPerFill: 1
           - entries:
+            - key: kgateway_local_descriptor
+              value: "1"
             - key: remote_address
             tokenBucket:
               fillInterval: 3s
               maxTokens: 6
               tokensPerFill: 2
           - entries:
+            - key: kgateway_local_descriptor
+              value: "2"
             - key: path
             tokenBucket:
               fillInterval: 4s
@@ -95,6 +101,9 @@ Routes:
           maxDynamicDescriptors: 100
           rateLimits:
           - actions:
+            - genericKey:
+                descriptorKey: kgateway_local_descriptor
+                descriptorValue: "0"
             - requestHeaders:
                 descriptorKey: x-user-id
                 headerName: x-user-id
@@ -102,8 +111,14 @@ Routes:
                 descriptorKey: service
                 descriptorValue: api
           - actions:
+            - genericKey:
+                descriptorKey: kgateway_local_descriptor
+                descriptorValue: "1"
             - remoteAddress: {}
           - actions:
+            - genericKey:
+                descriptorKey: kgateway_local_descriptor
+                descriptorValue: "2"
             - requestHeaders:
                 descriptorKey: path
                 headerName: :path

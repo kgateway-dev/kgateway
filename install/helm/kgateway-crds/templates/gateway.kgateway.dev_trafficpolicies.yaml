@@ -2061,6 +2061,7 @@ spec:
                                     && !has(self.generic) && !has(self.header)) ||
                                     (self.type == 'Path' && !has(self.generic) &&
                                     !has(self.header)))
+                              maxItems: 8
                               minItems: 1
                               type: array
                             tokenBucket:
@@ -2104,6 +2105,7 @@ spec:
                           - entries
                           - tokenBucket
                           type: object
+                        maxItems: 16
                         minItems: 1
                         type: array
                       maxDynamicDescriptors:
@@ -2217,8 +2219,10 @@ spec:
                     - message: shareAcrossGateway requires tokenBucket to be set
                       rule: '!has(self.shareAcrossGateway) || !self.shareAcrossGateway
                         || has(self.tokenBucket)'
-                    - message: descriptors require tokenBucket to be set
-                      rule: '!has(self.descriptors) || has(self.tokenBucket)'
+                    - message: descriptors, alwaysConsumeDefaultTokenBucket, and maxDynamicDescriptors
+                        require tokenBucket to be set
+                      rule: has(self.tokenBucket) || (!has(self.descriptors) && !has(self.alwaysConsumeDefaultTokenBucket)
+                        && !has(self.maxDynamicDescriptors))
                 type: object
               rbac:
                 description: |-
