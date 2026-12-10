@@ -119,13 +119,13 @@ func buildGRPCPathMatch(method *gwv1.GRPCMethodMatch) (string, gwv1.PathMatchTyp
 		pathType = gwv1.PathMatchRegularExpression
 		switch {
 		case method.Service != nil && method.Method != nil:
-			path = fmt.Sprintf("/%s/%s", string(*method.Service), string(*method.Method))
+			path = fmt.Sprintf("/(?:%s)/(?:%s)", string(*method.Service), string(*method.Method))
 		case method.Service != nil:
 			// Match any valid method name within the service
-			path = fmt.Sprintf("/%s/.+", string(*method.Service))
+			path = fmt.Sprintf("/(?:%s)/.+", string(*method.Service))
 		case method.Method != nil:
 			// Match any valid service name before the method
-			path = "/.+/" + string(*method.Method)
+			path = fmt.Sprintf("/.+/(?:%s)", string(*method.Method))
 		}
 	default: // gwv1.GRPCMethodMatchExact
 		switch {
