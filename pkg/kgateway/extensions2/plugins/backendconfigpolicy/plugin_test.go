@@ -10,6 +10,7 @@ import (
 	envoyendpointv3 "github.com/envoyproxy/go-control-plane/envoy/config/endpoint/v3"
 	envoycommondnsv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/clusters/common/dns/v3"
 	envoydnsv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/clusters/dns/v3"
+	envoydfpclusterv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/clusters/dynamic_forward_proxy/v3"
 	preserve_case_v3 "github.com/envoyproxy/go-control-plane/envoy/extensions/http/header_formatters/preserve_case/v3"
 	envoyproxyprotocolv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/proxy_protocol/v3"
 	envoyrawbufferv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/raw_buffer/v3"
@@ -639,6 +640,59 @@ func TestBackendConfigPolicyDnsClusterConfig(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, envoycommondnsv3.DnsLookupFamily_V6_ONLY, dnsCluster.GetDnsLookupFamily(),
 			"the cluster-wide default should survive a policy that only sets other DNS fields")
+	})
+
+	// A dynamic forward proxy resolves each host in a sub-cluster, so the DNS
+	// fields land in the sub-cluster DNS config rather than being dropped.
+	t.Run("applies to the sub-clusters of a dynamic forward proxy cluster", func(t *testing.T) {
+		policyIR, errs := translate(nil, nil, &kgateway.BackendConfigPolicy{
+			Spec: kgateway.BackendConfigPolicySpec{
+				DNS: &kgateway.DNS{
+					RefreshRate:  &metav1.Duration{Duration: time.Minute},
+					Jitter:       &metav1.Duration{Duration: time.Second},
+					RespectTTL:   new(true),
+					LookupFamily: new(kgateway.DnsLookupFamilyIPv4Only),
+				},
+			},
+		})
+		require.Empty(t, errs)
+
+		cluster := &envoyclusterv3.Cluster{
+			ClusterDiscoveryType: &envoyclusterv3.Cluster_ClusterType{
+				ClusterType: &envoyclusterv3.Cluster_CustomClusterType{
+					Name: utils.DynamicForwardProxyClusterExtensionName,
+					TypedConfig: mustMessageToAny(t, &envoydfpclusterv3.ClusterConfig{
+						ClusterImplementationSpecifier: &envoydfpclusterv3.ClusterConfig_SubClustersConfig{
+							SubClustersConfig: &envoydfpclusterv3.SubClustersConfig{
+								LbPolicy: envoyclusterv3.Cluster_LEAST_REQUEST,
+								DnsClusterConfig: &envoydnsv3.DnsCluster{
+									DnsLookupFamily: envoycommondnsv3.DnsLookupFamily_V4_PREFERRED,
+								},
+							},
+						},
+					}),
+				},
+			},
+		}
+
+		processBackend(context.Background(), policyIR, ir.BackendObjectIR{}, cluster)
+
+		var dfpCluster envoydfpclusterv3.ClusterConfig
+		require.NoError(t, cluster.GetClusterType().GetTypedConfig().UnmarshalTo(&dfpCluster))
+		want := &envoydfpclusterv3.ClusterConfig{
+			ClusterImplementationSpecifier: &envoydfpclusterv3.ClusterConfig_SubClustersConfig{
+				SubClustersConfig: &envoydfpclusterv3.SubClustersConfig{
+					LbPolicy: envoyclusterv3.Cluster_LEAST_REQUEST,
+					DnsClusterConfig: &envoydnsv3.DnsCluster{
+						DnsRefreshRate:  durationpb.New(time.Minute),
+						DnsJitter:       durationpb.New(time.Second),
+						RespectDnsTtl:   true,
+						DnsLookupFamily: envoycommondnsv3.DnsLookupFamily_V4_ONLY,
+					},
+				},
+			},
+		}
+		assert.True(t, proto.Equal(want, &dfpCluster), "got %v", &dfpCluster)
 	})
 
 	t.Run("every API lookupFamily maps to an envoy family", func(t *testing.T) {

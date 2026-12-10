@@ -11,6 +11,7 @@ import (
 	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	envoycommondnsv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/clusters/common/dns/v3"
 	envoydnsv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/clusters/dns/v3"
+	envoydfpclusterv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/clusters/dynamic_forward_proxy/v3"
 	sockets_raw_buffer "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/raw_buffer/v3"
 	envoytlsv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/tls/v3"
 	envoy_upstreams_v3 "github.com/envoyproxy/go-control-plane/envoy/extensions/upstreams/http/v3"
@@ -113,6 +114,50 @@ func TestBackendTranslatorAppliesDnsLookupFamilyToDnsCluster(t *testing.T) {
 	err = clusterType.GetTypedConfig().UnmarshalTo(&dnsCluster)
 	require.NoError(t, err)
 	assert.Equal(t, envoycommondnsv3.DnsLookupFamily_V4_ONLY, dnsCluster.GetDnsLookupFamily())
+}
+
+// A dynamic forward proxy resolves each host in a sub-cluster, so the
+// cluster-wide lookup family must reach the sub-cluster DNS config.
+func TestBackendTranslatorAppliesDnsLookupFamilyToDynamicForwardProxyCluster(t *testing.T) {
+	backend := newTestBackend(ir.ObjectSource{
+		Group:     "group",
+		Kind:      "kind",
+		Name:      "name",
+		Namespace: "namespace",
+	}, 0)
+
+	var bt irtranslator.BackendTranslator
+	bt.CommonCols = &collections.CommonCollections{
+		Settings: apisettings.Settings{
+			DnsLookupFamily: apisettings.DnsLookupFamilyV4Only,
+		},
+	}
+	bt.ContributedBackends = map[schema.GroupKind]ir.BackendInit{
+		{Group: "group", Kind: "kind"}: {
+			InitEnvoyBackend: func(ctx context.Context, in ir.BackendObjectIR, out *envoyclusterv3.Cluster) *ir.EndpointsForBackend {
+				out.ClusterDiscoveryType = &envoyclusterv3.Cluster_ClusterType{
+					ClusterType: &envoyclusterv3.Cluster_CustomClusterType{
+						Name: utils.DynamicForwardProxyClusterExtensionName,
+						TypedConfig: utils.MustMessageToAny(&envoydfpclusterv3.ClusterConfig{
+							ClusterImplementationSpecifier: &envoydfpclusterv3.ClusterConfig_SubClustersConfig{
+								SubClustersConfig: &envoydfpclusterv3.SubClustersConfig{},
+							},
+						}),
+					},
+				}
+				return nil
+			},
+		},
+	}
+	bt.ContributedPolicies = map[schema.GroupKind]sdk.PolicyPlugin{}
+
+	cluster, err := translateBackendBase(t, &bt, backend)
+	require.NoError(t, err)
+
+	var dfpCluster envoydfpclusterv3.ClusterConfig
+	require.NoError(t, cluster.GetClusterType().GetTypedConfig().UnmarshalTo(&dfpCluster))
+	assert.Equal(t, envoycommondnsv3.DnsLookupFamily_V4_ONLY,
+		dfpCluster.GetSubClustersConfig().GetDnsClusterConfig().GetDnsLookupFamily())
 }
 
 // TestBackendTranslatorHandlesBackendIRErrors validates that when the Backend IR itself

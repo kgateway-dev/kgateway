@@ -41,7 +41,6 @@ import (
 
 const (
 	clusterConnectionTimeout = time.Second * 5
-	dnsClusterExtensionName  = "envoy.clusters.dns"
 )
 
 type BackendTranslator struct {
@@ -738,7 +737,7 @@ var inlineCLAClusterTypes = sets.New(
 func clusterSupportsInlineCLA(cluster *envoyclusterv3.Cluster) bool {
 	switch cdt := cluster.GetClusterDiscoveryType().(type) {
 	case *envoyclusterv3.Cluster_ClusterType:
-		return cdt.ClusterType.GetName() == dnsClusterExtensionName
+		return cdt.ClusterType.GetName() == utils.DnsClusterExtensionName
 	case *envoyclusterv3.Cluster_Type:
 		return inlineCLAClusterTypes.Has(cdt.Type)
 	default:
@@ -765,9 +764,12 @@ var h2Options = func() *anypb.Any {
 	return a
 }()
 
-// processDnsLookupFamily modifies clusters that use DNS-based discovery in the following way:
+// processDnsLookupFamily sets the DNS lookup family of every cluster that
+// resolves hostnames through DNS, including the sub-clusters of a dynamic
+// forward proxy cluster:
 // 1. explicitly default to 'V4_PREFERRED' (as opposed to the envoy default of effectively V6_PREFERRED)
 // 2. override to value defined in kgateway global setting if present
+// A BackendConfigPolicy applied later can override it per backend.
 func processDnsLookupFamily(out *envoyclusterv3.Cluster, cc *collections.CommonCollections) {
 	lookupFamily := envoyclusterv3.Cluster_V4_PREFERRED
 	if cc != nil {
@@ -785,26 +787,11 @@ func processDnsLookupFamily(out *envoyclusterv3.Cluster, cc *collections.CommonC
 		}
 	}
 
-	switch cdt := out.GetClusterDiscoveryType().(type) {
-	case *envoyclusterv3.Cluster_ClusterType:
-		if cdt.ClusterType.GetName() != dnsClusterExtensionName || cdt.ClusterType.GetTypedConfig() == nil {
-			return
-		}
-		dnsCluster := &envoydnsv3.DnsCluster{}
-		err := cdt.ClusterType.GetTypedConfig().UnmarshalTo(dnsCluster)
-		if err != nil {
-			logger.Error("failed to unpack dns cluster config", "cluster", out.GetName(), "error", err)
-			return
-		}
+	err := utils.UpdateDnsClusterConfig(out, func(dnsCluster *envoydnsv3.DnsCluster) {
 		dnsCluster.DnsLookupFamily = toExtensionDnsLookupFamily(lookupFamily)
-		typedConfig, err := utils.MessageToAny(dnsCluster)
-		if err != nil {
-			logger.Error("failed to pack dns cluster config", "cluster", out.GetName(), "error", err)
-			return
-		}
-		cdt.ClusterType.TypedConfig = typedConfig
-	default:
-		return
+	})
+	if err != nil {
+		logger.Error("failed to set dns lookup family", "cluster", out.GetName(), "error", err)
 	}
 }
 

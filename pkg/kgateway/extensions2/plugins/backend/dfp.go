@@ -92,7 +92,7 @@ func processDynamicForwardProxy(ir *DfpIr, out *envoyclusterv3.Cluster) {
 	out.LbPolicy = envoyclusterv3.Cluster_CLUSTER_PROVIDED
 	out.ClusterDiscoveryType = &envoyclusterv3.Cluster_ClusterType{
 		ClusterType: &envoyclusterv3.Cluster_CustomClusterType{
-			Name:        "envoy.clusters.dynamic_forward_proxy",
+			Name:        utils.DynamicForwardProxyClusterExtensionName,
 			TypedConfig: ir.clusterTypeConfig,
 		},
 	}
