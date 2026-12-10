@@ -417,7 +417,9 @@ func copyOTelSettings(cfg *envoy_open_telemetry.OpenTelemetryAccessLogConfig, ot
 		return err
 	}
 
-	cfg.CommonConfig = config
+	// Envoy 1.37 replaces CommonConfig with the log_name and grpc_service fields. This branch ships Envoy 1.36,
+	// which only reads CommonConfig.
+	cfg.CommonConfig = config //nolint:staticcheck // deprecated in go-control-plane 1.37, required by Envoy 1.36
 	if otelService.Body != nil {
 		cfg.Body = &otelv1.AnyValue{
 			Value: &otelv1.AnyValue_StringValue{
