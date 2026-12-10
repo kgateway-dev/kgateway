@@ -12,6 +12,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
@@ -35,7 +36,10 @@ var logger = logging.New("translator/listener")
 
 const (
 	TcpTlsListenerNoBackendsMessage = "TCP/TLS listener has no valid backends or routes"
-	ResourceNotFoundMessageTemplate = "%s %s/%s not found."
+	// TcpTlsListenerSNIDomainsOwnedMessage is reported on a TLS listener of a port without
+	// TCP or TLS filter chains, when the listener has valid routes that SNI resolution dropped.
+	TcpTlsListenerSNIDomainsOwnedMessage = "TLS listener has no programmed routes: the SNI domains of its routes belong to more specific listeners of the port"
+	ResourceNotFoundMessageTemplate      = "%s %s/%s not found."
 )
 
 type ListenerTranslatorConfig struct {
@@ -126,15 +130,24 @@ func (ml *MergedListeners) AppendListener(
 	return nil
 }
 
-// newMergedListener returns a MergedListener for listener on port, without filter chains.
-func (ml *MergedListeners) newMergedListener(listener ir.Listener, port gwv1.PortNumber) *MergedListener {
-	return &MergedListener{
+// mergedListenerForPort returns the MergedListener of the listener's port, and creates it, without filter
+// chains, if the port has none yet.
+func (ml *MergedListeners) mergedListenerForPort(listener ir.Listener) *MergedListener {
+	port := getListenerPortNumber(listener)
+	for _, lis := range ml.Listeners {
+		if lis.port == port {
+			return lis
+		}
+	}
+	merged := &MergedListener{
 		name:     GenerateListenerName(listener),
 		port:     port,
 		listener: listener,
 		gateway:  ml.parentGw,
 		settings: ml.settings,
 	}
+	ml.Listeners = append(ml.Listeners, merged)
+	return merged
 }
 
 func getListenerPortNumber(listener ir.Listener) gwv1.PortNumber {
@@ -153,27 +166,12 @@ func (ml *MergedListeners) appendHttpListener(
 		attachedPolicies:    listener.AttachedPolicies,
 		listenerReporter:    reporter,
 	}
-	fc := &httpFilterChain{
-		parents: []httpFilterChainParent{parent},
+	merged := ml.mergedListenerForPort(listener)
+	if merged.httpFilterChain != nil {
+		merged.httpFilterChain.parents = append(merged.httpFilterChain.parents, parent)
+	} else {
+		merged.httpFilterChain = &httpFilterChain{parents: []httpFilterChainParent{parent}}
 	}
-
-	finalPort := getListenerPortNumber(listener)
-	for _, lis := range ml.Listeners {
-		if lis.port != finalPort {
-			continue
-		}
-		if lis.httpFilterChain != nil {
-			lis.httpFilterChain.parents = append(lis.httpFilterChain.parents, parent)
-		} else {
-			lis.httpFilterChain = fc
-		}
-		return
-	}
-
-	// create a new filter chain for the listener
-	merged := ml.newMergedListener(listener, finalPort)
-	merged.httpFilterChain = fc
-	ml.Listeners = append(ml.Listeners, merged)
 }
 
 func (ml *MergedListeners) appendHttpsListener(
@@ -196,19 +194,9 @@ func (ml *MergedListeners) appendHttpsListener(
 		attachedPolicies:    listener.AttachedPolicies,
 	}
 
-	// Perform the port transformation away from privileged ports only once to use
-	// during both lookup and when appending the listener.
-	finalPort := getListenerPortNumber(listener)
-	for _, lis := range ml.Listeners {
-		if lis.port == finalPort {
-			lis.httpsFilterChains = append(lis.httpsFilterChains, mfc)
-			return
-		}
-	}
-
-	merged := ml.newMergedListener(listener, finalPort)
-	merged.httpsFilterChains = []httpsFilterChain{mfc}
-	ml.Listeners = append(ml.Listeners, merged)
+	merged := ml.mergedListenerForPort(listener)
+	merged.httpsFilterChains = append(merged.httpsFilterChains, mfc)
+	merged.sniListeners = append(merged.sniListeners, sniListener{name: mfc.gatewayListenerName, listener: listener})
 }
 
 func (ml *MergedListeners) AppendTcpListener(
@@ -227,18 +215,8 @@ func (ml *MergedListeners) AppendTcpListener(
 		listenerReporter: reporter,
 	}
 
-	finalPort := getListenerPortNumber(listener)
-	for _, lis := range ml.Listeners {
-		if lis.port == finalPort {
-			lis.TcpFilterChains = append(lis.TcpFilterChains, fc)
-			return
-		}
-	}
-
-	// create a new filter chain for the listener
-	merged := ml.newMergedListener(listener, finalPort)
-	merged.TcpFilterChains = []tcpFilterChain{fc}
-	ml.Listeners = append(ml.Listeners, merged)
+	merged := ml.mergedListenerForPort(listener)
+	merged.TcpFilterChains = append(merged.TcpFilterChains, fc)
 }
 
 func (ml *MergedListeners) AppendTlsListener(
@@ -269,23 +247,30 @@ func (ml *MergedListeners) AppendTlsListener(
 	if len(routeInfos) == 0 {
 		appendFilterChain(nil, listenerSNIDomains(listener))
 	} else {
-		for _, routeInfo := range routeInfos {
-			appendFilterChain([]*query.RouteInfo{routeInfo}, tlsRouteSNIDomains(listener, routeInfo))
+		// The same route can be attached through more than one parentRef. It
+		// gets one filter chain, which holds all its attachments so that each
+		// parentRef is reported. The SNI domains of the filter chains of the
+		// port are resolved by resolvePortSNIDomains, once they are translated.
+		var order []routeKey
+		attachments := make(map[routeKey][]*query.RouteInfo, len(routeInfos))
+		for _, ri := range routeInfos {
+			key := keyOfRoute(ri)
+			if _, ok := attachments[key]; !ok {
+				order = append(order, key)
+			}
+			attachments[key] = append(attachments[key], ri)
+		}
+		for _, key := range order {
+			appendFilterChain(attachments[key], tlsRouteSNIDomains(listener, attachments[key][0]))
 		}
 	}
 
-	finalPort := getListenerPortNumber(listener)
-	for _, lis := range ml.Listeners {
-		if lis.port == finalPort {
-			lis.TcpFilterChains = append(lis.TcpFilterChains, filterChains...)
-			return
-		}
-	}
-
-	// create a new filter chain for the listener
-	merged := ml.newMergedListener(listener, finalPort)
-	merged.TcpFilterChains = filterChains
-	ml.Listeners = append(ml.Listeners, merged)
+	merged := ml.mergedListenerForPort(listener)
+	merged.TcpFilterChains = append(merged.TcpFilterChains, filterChains...)
+	merged.sniListeners = append(merged.sniListeners, sniListener{
+		name:     query.GenerateRouteKey(listener.Parent, string(listener.Name)),
+		listener: listener,
+	})
 }
 
 func listenerSNIDomains(listener ir.Listener) []string {
@@ -299,12 +284,325 @@ func tlsRouteSNIDomains(listener ir.Listener, routeInfo *query.RouteInfo) []stri
 	if routeInfo != nil {
 		if _, ok := routeInfo.Object.(*ir.TlsRouteIR); ok {
 			if hostnames := routeInfo.Hostnames(); len(hostnames) > 0 {
-				return slices.Clone(hostnames)
+				// A route can list a hostname twice, and Envoy rejects a listener with a
+				// filter chain that matches a server name twice.
+				domains := make([]string, 0, len(hostnames))
+				for _, hostname := range hostnames {
+					if !slices.Contains(domains, hostname) {
+						domains = append(domains, hostname)
+					}
+				}
+				return domains
 			}
 		}
 	}
 
 	return listenerSNIDomains(listener)
+}
+
+type ownedSNIDomains struct {
+	// sniDomains are the SNI domains the filter chain owns; nil matches any SNI.
+	sniDomains []string
+	// ok is false when the filter chain owns no SNI domain, so it is dropped.
+	ok bool
+	// lost are the SNI domains of the filter chain that are owned by another
+	// listener of the port or by another route of the same listener.
+	lost []lostSNIDomain
+}
+
+type lostSNIDomain struct {
+	// domain is the lost SNI domain; "" matches any SNI.
+	domain string
+	// listener, when set, is the more specific listener of the port that owns
+	// the domain. Otherwise, winner is the index of the filter chain that owns it.
+	listener string
+	winner   int
+}
+
+// sniConflictMessage describes the SNI domains a route lost and who owns them.
+func sniConflictMessage(owned ownedSNIDomains, routes []*query.RouteInfo) string {
+	lost := make([]string, 0, len(owned.lost))
+	for _, l := range owned.lost {
+		domain := l.domain
+		if domain == "" {
+			domain = "any SNI"
+		}
+		if l.listener != "" {
+			lost = append(lost, fmt.Sprintf("%s (owned by listener %s)", domain, l.listener))
+			continue
+		}
+		w := routes[l.winner].Object
+		lost = append(lost, fmt.Sprintf("%s (owned by %s %s/%s)", domain, w.GetGroupKind().Kind, w.GetNamespace(), w.GetName()))
+	}
+	if owned.ok {
+		return fmt.Sprintf("Programmed for SNI domains [%s]; not programmed for SNI domains owned by other routes: %s",
+			strings.Join(owned.sniDomains, ", "), strings.Join(lost, ", "))
+	}
+	return "Not programmed, all SNI domains are owned by other routes: " + strings.Join(lost, ", ")
+}
+
+// translatedTcpChain is a TCP filter chain of the port that translated, with the
+// SNI domains it owns once resolvePortSNIDomains has resolved them.
+type translatedTcpChain struct {
+	source      tcpFilterChain
+	filterChain ir.TcpIR
+	owned       ownedSNIDomains
+}
+
+// programmed returns the filter chain with the SNI domains it owns, and false
+// when it owns none, so it is not programmed.
+func (c translatedTcpChain) programmed() (ir.TcpIR, bool) {
+	fc := c.filterChain
+	fc.Matcher.SniDomains = c.owned.sniDomains
+	return fc, c.owned.ok
+}
+
+// resolvePortSNIDomains assigns each SNI domain of the translated TCP filter
+// chains of a port to a single filter chain, and sets the domains each one owns.
+// The HTTPS and TLS listeners of a port share one Envoy listener, which Envoy
+// rejects when two of its filter chains share an SNI domain.
+//
+// An SNI domain belongs to the listener of the port with the most specific
+// hostname that covers it (portHostnames.owner), as under listener isolation. A filter
+// chain of a less specific listener loses it, whether or not that listener
+// can serve it; rejectFilterChains then makes sure it is not served by
+// a less specific filter chain. Since the hostnames of the listeners of a
+// port are unique, and nest whenever they overlap, the filter chains left
+// competing for a domain are all on the listener that owns it. Among them,
+// the domain goes to the oldest route, then by namespace/name.
+//
+// A domain that the same route wins on the listener that owns it is not a
+// conflict, as the route serves it there. The routes that lost other domains
+// are returned as conflicts, one per parentRef.
+func resolvePortSNIDomains(translated []translatedTcpChain, hostnames *portHostnames) []conflictedRoute {
+	type candidate struct {
+		idx int
+	}
+	routes := make([]*query.RouteInfo, len(translated))
+	for i, c := range translated {
+		routes[i] = c.source.parents.programmedRoute()
+	}
+	precedes := func(a, b candidate) bool {
+		aObj, bObj := routes[a.idx].Object.GetSourceObject(), routes[b.idx].Object.GetSourceObject()
+		if c := aObj.GetCreationTimestamp().Compare(bObj.GetCreationTimestamp().Time); c != 0 {
+			return c < 0
+		}
+		return types.NamespacedName{Namespace: aObj.GetNamespace(), Name: aObj.GetName()}.String() <
+			types.NamespacedName{Namespace: bObj.GetNamespace(), Name: bObj.GetName()}.String()
+	}
+
+	// sniDomain is a domain of a filter chain, with the listener that owns it
+	// when that is not the filter chain's own listener.
+	type sniDomain struct {
+		domain string
+		owner  string
+	}
+	domainsOf := make([][]sniDomain, len(translated))
+	winners := map[string]candidate{}
+	for i, t := range translated {
+		c := t.source
+		domains := c.sniDomains
+		if len(domains) == 0 {
+			// A filter chain without SNI domains matches any SNI; track it
+			// under "". Only a listener without a hostname has one, and no
+			// other listener covers it.
+			domains = []string{""}
+		}
+		for _, domain := range domains {
+			if owner := hostnames.owner(domain); domain != "" && owner != nil && owner.name != c.parents.gatewayListenerName {
+				domainsOf[i] = append(domainsOf[i], sniDomain{domain: domain, owner: owner.name})
+				continue
+			}
+			domainsOf[i] = append(domainsOf[i], sniDomain{domain: domain})
+			cand := candidate{idx: i}
+			if w, ok := winners[domain]; !ok || precedes(cand, w) {
+				winners[domain] = cand
+			}
+		}
+	}
+
+	var conflicts []conflictedRoute
+	for i := range translated {
+		out := &translated[i].owned
+		for _, d := range domainsOf[i] {
+			w, won := winners[d.domain]
+			switch {
+			case d.owner != "":
+				// Only chains of the owning listener compete for the domain,
+				// so its winner, if any, is there.
+				if !won || keyOfRoute(routes[w.idx]) != keyOfRoute(routes[i]) {
+					out.lost = append(out.lost, lostSNIDomain{domain: d.domain, listener: d.owner})
+				}
+			case w.idx != i:
+				out.lost = append(out.lost, lostSNIDomain{domain: d.domain, winner: w.idx})
+			default:
+				out.ok = true
+				if d.domain != "" {
+					out.sniDomains = append(out.sniDomains, d.domain)
+				}
+			}
+		}
+		if len(out.lost) == 0 {
+			continue
+		}
+		message := sniConflictMessage(*out, routes)
+		programmed := keyOfRoute(routes[i])
+		for _, ri := range translated[i].source.parents.routesWithHosts {
+			// The other routes of the filter chain were rejected during
+			// translation in favor of its programmed route.
+			if keyOfRoute(ri) == programmed {
+				conflicts = append(conflicts, conflictedRoute{routeInfo: ri, message: message})
+			}
+		}
+	}
+	return conflicts
+}
+
+// sniListener is an HTTPS or TLS Gateway listener of a port. Its hostname selects
+// its filter chains by SNI.
+type sniListener struct {
+	// name is the listener's key, as in query.GenerateRouteKey.
+	name     string
+	listener ir.Listener
+}
+
+func (l sniListener) hostname() string {
+	return string(ptr.Deref(l.listener.Hostname, ""))
+}
+
+// portHostnames indexes the HTTPS and TLS Gateway listeners of a port by
+// hostname, to answer which listener a hostname belongs to under listener
+// isolation: the one with the most specific hostname that covers it. Lookups
+// walk the hostname's less specific forms (lessSpecificHostname), so they cost
+// its number of labels, not the number of listeners of the port.
+type portHostnames struct {
+	// byHostname has the listener of each listener hostname; "" for the
+	// listener without one. The hostnames of the listeners of a port are unique.
+	byHostname map[string]*sniListener
+	// moreSpecific has, by listener name, the hostnames of the more specific
+	// listeners of the port within the listener's own hostname.
+	moreSpecific map[string][]string
+}
+
+func newPortHostnames(listeners []sniListener) *portHostnames {
+	p := &portHostnames{
+		byHostname:   make(map[string]*sniListener, len(listeners)),
+		moreSpecific: map[string][]string{},
+	}
+	for i := range listeners {
+		l := &listeners[i]
+		if _, ok := p.byHostname[l.hostname()]; !ok {
+			p.byHostname[l.hostname()] = l
+		}
+	}
+	for _, l := range listeners {
+		hostname := l.hostname()
+		for h, ok := lessSpecificHostname(hostname); ok; h, ok = lessSpecificHostname(h) {
+			if wider := p.byHostname[h]; wider != nil {
+				p.moreSpecific[wider.name] = append(p.moreSpecific[wider.name], hostname)
+			}
+		}
+	}
+	return p
+}
+
+// owner returns the listener the hostname belongs to: the one with the most
+// specific hostname that covers it, or nil if none does.
+func (p *portHostnames) owner(hostname string) *sniListener {
+	for h, ok := hostname, true; ok; h, ok = lessSpecificHostname(h) {
+		if l := p.byHostname[h]; l != nil {
+			return l
+		}
+	}
+	return nil
+}
+
+// ownedByMoreSpecificListener reports whether the hostname belongs to a
+// listener of the port that is more specific than the given one.
+func (p *portHostnames) ownedByMoreSpecificListener(listener ir.Listener, hostname string) bool {
+	owner := p.owner(hostname)
+	return owner != nil && listenerHostnamePrecedes(listener.Hostname, owner.listener.Hostname)
+}
+
+// lessSpecificHostname returns the next less specific hostname that covers the
+// given one: a.example.com, *.example.com, *.com, then "" for any hostname. It
+// returns false for "", which nothing covers.
+func lessSpecificHostname(hostname string) (string, bool) {
+	if hostname == "" {
+		return "", false
+	}
+	_, parent, ok := strings.Cut(strings.TrimPrefix(hostname, "*."), ".")
+	if !ok {
+		return "", true
+	}
+	return "*." + parent, true
+}
+
+// routeKey identifies a route regardless of the parentRef it is attached through.
+type routeKey struct {
+	gk        schema.GroupKind
+	namespace string
+	name      string
+}
+
+func keyOfRoute(routeInfo *query.RouteInfo) routeKey {
+	return routeKey{gk: routeInfo.Object.GetGroupKind(), namespace: routeInfo.Object.GetNamespace(), name: routeInfo.Object.GetName()}
+}
+
+// programmedRoute returns the route the filter chain is translated from: the
+// oldest of its routes by CreationTimestamp. routesWithHosts must not be empty.
+func (p tcpFilterChainParent) programmedRoute() *query.RouteInfo {
+	return slices.MinFunc(p.routesWithHosts, func(a, b *query.RouteInfo) int {
+		return a.Object.GetSourceObject().GetCreationTimestamp().Compare(b.Object.GetSourceObject().GetCreationTimestamp().Time)
+	})
+}
+
+// sniServedByLessSpecificFilterChain reports whether Envoy would give the
+// connections for the SNI domain to one of the filter chains of the port,
+// matching sniDomains ("" for any SNI), because it matches a less specific
+// wildcard, or any SNI. It is false when a filter chain matches the very same
+// domain.
+func sniServedByLessSpecificFilterChain(sniDomain string, sniDomains map[string]struct{}) bool {
+	if _, ok := sniDomains[sniDomain]; ok {
+		return false
+	}
+	for h, ok := lessSpecificHostname(sniDomain); ok; h, ok = lessSpecificHostname(h) {
+		if _, ok := sniDomains[h]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// rejectFilterChains returns a filter chain that closes the connections for the
+// hostname of each listener of the port (listeners) that no filter chain
+// matches exactly while a less specific one would take them, with its
+// certificate, client certificate validation and routes. These are the
+// hostnames of
+//   - HTTPS listeners whose TLS config cannot be translated, for example
+//     because their certificate Secret or required client CA is missing;
+//   - TLS listeners without a route that translates;
+//   - TLS listeners whose TLSRoutes claim only part of the listener hostname.
+//
+// The rejecting filter chain's tcp_proxy points at the blackhole cluster, which
+// is never materialized. A hostname that no filter chain would serve needs
+// nothing: Envoy closes connections that match no filter chain.
+func rejectFilterChains(listeners []sniListener, sniDomains map[string]struct{}) []ir.TcpIR {
+	var filterChains []ir.TcpIR
+	for _, l := range listeners {
+		hostname := l.hostname()
+		if hostname == "" || !sniServedByLessSpecificFilterChain(hostname, sniDomains) {
+			continue
+		}
+		filterChains = append(filterChains, ir.TcpIR{
+			FilterChainCommon: ir.FilterChainCommon{
+				FilterChainName: l.name,
+				Matcher:         ir.FilterChainMatch{SniDomains: []string{hostname}},
+			},
+			BackendRefs: []ir.BackendRefIR{{ClusterName: wellknown.BlackholeClusterName}},
+		})
+	}
+	return filterChains
 }
 
 func (ml *MergedListeners) translateListeners(
@@ -327,9 +625,12 @@ type MergedListener struct {
 	httpFilterChain   *httpFilterChain
 	httpsFilterChains []httpsFilterChain
 	TcpFilterChains   []tcpFilterChain
-	listener          ir.Listener
-	gateway           ir.Gateway
-	settings          ListenerTranslatorConfig
+	// sniListeners are the HTTPS and TLS Gateway listeners of the port, whose
+	// hostnames select a filter chain by SNI.
+	sniListeners []sniListener
+	listener     ir.Listener
+	gateway      ir.Gateway
+	settings     ListenerTranslatorConfig
 }
 
 func (ml *MergedListener) TranslateListener(
@@ -349,14 +650,20 @@ func (ml *MergedListener) TranslateListener(
 		httpFilterChains = append(httpFilterChains, httpFilterChain)
 	}
 
+	// Which listener of the port each hostname belongs to.
+	hostnames := newPortHostnames(ml.sniListeners)
+	// The SNI domains that select the filter chains of the port; "" matches any SNI.
+	sniDomains := map[string]struct{}{}
+
 	// Translate HTTPS filter chains
-	for _, mfc := range ml.httpsFilterChains {
-		httpsFilterChain, err := mfc.translateHttpsFilterChain(
+	for i := range ml.httpsFilterChains {
+		httpsFilterChain, err := ml.httpsFilterChains[i].translateHttpsFilterChain(
 			kctx,
 			ctx,
 			queries,
 			reporter,
 			&ml.gateway,
+			hostnames,
 		)
 		if err != nil {
 			// Log and skip invalid HTTPS filter chains
@@ -365,19 +672,39 @@ func (ml *MergedListener) TranslateListener(
 		}
 
 		httpFilterChains = append(httpFilterChains, *httpsFilterChain)
+		sniDomains[string(ptr.Deref(ml.httpsFilterChains[i].sniDomain, ""))] = struct{}{}
 	}
 
-	// Translate TCP listeners (if any exist)
-	var matchedTcpListeners []ir.TcpIR
+	// Translate TCP listeners (if any exist). Every filter chain is translated, so that its
+	// routes and the TLS config of its listener are validated and reported, before the SNI
+	// domains of the port are resolved, which can drop it.
+	var translated []translatedTcpChain
 	for _, tfc := range ml.TcpFilterChains {
-		if tcpListener := tfc.translateTcpFilterChain(kctx, ctx, queries, ml.name, reporter, &ml.gateway); tcpListener != nil {
-			matchedTcpListeners = append(matchedTcpListeners, *tcpListener)
+		if fc := tfc.translateTcpFilterChain(kctx, ctx, queries, ml.name, reporter, &ml.gateway); fc != nil {
+			translated = append(translated, translatedTcpChain{source: tfc, filterChain: *fc})
+		}
+	}
+	for _, c := range resolvePortSNIDomains(translated, hostnames) {
+		rejectConflictingRoute(c.routeInfo, c.message, reporter)
+	}
+	var tcpFilterChains []ir.TcpIR
+	for _, c := range translated {
+		fc, ok := c.programmed()
+		if !ok {
+			continue
+		}
+		tcpFilterChains = append(tcpFilterChains, fc)
+		if len(fc.Matcher.SniDomains) == 0 {
+			sniDomains[""] = struct{}{}
+		}
+		for _, domain := range fc.Matcher.SniDomains {
+			sniDomains[domain] = struct{}{}
 		}
 	}
 
-	// Only report errors if ALL TCP filter chains failed (port is not programmed)
-	if len(ml.TcpFilterChains) > 0 && len(matchedTcpListeners) == 0 {
-		// All TCP filter chains failed - the port is not programmed
+	// The port is not programmed for its TCP and TLS listeners when none of their filter chains
+	// is: none translated, or SNI resolution dropped all of them.
+	if len(ml.TcpFilterChains) > 0 && len(tcpFilterChains) == 0 {
 		listenerCondition := reports.ListenerCondition{
 			Type:    gwv1.ListenerConditionProgrammed,
 			Status:  metav1.ConditionFalse,
@@ -388,7 +715,15 @@ func (ml *MergedListener) TranslateListener(
 		for _, tfc := range ml.TcpFilterChains {
 			tfc.listenerReporter.SetCondition(listenerCondition)
 		}
+		// A listener with a filter chain that translated has valid routes. With no filter chain
+		// left on the port, each of them lost its SNI domains to a more specific listener.
+		listenerCondition.Message = TcpTlsListenerSNIDomainsOwnedMessage
+		for _, c := range translated {
+			c.source.listenerReporter.SetCondition(listenerCondition)
+		}
 	}
+
+	tcpFilterChains = append(tcpFilterChains, rejectFilterChains(ml.sniListeners, sniDomains)...)
 
 	// Get bind address based on ListenerBindIpv6 setting
 	bindAddress := "0.0.0.0"
@@ -403,7 +738,7 @@ func (ml *MergedListener) TranslateListener(
 		BindPort:          uint32(ml.port),       //nolint:gosec // G115: Gateway listener port is int32, always positive, safe to convert to uint32
 		AttachedPolicies:  ir.AttachedPolicies{}, // TODO: find policies attached to listener and attach them <- this might not be possible due to listener merging. also a gw listener ~= envoy filter chain; and i don't believe we need policies there
 		HttpFilterChain:   httpFilterChains,
-		TcpFilterChain:    matchedTcpListeners,
+		TcpFilterChain:    tcpFilterChains,
 		PolicyAncestorRef: ml.listener.PolicyAncestorRef,
 	}
 }
@@ -416,6 +751,12 @@ type tcpFilterChain struct {
 	tls              *gwv1.ListenerTLSConfig
 	sniDomains       []string
 	listenerReporter reports.ListenerReporter
+}
+
+// conflictedRoute is the attachment of a route that lost SNI domains.
+type conflictedRoute struct {
+	routeInfo *query.RouteInfo
+	message   string
 }
 
 type tcpFilterChainParent struct {
@@ -442,16 +783,18 @@ func (tc *tcpFilterChain) translateTcpFilterChain(
 	// by CreationTimestamp wins; any others are rejected with Accepted=False.
 	//
 	// Note: after #13694, AppendTlsListener creates one filter chain per
-	// TLSRoute, so this path is only reached with len > 1 for TCPRoutes.
-	r := slices.MinFunc(parent.routesWithHosts, func(a, b *query.RouteInfo) int {
-		return a.Object.GetSourceObject().GetCreationTimestamp().Compare(b.Object.GetSourceObject().GetCreationTimestamp().Time)
-	})
+	// TLSRoute, so for TLSRoutes len > 1 only means the same route is attached
+	// through more than one parentRef.
+	r := parent.programmedRoute()
 	if len(parent.routesWithHosts) > 1 {
+		winner := keyOfRoute(r)
 		for _, other := range parent.routesWithHosts {
-			if other == r {
+			// The winning route can also be attached through another parentRef;
+			// it must not conflict with itself.
+			if keyOfRoute(other) == winner {
 				continue
 			}
-			rejectConflictingRoute(other, reporter)
+			rejectConflictingRoute(other, "", reporter)
 		}
 	}
 
@@ -522,9 +865,15 @@ func (tc *tcpFilterChain) translateTcpFilterChain(
 			tlsConfig.AlpnProtocols = []string{string(annotations.AllowEmptyAlpnProtocols)}
 		}
 
+		// On a TLS listener the filter chain must only serve the listener's hostname, as the
+		// Envoy listener is shared with the other listeners of the port. Empty for TCP listeners.
+		var matcher ir.FilterChainMatch
+		matcher.SniDomains = slices.Clone(tc.sniDomains)
+
 		return &ir.TcpIR{
 			FilterChainCommon: ir.FilterChainCommon{
 				FilterChainName: tcpHostName,
+				Matcher:         matcher,
 				TLS:             tlsConfig,
 			},
 			BackendRefs: backends,
@@ -611,13 +960,15 @@ func (tc *tcpFilterChain) translateTcpFilterChain(
 	}
 }
 
-// rejectConflictingRoute sets Accepted=False on the specific listener
-// attachment of a route that lost the oldest-wins selection.
-func rejectConflictingRoute(ri *query.RouteInfo, reporter reports.Reporter) {
+// rejectConflictingRoute sets Programmed=False on the specific listener
+// attachment of a route that lost to another route, or SNI domains to another
+// listener of the port.
+func rejectConflictingRoute(ri *query.RouteInfo, message string, reporter reports.Reporter) {
 	condition := reports.RouteCondition{
-		Type:   conditions.KgatewayConditionProgrammed,
-		Status: metav1.ConditionFalse,
-		Reason: gwv1.RouteConditionReason("Conflicted"),
+		Type:    conditions.KgatewayConditionProgrammed,
+		Status:  metav1.ConditionFalse,
+		Reason:  gwv1.RouteConditionReason("Conflicted"),
+		Message: message,
 	}
 	switch o := ri.Object.(type) {
 	case *ir.TcpRouteIR:
@@ -819,21 +1170,38 @@ func (hfc *httpsFilterChain) translateHttpsFilterChain(
 	queries query.GatewayQueries,
 	reporter reports.Reporter,
 	gateway *ir.Gateway,
+	hostnames *portHostnames,
 ) (*ir.HttpFilterChainIR, error) {
+	// SNI matching only selects the filter chain. The virtual host is selected by the
+	// authority of each request, and a client may reuse a connection for any authority
+	// that the certificate covers. So the filter chain does not serve the route hostnames
+	// that belong to a more specific listener of the port (hostnames), and answers 421
+	// Misdirected Request for those listeners' hostnames, which makes the client retry on
+	// a new connection.
+
 	// process routes first, so any route related errors are reported on the httproute.
 	routesByHost := map[string]routeutils.SortableRoutes{}
-	buildRoutesPerHost(
+	buildRoutesPerHostWithHostnamesFilter(
 		ctx,
 		routesByHost,
 		hfc.routesWithHosts,
 		reporter,
+		func(routeHostnames []string) []string {
+			owned := make([]string, 0, len(routeHostnames))
+			for _, hostname := range routeHostnames {
+				if !hostnames.ownedByMoreSpecificListener(hfc.listener, hostname) {
+					owned = append(owned, hostname)
+				}
+			}
+			return owned
+		},
 	)
 
 	var (
 		virtualHostNames = map[string]bool{}
 		virtualHosts     = []*ir.VirtualHost{}
 	)
-	for host, vhostRoutes := range routesByHost {
+	addVirtualHost := func(host string, vhostRoutes routeutils.SortableRoutes, misdirected bool) {
 		slices.SortStableFunc(vhostRoutes, func(a, b *routeutils.SortableRoute) int {
 			return a.CompareTo(b)
 		})
@@ -841,12 +1209,26 @@ func (hfc *httpsFilterChain) translateHttpsFilterChain(
 		if !virtualHostNames[vhostName] {
 			virtualHostNames[vhostName] = true
 			virtualHost := &ir.VirtualHost{
-				Name:     vhostName,
-				Hostname: host,
-				Rules:    vhostRoutes.ToRoutes(),
+				Name:               vhostName,
+				Hostname:           host,
+				Rules:              vhostRoutes.ToRoutes(),
+				MisdirectedRequest: misdirected,
 			}
 			virtualHosts = append(virtualHosts, virtualHost)
 		}
+	}
+	for host, vhostRoutes := range routesByHost {
+		addVirtualHost(host, vhostRoutes, false)
+	}
+	// The hostnames of the more specific listeners of the port within the chain's own hostname,
+	// whose connections SNI matching gives to another filter chain, or refuses. Without a
+	// virtual host of their own, a wildcard virtual host of the chain would match them.
+	//
+	// The chain does not answer 421 for authorities outside its own hostname that another
+	// listener serves, which the Gateway API Listener hostname rules ask for too: requests for
+	// them get 404.
+	for _, host := range hostnames.moreSpecific[hfc.gatewayListenerName] {
+		addVirtualHost(host, nil, true)
 	}
 
 	var matcher ir.FilterChainMatch
@@ -883,15 +1265,6 @@ func (hfc *httpsFilterChain) translateHttpsFilterChain(
 		AttachedPolicies: hfc.attachedPolicies,
 		Vhosts:           virtualHosts,
 	}, nil
-}
-
-func buildRoutesPerHost(
-	ctx context.Context,
-	routesByHost map[string]routeutils.SortableRoutes,
-	routes []*query.RouteInfo,
-	reporter reports.Reporter,
-) {
-	buildRoutesPerHostWithHostnamesFilter(ctx, routesByHost, routes, reporter, nil)
 }
 
 type routeHostnamesFilter func([]string) []string
