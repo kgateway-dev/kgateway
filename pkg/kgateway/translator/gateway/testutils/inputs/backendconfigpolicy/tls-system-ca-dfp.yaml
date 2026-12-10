@@ -1,0 +1,77 @@
+# A policy that validates against the system CAs with sni set pins the
+# certificate SAN to the sni on a Service backend, but not on a dynamic
+# forward proxy Backend, where Envoy checks the certificate against each
+# request's host instead.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: example-gateway
+spec:
+  gatewayClassName: kgateway
+  listeners:
+  - name: http
+    protocol: HTTP
+    port: 8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend-service
+spec:
+  ports:
+  - name: https
+    port: 443
+    targetPort: 8443
+    appProtocol: https
+  selector:
+    app: backend
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: Backend
+metadata:
+  name: dfp-backend
+spec:
+  type: DynamicForwardProxy
+  dynamicForwardProxy: {}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: example-route
+spec:
+  parentRefs:
+  - name: example-gateway
+  hostnames:
+  - example.com
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /service
+    backendRefs:
+    - name: backend-service
+      port: 443
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /dfp
+    backendRefs:
+    - name: dfp-backend
+      kind: Backend
+      group: gateway.kgateway.dev
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: system-ca
+spec:
+  targetRefs:
+  - name: backend-service
+    group: ""
+    kind: Service
+  - name: dfp-backend
+    group: gateway.kgateway.dev
+    kind: Backend
+  tls:
+    wellKnownCACertificates: System
+    sni: bootstrap.example.com
