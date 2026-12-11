@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	envoyroutev3 "github.com/envoyproxy/go-control-plane/envoy/config/route/v3"
 	envoymatchingv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/common/matching/v3"
 	bufferv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/buffer/v3"
 	envoy_ext_authz_v3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/ext_authz/v3"
@@ -564,7 +565,7 @@ func TestMergeDeepMergePreferParentOriginsPerProvider(t *testing.T) {
 
 func TestMergeHTTPUpgradeAndBufferConflictUsesHigherPriorityField(t *testing.T) {
 	p2Ref := &ir.AttachedPolicyRef{Name: "second-policy", Namespace: "default"}
-	httpUpgrade := &httpUpgradeIR{}
+	httpUpgrade := &httpUpgradeIR{configs: []*envoyroutev3.RouteAction_UpgradeConfig{{UpgradeType: "websocket"}}}
 	buffer := &bufferIR{perRoute: &bufferv3.BufferPerRoute{
 		Override: &bufferv3.BufferPerRoute_Buffer{Buffer: &bufferv3.Buffer{}},
 	}}
@@ -626,7 +627,7 @@ func TestMergeHTTPUpgradeAndBufferConflictUsesHigherPriorityField(t *testing.T) 
 
 func TestMergeHTTPUpgradeAllowsDisabledBuffer(t *testing.T) {
 	p2Ref := &ir.AttachedPolicyRef{Name: "second-policy", Namespace: "default"}
-	httpUpgrade := &httpUpgradeIR{}
+	httpUpgrade := &httpUpgradeIR{configs: []*envoyroutev3.RouteAction_UpgradeConfig{{UpgradeType: "websocket"}}}
 	disabledBuffer := &bufferIR{perRoute: &bufferv3.BufferPerRoute{
 		Override: &bufferv3.BufferPerRoute_Disabled{Disabled: true},
 	}}
@@ -669,6 +670,42 @@ func TestMergeHTTPUpgradeAllowsDisabledBuffer(t *testing.T) {
 
 			assert.Same(t, disabledBuffer, tt.p1.spec.buffer)
 			assert.Same(t, httpUpgrade, tt.p1.spec.httpUpgrade)
+		})
+	}
+}
+
+func TestMergeDisabledHTTPUpgradeKeepsBuffer(t *testing.T) {
+	p2Ref := &ir.AttachedPolicyRef{Name: "second-policy", Namespace: "default"}
+	disabledUpgrade := &httpUpgradeIR{configs: []*envoyroutev3.RouteAction_UpgradeConfig{{
+		UpgradeType: "websocket",
+		Enabled:     wrapperspb.Bool(false),
+	}}}
+	buffer := &bufferIR{perRoute: &bufferv3.BufferPerRoute{
+		Override: &bufferv3.BufferPerRoute_Buffer{Buffer: &bufferv3.Buffer{}},
+	}}
+
+	strategies := []policy.MergeStrategy{
+		policy.AugmentedShallowMerge,
+		policy.OverridableShallowMerge,
+	}
+	for _, strategy := range strategies {
+		t.Run(string(strategy)+" disabled upgrade over buffer", func(t *testing.T) {
+			p1 := &TrafficPolicy{spec: trafficPolicySpecIr{httpUpgrade: disabledUpgrade}}
+			p2 := &TrafficPolicy{spec: trafficPolicySpecIr{buffer: buffer}}
+
+			MergeTrafficPolicies(p1, p2, p2Ref, nil, policy.MergeOptions{Strategy: strategy}, ir.MergeOrigins{}, TrafficPolicyMergeOpts{})
+
+			assert.Same(t, buffer, p1.spec.buffer, "a disabled upgrade must not drop buffering")
+			assert.Same(t, disabledUpgrade, p1.spec.httpUpgrade)
+		})
+		t.Run(string(strategy)+" buffer over disabled upgrade", func(t *testing.T) {
+			p1 := &TrafficPolicy{spec: trafficPolicySpecIr{buffer: buffer}}
+			p2 := &TrafficPolicy{spec: trafficPolicySpecIr{httpUpgrade: disabledUpgrade}}
+
+			MergeTrafficPolicies(p1, p2, p2Ref, nil, policy.MergeOptions{Strategy: strategy}, ir.MergeOrigins{}, TrafficPolicyMergeOpts{})
+
+			assert.Same(t, buffer, p1.spec.buffer)
+			assert.Same(t, disabledUpgrade, p1.spec.httpUpgrade, "a disabled upgrade must survive next to buffering")
 		})
 	}
 }

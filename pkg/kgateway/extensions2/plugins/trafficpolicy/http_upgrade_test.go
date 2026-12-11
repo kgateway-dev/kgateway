@@ -6,6 +6,7 @@ import (
 	envoyroutev3 "github.com/envoyproxy/go-control-plane/envoy/config/route/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/types/known/wrapperspb"
 	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
@@ -83,6 +84,65 @@ func TestConstructHTTPUpgradeAllowsDisabledBuffer(t *testing.T) {
 	assert.NotNil(t, out.httpUpgrade)
 }
 
+func TestConstructHTTPUpgradeDisable(t *testing.T) {
+	out := &trafficPolicySpecIr{}
+
+	err := constructHTTPUpgrade(kgateway.TrafficPolicySpec{
+		HTTPUpgrade: []kgateway.ProtocolUpgradeConfig{
+			{Type: "websocket", Disable: &shared.PolicyDisable{}},
+			{Type: "CONNECT"},
+		},
+	}, out)
+
+	require.NoError(t, err)
+	require.Len(t, out.httpUpgrade.configs, 2)
+	assert.Equal(t, "websocket", out.httpUpgrade.configs[0].GetUpgradeType())
+	require.NotNil(t, out.httpUpgrade.configs[0].GetEnabled(), "disable must set enabled explicitly")
+	assert.False(t, out.httpUpgrade.configs[0].GetEnabled().GetValue())
+	assert.Nil(t, out.httpUpgrade.configs[1].GetEnabled(), "enabled must stay unset when disable is omitted")
+	assert.True(t, out.httpUpgrade.enablesAny())
+}
+
+func TestConstructHTTPUpgradeDisabledOnlyAllowsBuffer(t *testing.T) {
+	out := &trafficPolicySpecIr{}
+	err := constructHTTPUpgrade(kgateway.TrafficPolicySpec{
+		Buffer:      &kgateway.Buffer{MaxRequestSize: resource.NewQuantity(1024, resource.BinarySI)},
+		HTTPUpgrade: []kgateway.ProtocolUpgradeConfig{{Type: "websocket", Disable: &shared.PolicyDisable{}}},
+	}, out)
+
+	require.NoError(t, err)
+	require.NotNil(t, out.httpUpgrade)
+	assert.False(t, out.httpUpgrade.enablesAny())
+}
+
+func TestConstructHTTPUpgradeRejectsBufferWithAnyEnabledUpgrade(t *testing.T) {
+	out := &trafficPolicySpecIr{}
+	err := constructHTTPUpgrade(kgateway.TrafficPolicySpec{
+		Buffer: &kgateway.Buffer{MaxRequestSize: resource.NewQuantity(1024, resource.BinarySI)},
+		HTTPUpgrade: []kgateway.ProtocolUpgradeConfig{
+			{Type: "websocket", Disable: &shared.PolicyDisable{}},
+			{Type: "CONNECT"},
+		},
+	}, out)
+
+	require.EqualError(t, err, "buffer cannot be used together with httpUpgrade")
+	assert.Nil(t, out.httpUpgrade)
+}
+
+func TestApplyHTTPUpgradeDisableOverridesRouteUpgrade(t *testing.T) {
+	action := &envoyroutev3.RouteAction{
+		UpgradeConfigs: []*envoyroutev3.RouteAction_UpgradeConfig{{UpgradeType: "WebSocket"}},
+	}
+	upgrade := &httpUpgradeIR{configs: []*envoyroutev3.RouteAction_UpgradeConfig{
+		{UpgradeType: "websocket", Enabled: wrapperspb.Bool(false)},
+	}}
+
+	applyHTTPUpgrade(upgrade, action)
+
+	require.Len(t, action.GetUpgradeConfigs(), 1)
+	assert.False(t, action.GetUpgradeConfigs()[0].GetEnabled().GetValue())
+}
+
 func TestApplyHTTPUpgrade(t *testing.T) {
 	action := &envoyroutev3.RouteAction{
 		UpgradeConfigs: []*envoyroutev3.RouteAction_UpgradeConfig{
@@ -116,6 +176,11 @@ func TestHTTPUpgradeIREquals(t *testing.T) {
 	assert.True(t, base.Equals(equal))
 	assert.False(t, base.Equals(differentType))
 	assert.False(t, base.Equals(differentConnectConfig))
+	disabled := &httpUpgradeIR{configs: []*envoyroutev3.RouteAction_UpgradeConfig{{
+		UpgradeType: "CONNECT",
+		Enabled:     wrapperspb.Bool(false),
+	}}}
+	assert.False(t, base.Equals(disabled), "enabled must be part of equality")
 	assert.False(t, base.Equals((*httpUpgradeIR)(nil)))
 	assert.True(t, (*httpUpgradeIR)(nil).Equals((*httpUpgradeIR)(nil)))
 }

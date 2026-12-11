@@ -363,3 +363,53 @@ spec:
       stage: AuthN
       predicate: Before
       weight: 1
+---
+# TrafficPolicy httpUpgrade disable
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: http-upgrade-disable
+spec:
+  httpUpgrade:
+  - type: websocket
+    disable: {}
+  - type: CONNECT
+---
+# TrafficPolicy httpUpgrade disable with connect
+_err: connect cannot be set when disable is set
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: http-upgrade-disable-with-connect
+spec:
+  httpUpgrade:
+  - type: CONNECT
+    disable: {}
+    connect:
+      terminate: true
+---
+# TrafficPolicy buffer with only disabled httpUpgrades
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: buffer-with-disabled-http-upgrade
+spec:
+  buffer:
+    maxRequestSize: 1Ki
+  httpUpgrade:
+  - type: websocket
+    disable: {}
+---
+# TrafficPolicy buffer with an enabled httpUpgrade
+_err: buffer cannot be used together with an enabled httpUpgrade unless buffering is disabled
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: buffer-with-enabled-http-upgrade
+spec:
+  buffer:
+    maxRequestSize: 1Ki
+  httpUpgrade:
+  - type: websocket
+    disable: {}
+  - type: CONNECT
