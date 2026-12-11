@@ -69,6 +69,13 @@ spec:
                       allowing different listeners on the same port to enforce different mTLS trust boundaries.
                       When configured on a ListenerPolicy targeting a specific listener (via sectionName),
                       it overrides any Gateway-level mTLS configuration for that listener.
+                      When configured on a ListenerPolicy targeting the whole Gateway (no sectionName), it applies to
+                      every TLS-terminating listener of the Gateway, including those of attached ListenerSets, and it
+                      overrides the Gateway's spec.tls.frontend validation (default and perPort) for those listeners.
+                      A ListenerPolicy targeting a specific listener takes precedence over it, even when that policy's CA
+                      certificates cannot be fetched: if it requires client certificates the listener fails, otherwise the
+                      Gateway's spec.tls.frontend validation applies to the listener.
+                      CA certificate references without a namespace are resolved in the ListenerPolicy's namespace.
 
                       Security Note: Per-listener CA certificate validation can be bypassed in scenarios where
                       wildcard listeners (e.g., *.example.com) overlap with more specific hostnames on the same port,
@@ -81,7 +88,9 @@ spec:
                         description: |-
                           CACertificateRefs contains references to Kubernetes Secrets or ConfigMaps containing
                           CA certificates. Multiple references will be combined into a single trusted CA pool for the listener.
-                          The referenced Secrets/ConfigMaps must have a ca.crt key containing the PEM data
+                          The referenced Secrets/ConfigMaps must have a ca.crt key containing the PEM data.
+                          A reference without a namespace is resolved in the ListenerPolicy's namespace. A reference to another
+                          namespace requires a ReferenceGrant in that namespace that allows references from ListenerPolicy.
                         items:
                           description: |-
                             ObjectReference identifies an API object including its namespace.
@@ -386,6 +395,7 @@ spec:
                                                 description: Specifies the numerator.
                                                   Defaults to 0.
                                                 format: int32
+                                                maximum: 2147483647
                                                 minimum: 0
                                                 type: integer
                                             required:
@@ -762,6 +772,7 @@ spec:
                                                 description: Specifies the numerator.
                                                   Defaults to 0.
                                                 format: int32
+                                                maximum: 2147483647
                                                 minimum: 0
                                                 type: integer
                                             required:
@@ -850,6 +861,7 @@ spec:
                                           description: Specifies the numerator. Defaults
                                             to 0.
                                           format: int32
+                                          maximum: 2147483647
                                           minimum: 0
                                           type: integer
                                       required:
@@ -1026,6 +1038,7 @@ spec:
                                     properties:
                                       key:
                                         description: Header name.
+                                        minLength: 1
                                         type: string
                                       value:
                                         description: Header value.
@@ -1042,6 +1055,7 @@ spec:
                                     Maximum gRPC message size that is allowed to be received. If a message over this limit is received, the gRPC stream is terminated with the RESOURCE_EXHAUSTED error.
                                     Defaults to 0, which means unlimited.
                                   format: int32
+                                  maximum: 2147483647
                                   minimum: 1
                                   type: integer
                                 retryPolicy:
@@ -1053,6 +1067,7 @@ spec:
                                       description: Specifies the allowed number of
                                         retries. Defaults to 1.
                                       format: int32
+                                      maximum: 2147483647
                                       minimum: 1
                                       type: integer
                                     retryBackOff:
@@ -1062,14 +1077,16 @@ spec:
                                       properties:
                                         baseInterval:
                                           description: The base interval to be used
-                                            for the next back off computation. It
-                                            should be greater than zero and less than
-                                            or equal to max_interval.
+                                            for the next back off computation. Must
+                                            be at least 1ms and less than or equal
+                                            to max_interval.
                                           maxLength: 32
                                           type: string
                                           x-kubernetes-validations:
                                           - message: invalid duration value
                                             rule: matches(self, '^([0-9]{1,5}(h|m|s|ms)){1,4}$')
+                                          - message: must be at least 1ms
+                                            rule: duration(self) >= duration('1ms')
                                         maxInterval:
                                           description: Specifies the maximum interval
                                             between retries. This parameter is optional,
@@ -1159,7 +1176,9 @@ spec:
                                     cluster_name, node_name.
                                   type: boolean
                                 grpcService:
-                                  description: Send access logs to gRPC service
+                                  description: |-
+                                    Send access logs to gRPC service
+                                    Mutually exclusive with HttpService.
                                   properties:
                                     authority:
                                       description: |-
@@ -1269,6 +1288,7 @@ spec:
                                         properties:
                                           key:
                                             description: Header name.
+                                            minLength: 1
                                             type: string
                                           value:
                                             description: Header value.
@@ -1285,6 +1305,7 @@ spec:
                                         Maximum gRPC message size that is allowed to be received. If a message over this limit is received, the gRPC stream is terminated with the RESOURCE_EXHAUSTED error.
                                         Defaults to 0, which means unlimited.
                                       format: int32
+                                      maximum: 2147483647
                                       minimum: 1
                                       type: integer
                                     retryPolicy:
@@ -1296,6 +1317,7 @@ spec:
                                           description: Specifies the allowed number
                                             of retries. Defaults to 1.
                                           format: int32
+                                          maximum: 2147483647
                                           minimum: 1
                                           type: integer
                                         retryBackOff:
@@ -1306,13 +1328,15 @@ spec:
                                             baseInterval:
                                               description: The base interval to be
                                                 used for the next back off computation.
-                                                It should be greater than zero and
-                                                less than or equal to max_interval.
+                                                Must be at least 1ms and less than
+                                                or equal to max_interval.
                                               maxLength: 32
                                               type: string
                                               x-kubernetes-validations:
                                               - message: invalid duration value
                                                 rule: matches(self, '^([0-9]{1,5}(h|m|s|ms)){1,4}$')
+                                              - message: must be at least 1ms
+                                                rule: duration(self) >= duration('1ms')
                                             maxInterval:
                                               description: Specifies the maximum interval
                                                 between retries. This parameter is
@@ -1339,6 +1363,148 @@ spec:
                                     timeout:
                                       description: The timeout for the gRPC request.
                                         This is the timeout for a specific request
+                                      maxLength: 32
+                                      type: string
+                                      x-kubernetes-validations:
+                                      - message: invalid duration value
+                                        rule: matches(self, '^([0-9]{1,5}(h|m|s|ms)){1,4}$')
+                                  required:
+                                  - backendRef
+                                  - logName
+                                  type: object
+                                httpService:
+                                  description: |-
+                                    Send access logs to HTTP service
+                                    Mutually exclusive with GrpcService.
+                                  properties:
+                                    backendRef:
+                                      description: |-
+                                        The backend HTTP service. Must have a resolvable hostname: a Kubernetes Service, or, for
+                                        an external endpoint not fronted by a Kubernetes Service (e.g. a SaaS OTLP collector), a
+                                        kgateway Backend of type Static.
+                                        To send the request over TLS with custom CA/SAN/mTLS settings, attach a BackendTLSPolicy
+                                        or BackendConfigPolicy.
+                                      properties:
+                                        group:
+                                          default: ""
+                                          description: |-
+                                            Group is the group of the referent. For example, "gateway.networking.k8s.io".
+                                            When unspecified or empty string, core API group is inferred.
+                                          maxLength: 253
+                                          pattern: ^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                          type: string
+                                        kind:
+                                          default: Service
+                                          description: |-
+                                            Kind is the Kubernetes resource kind of the referent. For example
+                                            "Service".
+
+                                            Defaults to "Service" when not specified.
+
+                                            ExternalName services can refer to CNAME DNS records that may live
+                                            outside of the cluster and as such are difficult to reason about in
+                                            terms of conformance. They also may not be safe to forward to (see
+                                            CVE-2021-25740 for more information). Implementations SHOULD NOT
+                                            support ExternalName Services.
+
+                                            Support: Core (Services with a type other than ExternalName)
+
+                                            Support: Implementation-specific (Services with type ExternalName)
+                                          maxLength: 63
+                                          minLength: 1
+                                          pattern: ^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$
+                                          type: string
+                                        name:
+                                          description: Name is the name of the referent.
+                                          maxLength: 253
+                                          minLength: 1
+                                          type: string
+                                        namespace:
+                                          description: |-
+                                            Namespace is the namespace of the backend. When unspecified, the local
+                                            namespace is inferred.
+
+                                            Note that when a namespace different than the local namespace is specified,
+                                            a ReferenceGrant object is required in the referent namespace to allow that
+                                            namespace's owner to accept the reference. See the ReferenceGrant
+                                            documentation for details.
+
+                                            Support: Core
+                                          maxLength: 63
+                                          minLength: 1
+                                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                                          type: string
+                                        port:
+                                          description: |-
+                                            Port specifies the destination port number to use for this resource.
+                                            Port is required when the referent is a Kubernetes Service. In this
+                                            case, the port number is the service port number, not the target port.
+                                            For other resources, destination port might be derived from the referent
+                                            resource or this field.
+                                          format: int32
+                                          maximum: 65535
+                                          minimum: 1
+                                          type: integer
+                                        weight:
+                                          default: 1
+                                          description: |-
+                                            Weight specifies the proportion of requests forwarded to the referenced
+                                            backend. This is computed as weight/(sum of all weights in this
+                                            BackendRefs list). For non-zero values, there may be some epsilon from
+                                            the exact proportion defined here depending on the precision an
+                                            implementation supports. Weight is not a percentage and the sum of
+                                            weights does not need to equal 100.
+
+                                            If only one backend is specified and it has a weight greater than 0, 100%
+                                            of the traffic is forwarded to that backend. If weight is set to 0, no
+                                            traffic should be forwarded for this entry. If unspecified, weight
+                                            defaults to 1.
+
+                                            Support for this field varies based on the context where used.
+                                          format: int32
+                                          maximum: 1000000
+                                          minimum: 0
+                                          type: integer
+                                      required:
+                                      - name
+                                      type: object
+                                      x-kubernetes-validations:
+                                      - message: Must have port for Service reference
+                                        rule: '(size(self.group) == 0 && self.kind
+                                          == ''Service'') ? has(self.port) : true'
+                                    logName:
+                                      description: name of log stream
+                                      type: string
+                                    path:
+                                      description: |-
+                                        The path to use for the OTLP/HTTP request.
+                                        Defaults to the standard OTLP path (`/v1/logs` for access logs, `/v1/traces` for tracing).
+                                        Override this if the collector endpoint is exposed at a different path.
+                                      maxLength: 2048
+                                      pattern: ^/[-a-zA-Z0-9@:%.+~#?&/=_]+$
+                                      type: string
+                                    requestHeadersToAdd:
+                                      description: Additional request headers to add
+                                        to each request sent to the HTTP service.
+                                      items:
+                                        description: |-
+                                          Header name/value pair.
+                                          Ref: https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/core/v3/base.proto#envoy-v3-api-msg-config-core-v3-headervalue
+                                        properties:
+                                          key:
+                                            description: Header name.
+                                            minLength: 1
+                                            type: string
+                                          value:
+                                            description: Header value.
+                                            type: string
+                                        required:
+                                        - key
+                                        type: object
+                                      type: array
+                                    timeout:
+                                      description: The timeout for the HTTP request.
+                                        Defaults to 2s if not set.
                                       maxLength: 32
                                       type: string
                                       x-kubernetes-validations:
@@ -1391,9 +1557,12 @@ spec:
                                         type: object
                                       type: array
                                   type: object
-                              required:
-                              - grpcService
                               type: object
+                              x-kubernetes-validations:
+                              - message: exactly one of the fields in [grpcService
+                                  httpService] must be set
+                                rule: '[has(self.grpcService),has(self.httpService)].filter(x,x==true).size()
+                                  == 1'
                           type: object
                         maxItems: 16
                         type: array
@@ -1632,6 +1801,15 @@ spec:
                             description: |-
                               StatsForAllMethods enables emitting stats for every gRPC method seen on the
                               listener. Mutually exclusive with methodAllowlist.
+
+                              Every distinct method name that a client sends creates a new set of stats,
+                              and Envoy never frees them, so clients can grow proxy memory and the
+                              /metrics output without bound by sending made-up method names. Envoy
+                              documents this option as safe only when all clients are trusted. For a
+                              listener that untrusted clients can reach, use methodAllowlist instead.
+                              Only requests that a route sends to a backend are counted, so a listener
+                              whose GRPCRoutes match only exact service and method pairs creates stats
+                              for those names alone.
                             type: boolean
                         type: object
                         x-kubernetes-validations:
@@ -1671,7 +1849,7 @@ spec:
                             - type: string
                             description: |-
                               InitialConnectionWindowSize is similar to InitialStreamWindowSize, but for the connection level.
-                              Same range and default value as InitialStreamWindowSize.
+                              Same range as InitialStreamWindowSize. Defaults to 25165824 (24 * 1024 * 1024).
                               Values can be specified with units like "64Ki".
                             pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                             x-kubernetes-int-or-string: true
@@ -1682,7 +1860,7 @@ spec:
                             description: |-
                               InitialStreamWindowSize is the initial window size for the stream.
                               Valid values range from 65535 (2^16 - 1, HTTP/2 default) to 2147483647 (2^31 - 1, HTTP/2 maximum).
-                              Defaults to 268435456 (256 * 1024 * 1024).
+                              Defaults to 16777216 (16 * 1024 * 1024).
                               Values can be specified with units like "64Ki".
                             pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                             x-kubernetes-int-or-string: true
@@ -1995,6 +2173,7 @@ spec:
                                                     description: Specifies the numerator.
                                                       Defaults to 0.
                                                     format: int32
+                                                    maximum: 2147483647
                                                     minimum: 0
                                                     type: integer
                                                 required:
@@ -2372,6 +2551,7 @@ spec:
                                                     description: Specifies the numerator.
                                                       Defaults to 0.
                                                     format: int32
+                                                    maximum: 2147483647
                                                     minimum: 0
                                                     type: integer
                                                 required:
@@ -2460,6 +2640,7 @@ spec:
                                               description: Specifies the numerator.
                                                 Defaults to 0.
                                               format: int32
+                                              maximum: 2147483647
                                               minimum: 0
                                               type: integer
                                           required:
@@ -2724,10 +2905,10 @@ spec:
                                       >= 1'
                                 statusCode:
                                   description: New response status code for the reply
-                                    if specified.
+                                    if specified. Must be between 200 and 599.
                                   format: int32
                                   maximum: 599
-                                  minimum: 100
+                                  minimum: 200
                                   type: integer
                               required:
                               - filter
@@ -2764,6 +2945,7 @@ spec:
                           stream reset for HTTP/2. If unset, defaults to Envoy's built-in default of 100.
                           See here for more information: https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/core/v3/protocol.proto#envoy-v3-api-field-config-core-v3-httpprotocoloptions-max-headers-count
                         format: int32
+                        maximum: 2147483647
                         minimum: 1
                         type: integer
                       maxRequestHeadersKb:
@@ -2784,6 +2966,7 @@ spec:
                           If set to 0 or unspecified, defaults to unlimited.
                           See here for more information: https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/core/v3/protocol.proto#envoy-v3-api-field-config-core-v3-httpprotocoloptions-max-requests-per-connection
                         format: int32
+                        maximum: 2147483647
                         minimum: 0
                         type: integer
                       mergeSlashes:
@@ -3012,8 +3195,20 @@ spec:
                               request paths to meet the needs of a tracing backend.
                               Default: 256'
                             format: int32
+                            maximum: 2147483647
                             minimum: 1
                             type: integer
+                          operation:
+                            description: |-
+                              Operation is the operation name of the downstream span.
+                              It is an Envoy format string, so command operators such as
+                              `%REQ(:AUTHORITY)%` may be used; unknown operators are replaced with an empty string.
+                              When set, this takes precedence over the route decorator and the
+                              `x-envoy-decorator-operation` header.
+                              Ref: https://www.envoyproxy.io/docs/envoy/latest/configuration/observability/access_log/usage#command-operators
+                            maxLength: 2048
+                            minLength: 1
+                            type: string
                           overallSampling:
                             description: Target percentage of requests managed by
                               this HTTP connection manager that will be traced after
@@ -3034,7 +3229,9 @@ spec:
                                   Envoy's OTel tracer.
                                 properties:
                                   grpcService:
-                                    description: Send traces to the gRPC service
+                                    description: |-
+                                      Send traces to the gRPC service
+                                      Mutually exclusive with HttpService.
                                     properties:
                                       authority:
                                         description: |-
@@ -3144,6 +3341,7 @@ spec:
                                           properties:
                                             key:
                                               description: Header name.
+                                              minLength: 1
                                               type: string
                                             value:
                                               description: Header value.
@@ -3157,6 +3355,7 @@ spec:
                                           Maximum gRPC message size that is allowed to be received. If a message over this limit is received, the gRPC stream is terminated with the RESOURCE_EXHAUSTED error.
                                           Defaults to 0, which means unlimited.
                                         format: int32
+                                        maximum: 2147483647
                                         minimum: 1
                                         type: integer
                                       retryPolicy:
@@ -3168,6 +3367,7 @@ spec:
                                             description: Specifies the allowed number
                                               of retries. Defaults to 1.
                                             format: int32
+                                            maximum: 2147483647
                                             minimum: 1
                                             type: integer
                                           retryBackOff:
@@ -3178,13 +3378,15 @@ spec:
                                               baseInterval:
                                                 description: The base interval to
                                                   be used for the next back off computation.
-                                                  It should be greater than zero and
-                                                  less than or equal to max_interval.
+                                                  Must be at least 1ms and less than
+                                                  or equal to max_interval.
                                                 maxLength: 32
                                                 type: string
                                                 x-kubernetes-validations:
                                                 - message: invalid duration value
                                                   rule: matches(self, '^([0-9]{1,5}(h|m|s|ms)){1,4}$')
+                                                - message: must be at least 1ms
+                                                  rule: duration(self) >= duration('1ms')
                                               maxInterval:
                                                 description: Specifies the maximum
                                                   interval between retries. This parameter
@@ -3213,6 +3415,144 @@ spec:
                                       timeout:
                                         description: The timeout for the gRPC request.
                                           This is the timeout for a specific request
+                                        maxLength: 32
+                                        type: string
+                                        x-kubernetes-validations:
+                                        - message: invalid duration value
+                                          rule: matches(self, '^([0-9]{1,5}(h|m|s|ms)){1,4}$')
+                                    required:
+                                    - backendRef
+                                    type: object
+                                  httpService:
+                                    description: |-
+                                      Send traces to the HTTP service
+                                      Mutually exclusive with GrpcService.
+                                    properties:
+                                      backendRef:
+                                        description: |-
+                                          The backend HTTP service. Must have a resolvable hostname: a Kubernetes Service, or, for
+                                          an external endpoint not fronted by a Kubernetes Service (e.g. a SaaS OTLP collector), a
+                                          kgateway Backend of type Static.
+                                          To send the request over TLS with custom CA/SAN/mTLS settings, attach a BackendTLSPolicy
+                                          or BackendConfigPolicy.
+                                        properties:
+                                          group:
+                                            default: ""
+                                            description: |-
+                                              Group is the group of the referent. For example, "gateway.networking.k8s.io".
+                                              When unspecified or empty string, core API group is inferred.
+                                            maxLength: 253
+                                            pattern: ^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                            type: string
+                                          kind:
+                                            default: Service
+                                            description: |-
+                                              Kind is the Kubernetes resource kind of the referent. For example
+                                              "Service".
+
+                                              Defaults to "Service" when not specified.
+
+                                              ExternalName services can refer to CNAME DNS records that may live
+                                              outside of the cluster and as such are difficult to reason about in
+                                              terms of conformance. They also may not be safe to forward to (see
+                                              CVE-2021-25740 for more information). Implementations SHOULD NOT
+                                              support ExternalName Services.
+
+                                              Support: Core (Services with a type other than ExternalName)
+
+                                              Support: Implementation-specific (Services with type ExternalName)
+                                            maxLength: 63
+                                            minLength: 1
+                                            pattern: ^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$
+                                            type: string
+                                          name:
+                                            description: Name is the name of the referent.
+                                            maxLength: 253
+                                            minLength: 1
+                                            type: string
+                                          namespace:
+                                            description: |-
+                                              Namespace is the namespace of the backend. When unspecified, the local
+                                              namespace is inferred.
+
+                                              Note that when a namespace different than the local namespace is specified,
+                                              a ReferenceGrant object is required in the referent namespace to allow that
+                                              namespace's owner to accept the reference. See the ReferenceGrant
+                                              documentation for details.
+
+                                              Support: Core
+                                            maxLength: 63
+                                            minLength: 1
+                                            pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                                            type: string
+                                          port:
+                                            description: |-
+                                              Port specifies the destination port number to use for this resource.
+                                              Port is required when the referent is a Kubernetes Service. In this
+                                              case, the port number is the service port number, not the target port.
+                                              For other resources, destination port might be derived from the referent
+                                              resource or this field.
+                                            format: int32
+                                            maximum: 65535
+                                            minimum: 1
+                                            type: integer
+                                          weight:
+                                            default: 1
+                                            description: |-
+                                              Weight specifies the proportion of requests forwarded to the referenced
+                                              backend. This is computed as weight/(sum of all weights in this
+                                              BackendRefs list). For non-zero values, there may be some epsilon from
+                                              the exact proportion defined here depending on the precision an
+                                              implementation supports. Weight is not a percentage and the sum of
+                                              weights does not need to equal 100.
+
+                                              If only one backend is specified and it has a weight greater than 0, 100%
+                                              of the traffic is forwarded to that backend. If weight is set to 0, no
+                                              traffic should be forwarded for this entry. If unspecified, weight
+                                              defaults to 1.
+
+                                              Support for this field varies based on the context where used.
+                                            format: int32
+                                            maximum: 1000000
+                                            minimum: 0
+                                            type: integer
+                                        required:
+                                        - name
+                                        type: object
+                                        x-kubernetes-validations:
+                                        - message: Must have port for Service reference
+                                          rule: '(size(self.group) == 0 && self.kind
+                                            == ''Service'') ? has(self.port) : true'
+                                      path:
+                                        description: |-
+                                          The path to use for the OTLP/HTTP request.
+                                          Defaults to the standard OTLP path (`/v1/logs` for access logs, `/v1/traces` for tracing).
+                                          Override this if the collector endpoint is exposed at a different path.
+                                        maxLength: 2048
+                                        pattern: ^/[-a-zA-Z0-9@:%.+~#?&/=_]+$
+                                        type: string
+                                      requestHeadersToAdd:
+                                        description: Additional request headers to
+                                          add to each request sent to the HTTP service.
+                                        items:
+                                          description: |-
+                                            Header name/value pair.
+                                            Ref: https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/core/v3/base.proto#envoy-v3-api-msg-config-core-v3-headervalue
+                                          properties:
+                                            key:
+                                              description: Header name.
+                                              minLength: 1
+                                              type: string
+                                            value:
+                                              description: Header value.
+                                              type: string
+                                          required:
+                                          - key
+                                          type: object
+                                        type: array
+                                      timeout:
+                                        description: The timeout for the HTTP request.
+                                          Defaults to 2s if not set.
                                         maxLength: 32
                                         type: string
                                         x-kubernetes-validations:
@@ -3262,9 +3602,12 @@ spec:
                                       The name for the service. This will be populated in the ResourceSpan Resource attributes
                                       Defaults to the envoy cluster name. Ie: `<gateway-name>.<gateway-namespace>`
                                     type: string
-                                required:
-                                - grpcService
                                 type: object
+                                x-kubernetes-validations:
+                                - message: exactly one of the fields in [grpcService
+                                    httpService] must be set
+                                  rule: '[has(self.grpcService),has(self.httpService)].filter(x,x==true).size()
+                                    == 1'
                             type: object
                           randomSampling:
                             description: Target percentage of requests managed by
@@ -3280,6 +3623,16 @@ spec:
                               Create separate tracing span for each upstream request if true. Defaults to false
                               Link to envoy docs for more info
                             type: boolean
+                          upstreamOperation:
+                            description: |-
+                              UpstreamOperation is the operation name of the upstream span.
+                              It is an Envoy format string, so command operators such as
+                              `%REQ(:AUTHORITY)%` may be used; unknown operators are replaced with an empty string.
+                              It requires spawnUpstreamSpan to be true (enforced by validation).
+                              Ref: https://www.envoyproxy.io/docs/envoy/latest/configuration/observability/access_log/usage#command-operators
+                            maxLength: 2048
+                            minLength: 1
+                            type: string
                           verbose:
                             description: Whether to annotate spans with additional
                               data. If true, spans will include logs for stream events.
@@ -3288,6 +3641,11 @@ spec:
                         required:
                         - provider
                         type: object
+                        x-kubernetes-validations:
+                        - message: upstreamOperation requires spawnUpstreamSpan to
+                            be true
+                          rule: '!has(self.upstreamOperation) || (has(self.spawnUpstreamSpan)
+                            && self.spawnUpstreamSpan)'
                       upgradeConfig:
                         description: |-
                           UpgradeConfig contains configuration for HTTP upgrades like WebSocket.
@@ -3337,6 +3695,7 @@ spec:
                           This is mutually exclusive with XffTrustedCIDRs.
                           See here for more information: https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/filters/network/http_connection_manager/v3/http_connection_manager.proto#envoy-v3-api-field-extensions-filters-network-http-connection-manager-v3-httpconnectionmanager-xff-num-trusted-hops
                         format: int32
+                        maximum: 2147483647
                         minimum: 0
                         type: integer
                       xffTrustedCIDRs:
@@ -3377,6 +3736,7 @@ spec:
                       If unspecified, an implementation-defined default is applied (1MiB).
                       See here for more information: https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/listener/v3/listener.proto#envoy-v3-api-field-config-listener-v3-listener-per-connection-buffer-limit-bytes
                     format: int32
+                    maximum: 2147483647
                     minimum: 0
                     type: integer
                   proxyProtocol:
@@ -3423,6 +3783,7 @@ spec:
                         description: Maximum number of keep-alive probes to send before
                           dropping the connection.
                         format: int32
+                        maximum: 2147483647
                         minimum: 0
                         type: integer
                       keepAliveTime:
@@ -3674,6 +4035,7 @@ spec:
                                                 description: Specifies the numerator.
                                                   Defaults to 0.
                                                 format: int32
+                                                maximum: 2147483647
                                                 minimum: 0
                                                 type: integer
                                             required:
@@ -4050,6 +4412,7 @@ spec:
                                                 description: Specifies the numerator.
                                                   Defaults to 0.
                                                 format: int32
+                                                maximum: 2147483647
                                                 minimum: 0
                                                 type: integer
                                             required:
@@ -4138,6 +4501,7 @@ spec:
                                           description: Specifies the numerator. Defaults
                                             to 0.
                                           format: int32
+                                          maximum: 2147483647
                                           minimum: 0
                                           type: integer
                                       required:
@@ -4314,6 +4678,7 @@ spec:
                                     properties:
                                       key:
                                         description: Header name.
+                                        minLength: 1
                                         type: string
                                       value:
                                         description: Header value.
@@ -4330,6 +4695,7 @@ spec:
                                     Maximum gRPC message size that is allowed to be received. If a message over this limit is received, the gRPC stream is terminated with the RESOURCE_EXHAUSTED error.
                                     Defaults to 0, which means unlimited.
                                   format: int32
+                                  maximum: 2147483647
                                   minimum: 1
                                   type: integer
                                 retryPolicy:
@@ -4341,6 +4707,7 @@ spec:
                                       description: Specifies the allowed number of
                                         retries. Defaults to 1.
                                       format: int32
+                                      maximum: 2147483647
                                       minimum: 1
                                       type: integer
                                     retryBackOff:
@@ -4350,14 +4717,16 @@ spec:
                                       properties:
                                         baseInterval:
                                           description: The base interval to be used
-                                            for the next back off computation. It
-                                            should be greater than zero and less than
-                                            or equal to max_interval.
+                                            for the next back off computation. Must
+                                            be at least 1ms and less than or equal
+                                            to max_interval.
                                           maxLength: 32
                                           type: string
                                           x-kubernetes-validations:
                                           - message: invalid duration value
                                             rule: matches(self, '^([0-9]{1,5}(h|m|s|ms)){1,4}$')
+                                          - message: must be at least 1ms
+                                            rule: duration(self) >= duration('1ms')
                                         maxInterval:
                                           description: Specifies the maximum interval
                                             between retries. This parameter is optional,
@@ -4447,7 +4816,9 @@ spec:
                                     cluster_name, node_name.
                                   type: boolean
                                 grpcService:
-                                  description: Send access logs to gRPC service
+                                  description: |-
+                                    Send access logs to gRPC service
+                                    Mutually exclusive with HttpService.
                                   properties:
                                     authority:
                                       description: |-
@@ -4557,6 +4928,7 @@ spec:
                                         properties:
                                           key:
                                             description: Header name.
+                                            minLength: 1
                                             type: string
                                           value:
                                             description: Header value.
@@ -4573,6 +4945,7 @@ spec:
                                         Maximum gRPC message size that is allowed to be received. If a message over this limit is received, the gRPC stream is terminated with the RESOURCE_EXHAUSTED error.
                                         Defaults to 0, which means unlimited.
                                       format: int32
+                                      maximum: 2147483647
                                       minimum: 1
                                       type: integer
                                     retryPolicy:
@@ -4584,6 +4957,7 @@ spec:
                                           description: Specifies the allowed number
                                             of retries. Defaults to 1.
                                           format: int32
+                                          maximum: 2147483647
                                           minimum: 1
                                           type: integer
                                         retryBackOff:
@@ -4594,13 +4968,15 @@ spec:
                                             baseInterval:
                                               description: The base interval to be
                                                 used for the next back off computation.
-                                                It should be greater than zero and
-                                                less than or equal to max_interval.
+                                                Must be at least 1ms and less than
+                                                or equal to max_interval.
                                               maxLength: 32
                                               type: string
                                               x-kubernetes-validations:
                                               - message: invalid duration value
                                                 rule: matches(self, '^([0-9]{1,5}(h|m|s|ms)){1,4}$')
+                                              - message: must be at least 1ms
+                                                rule: duration(self) >= duration('1ms')
                                             maxInterval:
                                               description: Specifies the maximum interval
                                                 between retries. This parameter is
@@ -4627,6 +5003,148 @@ spec:
                                     timeout:
                                       description: The timeout for the gRPC request.
                                         This is the timeout for a specific request
+                                      maxLength: 32
+                                      type: string
+                                      x-kubernetes-validations:
+                                      - message: invalid duration value
+                                        rule: matches(self, '^([0-9]{1,5}(h|m|s|ms)){1,4}$')
+                                  required:
+                                  - backendRef
+                                  - logName
+                                  type: object
+                                httpService:
+                                  description: |-
+                                    Send access logs to HTTP service
+                                    Mutually exclusive with GrpcService.
+                                  properties:
+                                    backendRef:
+                                      description: |-
+                                        The backend HTTP service. Must have a resolvable hostname: a Kubernetes Service, or, for
+                                        an external endpoint not fronted by a Kubernetes Service (e.g. a SaaS OTLP collector), a
+                                        kgateway Backend of type Static.
+                                        To send the request over TLS with custom CA/SAN/mTLS settings, attach a BackendTLSPolicy
+                                        or BackendConfigPolicy.
+                                      properties:
+                                        group:
+                                          default: ""
+                                          description: |-
+                                            Group is the group of the referent. For example, "gateway.networking.k8s.io".
+                                            When unspecified or empty string, core API group is inferred.
+                                          maxLength: 253
+                                          pattern: ^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                          type: string
+                                        kind:
+                                          default: Service
+                                          description: |-
+                                            Kind is the Kubernetes resource kind of the referent. For example
+                                            "Service".
+
+                                            Defaults to "Service" when not specified.
+
+                                            ExternalName services can refer to CNAME DNS records that may live
+                                            outside of the cluster and as such are difficult to reason about in
+                                            terms of conformance. They also may not be safe to forward to (see
+                                            CVE-2021-25740 for more information). Implementations SHOULD NOT
+                                            support ExternalName Services.
+
+                                            Support: Core (Services with a type other than ExternalName)
+
+                                            Support: Implementation-specific (Services with type ExternalName)
+                                          maxLength: 63
+                                          minLength: 1
+                                          pattern: ^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$
+                                          type: string
+                                        name:
+                                          description: Name is the name of the referent.
+                                          maxLength: 253
+                                          minLength: 1
+                                          type: string
+                                        namespace:
+                                          description: |-
+                                            Namespace is the namespace of the backend. When unspecified, the local
+                                            namespace is inferred.
+
+                                            Note that when a namespace different than the local namespace is specified,
+                                            a ReferenceGrant object is required in the referent namespace to allow that
+                                            namespace's owner to accept the reference. See the ReferenceGrant
+                                            documentation for details.
+
+                                            Support: Core
+                                          maxLength: 63
+                                          minLength: 1
+                                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                                          type: string
+                                        port:
+                                          description: |-
+                                            Port specifies the destination port number to use for this resource.
+                                            Port is required when the referent is a Kubernetes Service. In this
+                                            case, the port number is the service port number, not the target port.
+                                            For other resources, destination port might be derived from the referent
+                                            resource or this field.
+                                          format: int32
+                                          maximum: 65535
+                                          minimum: 1
+                                          type: integer
+                                        weight:
+                                          default: 1
+                                          description: |-
+                                            Weight specifies the proportion of requests forwarded to the referenced
+                                            backend. This is computed as weight/(sum of all weights in this
+                                            BackendRefs list). For non-zero values, there may be some epsilon from
+                                            the exact proportion defined here depending on the precision an
+                                            implementation supports. Weight is not a percentage and the sum of
+                                            weights does not need to equal 100.
+
+                                            If only one backend is specified and it has a weight greater than 0, 100%
+                                            of the traffic is forwarded to that backend. If weight is set to 0, no
+                                            traffic should be forwarded for this entry. If unspecified, weight
+                                            defaults to 1.
+
+                                            Support for this field varies based on the context where used.
+                                          format: int32
+                                          maximum: 1000000
+                                          minimum: 0
+                                          type: integer
+                                      required:
+                                      - name
+                                      type: object
+                                      x-kubernetes-validations:
+                                      - message: Must have port for Service reference
+                                        rule: '(size(self.group) == 0 && self.kind
+                                          == ''Service'') ? has(self.port) : true'
+                                    logName:
+                                      description: name of log stream
+                                      type: string
+                                    path:
+                                      description: |-
+                                        The path to use for the OTLP/HTTP request.
+                                        Defaults to the standard OTLP path (`/v1/logs` for access logs, `/v1/traces` for tracing).
+                                        Override this if the collector endpoint is exposed at a different path.
+                                      maxLength: 2048
+                                      pattern: ^/[-a-zA-Z0-9@:%.+~#?&/=_]+$
+                                      type: string
+                                    requestHeadersToAdd:
+                                      description: Additional request headers to add
+                                        to each request sent to the HTTP service.
+                                      items:
+                                        description: |-
+                                          Header name/value pair.
+                                          Ref: https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/core/v3/base.proto#envoy-v3-api-msg-config-core-v3-headervalue
+                                        properties:
+                                          key:
+                                            description: Header name.
+                                            minLength: 1
+                                            type: string
+                                          value:
+                                            description: Header value.
+                                            type: string
+                                        required:
+                                        - key
+                                        type: object
+                                      type: array
+                                    timeout:
+                                      description: The timeout for the HTTP request.
+                                        Defaults to 2s if not set.
                                       maxLength: 32
                                       type: string
                                       x-kubernetes-validations:
@@ -4679,9 +5197,12 @@ spec:
                                         type: object
                                       type: array
                                   type: object
-                              required:
-                              - grpcService
                               type: object
+                              x-kubernetes-validations:
+                              - message: exactly one of the fields in [grpcService
+                                  httpService] must be set
+                                rule: '[has(self.grpcService),has(self.httpService)].filter(x,x==true).size()
+                                  == 1'
                           type: object
                         maxItems: 16
                         type: array
@@ -4951,6 +5472,7 @@ spec:
                                                       description: Specifies the numerator.
                                                         Defaults to 0.
                                                       format: int32
+                                                      maximum: 2147483647
                                                       minimum: 0
                                                       type: integer
                                                   required:
@@ -5329,6 +5851,7 @@ spec:
                                                       description: Specifies the numerator.
                                                         Defaults to 0.
                                                       format: int32
+                                                      maximum: 2147483647
                                                       minimum: 0
                                                       type: integer
                                                   required:
@@ -5417,6 +5940,7 @@ spec:
                                                 description: Specifies the numerator.
                                                   Defaults to 0.
                                                 format: int32
+                                                maximum: 2147483647
                                                 minimum: 0
                                                 type: integer
                                             required:
@@ -5594,6 +6118,7 @@ spec:
                                           properties:
                                             key:
                                               description: Header name.
+                                              minLength: 1
                                               type: string
                                             value:
                                               description: Header value.
@@ -5610,6 +6135,7 @@ spec:
                                           Maximum gRPC message size that is allowed to be received. If a message over this limit is received, the gRPC stream is terminated with the RESOURCE_EXHAUSTED error.
                                           Defaults to 0, which means unlimited.
                                         format: int32
+                                        maximum: 2147483647
                                         minimum: 1
                                         type: integer
                                       retryPolicy:
@@ -5621,6 +6147,7 @@ spec:
                                             description: Specifies the allowed number
                                               of retries. Defaults to 1.
                                             format: int32
+                                            maximum: 2147483647
                                             minimum: 1
                                             type: integer
                                           retryBackOff:
@@ -5631,13 +6158,15 @@ spec:
                                               baseInterval:
                                                 description: The base interval to
                                                   be used for the next back off computation.
-                                                  It should be greater than zero and
-                                                  less than or equal to max_interval.
+                                                  Must be at least 1ms and less than
+                                                  or equal to max_interval.
                                                 maxLength: 32
                                                 type: string
                                                 x-kubernetes-validations:
                                                 - message: invalid duration value
                                                   rule: matches(self, '^([0-9]{1,5}(h|m|s|ms)){1,4}$')
+                                                - message: must be at least 1ms
+                                                  rule: duration(self) >= duration('1ms')
                                               maxInterval:
                                                 description: Specifies the maximum
                                                   interval between retries. This parameter
@@ -5730,7 +6259,9 @@ spec:
                                           zone_name, cluster_name, node_name.
                                         type: boolean
                                       grpcService:
-                                        description: Send access logs to gRPC service
+                                        description: |-
+                                          Send access logs to gRPC service
+                                          Mutually exclusive with HttpService.
                                         properties:
                                           authority:
                                             description: |-
@@ -5844,6 +6375,7 @@ spec:
                                               properties:
                                                 key:
                                                   description: Header name.
+                                                  minLength: 1
                                                   type: string
                                                 value:
                                                   description: Header value.
@@ -5860,6 +6392,7 @@ spec:
                                               Maximum gRPC message size that is allowed to be received. If a message over this limit is received, the gRPC stream is terminated with the RESOURCE_EXHAUSTED error.
                                               Defaults to 0, which means unlimited.
                                             format: int32
+                                            maximum: 2147483647
                                             minimum: 1
                                             type: integer
                                           retryPolicy:
@@ -5871,6 +6404,7 @@ spec:
                                                 description: Specifies the allowed
                                                   number of retries. Defaults to 1.
                                                 format: int32
+                                                maximum: 2147483647
                                                 minimum: 1
                                                 type: integer
                                               retryBackOff:
@@ -5881,14 +6415,16 @@ spec:
                                                   baseInterval:
                                                     description: The base interval
                                                       to be used for the next back
-                                                      off computation. It should be
-                                                      greater than zero and less than
-                                                      or equal to max_interval.
+                                                      off computation. Must be at
+                                                      least 1ms and less than or equal
+                                                      to max_interval.
                                                     maxLength: 32
                                                     type: string
                                                     x-kubernetes-validations:
                                                     - message: invalid duration value
                                                       rule: matches(self, '^([0-9]{1,5}(h|m|s|ms)){1,4}$')
+                                                    - message: must be at least 1ms
+                                                      rule: duration(self) >= duration('1ms')
                                                   maxInterval:
                                                     description: Specifies the maximum
                                                       interval between retries. This
@@ -5918,6 +6454,152 @@ spec:
                                             description: The timeout for the gRPC
                                               request. This is the timeout for a specific
                                               request
+                                            maxLength: 32
+                                            type: string
+                                            x-kubernetes-validations:
+                                            - message: invalid duration value
+                                              rule: matches(self, '^([0-9]{1,5}(h|m|s|ms)){1,4}$')
+                                        required:
+                                        - backendRef
+                                        - logName
+                                        type: object
+                                      httpService:
+                                        description: |-
+                                          Send access logs to HTTP service
+                                          Mutually exclusive with GrpcService.
+                                        properties:
+                                          backendRef:
+                                            description: |-
+                                              The backend HTTP service. Must have a resolvable hostname: a Kubernetes Service, or, for
+                                              an external endpoint not fronted by a Kubernetes Service (e.g. a SaaS OTLP collector), a
+                                              kgateway Backend of type Static.
+                                              To send the request over TLS with custom CA/SAN/mTLS settings, attach a BackendTLSPolicy
+                                              or BackendConfigPolicy.
+                                            properties:
+                                              group:
+                                                default: ""
+                                                description: |-
+                                                  Group is the group of the referent. For example, "gateway.networking.k8s.io".
+                                                  When unspecified or empty string, core API group is inferred.
+                                                maxLength: 253
+                                                pattern: ^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                                type: string
+                                              kind:
+                                                default: Service
+                                                description: |-
+                                                  Kind is the Kubernetes resource kind of the referent. For example
+                                                  "Service".
+
+                                                  Defaults to "Service" when not specified.
+
+                                                  ExternalName services can refer to CNAME DNS records that may live
+                                                  outside of the cluster and as such are difficult to reason about in
+                                                  terms of conformance. They also may not be safe to forward to (see
+                                                  CVE-2021-25740 for more information). Implementations SHOULD NOT
+                                                  support ExternalName Services.
+
+                                                  Support: Core (Services with a type other than ExternalName)
+
+                                                  Support: Implementation-specific (Services with type ExternalName)
+                                                maxLength: 63
+                                                minLength: 1
+                                                pattern: ^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$
+                                                type: string
+                                              name:
+                                                description: Name is the name of the
+                                                  referent.
+                                                maxLength: 253
+                                                minLength: 1
+                                                type: string
+                                              namespace:
+                                                description: |-
+                                                  Namespace is the namespace of the backend. When unspecified, the local
+                                                  namespace is inferred.
+
+                                                  Note that when a namespace different than the local namespace is specified,
+                                                  a ReferenceGrant object is required in the referent namespace to allow that
+                                                  namespace's owner to accept the reference. See the ReferenceGrant
+                                                  documentation for details.
+
+                                                  Support: Core
+                                                maxLength: 63
+                                                minLength: 1
+                                                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                                                type: string
+                                              port:
+                                                description: |-
+                                                  Port specifies the destination port number to use for this resource.
+                                                  Port is required when the referent is a Kubernetes Service. In this
+                                                  case, the port number is the service port number, not the target port.
+                                                  For other resources, destination port might be derived from the referent
+                                                  resource or this field.
+                                                format: int32
+                                                maximum: 65535
+                                                minimum: 1
+                                                type: integer
+                                              weight:
+                                                default: 1
+                                                description: |-
+                                                  Weight specifies the proportion of requests forwarded to the referenced
+                                                  backend. This is computed as weight/(sum of all weights in this
+                                                  BackendRefs list). For non-zero values, there may be some epsilon from
+                                                  the exact proportion defined here depending on the precision an
+                                                  implementation supports. Weight is not a percentage and the sum of
+                                                  weights does not need to equal 100.
+
+                                                  If only one backend is specified and it has a weight greater than 0, 100%
+                                                  of the traffic is forwarded to that backend. If weight is set to 0, no
+                                                  traffic should be forwarded for this entry. If unspecified, weight
+                                                  defaults to 1.
+
+                                                  Support for this field varies based on the context where used.
+                                                format: int32
+                                                maximum: 1000000
+                                                minimum: 0
+                                                type: integer
+                                            required:
+                                            - name
+                                            type: object
+                                            x-kubernetes-validations:
+                                            - message: Must have port for Service
+                                                reference
+                                              rule: '(size(self.group) == 0 && self.kind
+                                                == ''Service'') ? has(self.port) :
+                                                true'
+                                          logName:
+                                            description: name of log stream
+                                            type: string
+                                          path:
+                                            description: |-
+                                              The path to use for the OTLP/HTTP request.
+                                              Defaults to the standard OTLP path (`/v1/logs` for access logs, `/v1/traces` for tracing).
+                                              Override this if the collector endpoint is exposed at a different path.
+                                            maxLength: 2048
+                                            pattern: ^/[-a-zA-Z0-9@:%.+~#?&/=_]+$
+                                            type: string
+                                          requestHeadersToAdd:
+                                            description: Additional request headers
+                                              to add to each request sent to the HTTP
+                                              service.
+                                            items:
+                                              description: |-
+                                                Header name/value pair.
+                                                Ref: https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/core/v3/base.proto#envoy-v3-api-msg-config-core-v3-headervalue
+                                              properties:
+                                                key:
+                                                  description: Header name.
+                                                  minLength: 1
+                                                  type: string
+                                                value:
+                                                  description: Header value.
+                                                  type: string
+                                              required:
+                                              - key
+                                              type: object
+                                            type: array
+                                          timeout:
+                                            description: The timeout for the HTTP
+                                              request. Defaults to 2s if not set.
                                             maxLength: 32
                                             type: string
                                             x-kubernetes-validations:
@@ -5971,9 +6653,12 @@ spec:
                                               type: object
                                             type: array
                                         type: object
-                                    required:
-                                    - grpcService
                                     type: object
+                                    x-kubernetes-validations:
+                                    - message: exactly one of the fields in [grpcService
+                                        httpService] must be set
+                                      rule: '[has(self.grpcService),has(self.httpService)].filter(x,x==true).size()
+                                        == 1'
                                 type: object
                               maxItems: 16
                               type: array
@@ -6215,6 +6900,15 @@ spec:
                                   description: |-
                                     StatsForAllMethods enables emitting stats for every gRPC method seen on the
                                     listener. Mutually exclusive with methodAllowlist.
+
+                                    Every distinct method name that a client sends creates a new set of stats,
+                                    and Envoy never frees them, so clients can grow proxy memory and the
+                                    /metrics output without bound by sending made-up method names. Envoy
+                                    documents this option as safe only when all clients are trusted. For a
+                                    listener that untrusted clients can reach, use methodAllowlist instead.
+                                    Only requests that a route sends to a backend are counted, so a listener
+                                    whose GRPCRoutes match only exact service and method pairs creates stats
+                                    for those names alone.
                                   type: boolean
                               type: object
                               x-kubernetes-validations:
@@ -6254,7 +6948,7 @@ spec:
                                   - type: string
                                   description: |-
                                     InitialConnectionWindowSize is similar to InitialStreamWindowSize, but for the connection level.
-                                    Same range and default value as InitialStreamWindowSize.
+                                    Same range as InitialStreamWindowSize. Defaults to 25165824 (24 * 1024 * 1024).
                                     Values can be specified with units like "64Ki".
                                   pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                                   x-kubernetes-int-or-string: true
@@ -6265,7 +6959,7 @@ spec:
                                   description: |-
                                     InitialStreamWindowSize is the initial window size for the stream.
                                     Valid values range from 65535 (2^16 - 1, HTTP/2 default) to 2147483647 (2^31 - 1, HTTP/2 maximum).
-                                    Defaults to 268435456 (256 * 1024 * 1024).
+                                    Defaults to 16777216 (16 * 1024 * 1024).
                                     Values can be specified with units like "64Ki".
                                   pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                                   x-kubernetes-int-or-string: true
@@ -6580,6 +7274,7 @@ spec:
                                                             numerator. Defaults to
                                                             0.
                                                           format: int32
+                                                          maximum: 2147483647
                                                           minimum: 0
                                                           type: integer
                                                       required:
@@ -6963,6 +7658,7 @@ spec:
                                                             numerator. Defaults to
                                                             0.
                                                           format: int32
+                                                          maximum: 2147483647
                                                           minimum: 0
                                                           type: integer
                                                       required:
@@ -7053,6 +7749,7 @@ spec:
                                                     description: Specifies the numerator.
                                                       Defaults to 0.
                                                     format: int32
+                                                    maximum: 2147483647
                                                     minimum: 0
                                                     type: integer
                                                 required:
@@ -7318,10 +8015,11 @@ spec:
                                             >= 1'
                                       statusCode:
                                         description: New response status code for
-                                          the reply if specified.
+                                          the reply if specified. Must be between
+                                          200 and 599.
                                         format: int32
                                         maximum: 599
-                                        minimum: 100
+                                        minimum: 200
                                         type: integer
                                     required:
                                     - filter
@@ -7358,6 +8056,7 @@ spec:
                                 stream reset for HTTP/2. If unset, defaults to Envoy's built-in default of 100.
                                 See here for more information: https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/core/v3/protocol.proto#envoy-v3-api-field-config-core-v3-httpprotocoloptions-max-headers-count
                               format: int32
+                              maximum: 2147483647
                               minimum: 1
                               type: integer
                             maxRequestHeadersKb:
@@ -7378,6 +8077,7 @@ spec:
                                 If set to 0 or unspecified, defaults to unlimited.
                                 See here for more information: https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/core/v3/protocol.proto#envoy-v3-api-field-config-core-v3-httpprotocoloptions-max-requests-per-connection
                               format: int32
+                              maximum: 2147483647
                               minimum: 0
                               type: integer
                             mergeSlashes:
@@ -7610,8 +8310,20 @@ spec:
                                     to truncate lengthy request paths to meet the
                                     needs of a tracing backend. Default: 256'
                                   format: int32
+                                  maximum: 2147483647
                                   minimum: 1
                                   type: integer
+                                operation:
+                                  description: |-
+                                    Operation is the operation name of the downstream span.
+                                    It is an Envoy format string, so command operators such as
+                                    `%REQ(:AUTHORITY)%` may be used; unknown operators are replaced with an empty string.
+                                    When set, this takes precedence over the route decorator and the
+                                    `x-envoy-decorator-operation` header.
+                                    Ref: https://www.envoyproxy.io/docs/envoy/latest/configuration/observability/access_log/usage#command-operators
+                                  maxLength: 2048
+                                  minLength: 1
+                                  type: string
                                 overallSampling:
                                   description: Target percentage of requests managed
                                     by this HTTP connection manager that will be traced
@@ -7633,7 +8345,9 @@ spec:
                                         for Envoy's OTel tracer.
                                       properties:
                                         grpcService:
-                                          description: Send traces to the gRPC service
+                                          description: |-
+                                            Send traces to the gRPC service
+                                            Mutually exclusive with HttpService.
                                           properties:
                                             authority:
                                               description: |-
@@ -7747,6 +8461,7 @@ spec:
                                                 properties:
                                                   key:
                                                     description: Header name.
+                                                    minLength: 1
                                                     type: string
                                                   value:
                                                     description: Header value.
@@ -7760,6 +8475,7 @@ spec:
                                                 Maximum gRPC message size that is allowed to be received. If a message over this limit is received, the gRPC stream is terminated with the RESOURCE_EXHAUSTED error.
                                                 Defaults to 0, which means unlimited.
                                               format: int32
+                                              maximum: 2147483647
                                               minimum: 1
                                               type: integer
                                             retryPolicy:
@@ -7772,6 +8488,7 @@ spec:
                                                     number of retries. Defaults to
                                                     1.
                                                   format: int32
+                                                  maximum: 2147483647
                                                   minimum: 1
                                                   type: integer
                                                 retryBackOff:
@@ -7782,15 +8499,18 @@ spec:
                                                     baseInterval:
                                                       description: The base interval
                                                         to be used for the next back
-                                                        off computation. It should
-                                                        be greater than zero and less
-                                                        than or equal to max_interval.
+                                                        off computation. Must be at
+                                                        least 1ms and less than or
+                                                        equal to max_interval.
                                                       maxLength: 32
                                                       type: string
                                                       x-kubernetes-validations:
                                                       - message: invalid duration
                                                           value
                                                         rule: matches(self, '^([0-9]{1,5}(h|m|s|ms)){1,4}$')
+                                                      - message: must be at least
+                                                          1ms
+                                                        rule: duration(self) >= duration('1ms')
                                                     maxInterval:
                                                       description: Specifies the maximum
                                                         interval between retries.
@@ -7822,6 +8542,148 @@ spec:
                                               description: The timeout for the gRPC
                                                 request. This is the timeout for a
                                                 specific request
+                                              maxLength: 32
+                                              type: string
+                                              x-kubernetes-validations:
+                                              - message: invalid duration value
+                                                rule: matches(self, '^([0-9]{1,5}(h|m|s|ms)){1,4}$')
+                                          required:
+                                          - backendRef
+                                          type: object
+                                        httpService:
+                                          description: |-
+                                            Send traces to the HTTP service
+                                            Mutually exclusive with GrpcService.
+                                          properties:
+                                            backendRef:
+                                              description: |-
+                                                The backend HTTP service. Must have a resolvable hostname: a Kubernetes Service, or, for
+                                                an external endpoint not fronted by a Kubernetes Service (e.g. a SaaS OTLP collector), a
+                                                kgateway Backend of type Static.
+                                                To send the request over TLS with custom CA/SAN/mTLS settings, attach a BackendTLSPolicy
+                                                or BackendConfigPolicy.
+                                              properties:
+                                                group:
+                                                  default: ""
+                                                  description: |-
+                                                    Group is the group of the referent. For example, "gateway.networking.k8s.io".
+                                                    When unspecified or empty string, core API group is inferred.
+                                                  maxLength: 253
+                                                  pattern: ^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                                  type: string
+                                                kind:
+                                                  default: Service
+                                                  description: |-
+                                                    Kind is the Kubernetes resource kind of the referent. For example
+                                                    "Service".
+
+                                                    Defaults to "Service" when not specified.
+
+                                                    ExternalName services can refer to CNAME DNS records that may live
+                                                    outside of the cluster and as such are difficult to reason about in
+                                                    terms of conformance. They also may not be safe to forward to (see
+                                                    CVE-2021-25740 for more information). Implementations SHOULD NOT
+                                                    support ExternalName Services.
+
+                                                    Support: Core (Services with a type other than ExternalName)
+
+                                                    Support: Implementation-specific (Services with type ExternalName)
+                                                  maxLength: 63
+                                                  minLength: 1
+                                                  pattern: ^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$
+                                                  type: string
+                                                name:
+                                                  description: Name is the name of
+                                                    the referent.
+                                                  maxLength: 253
+                                                  minLength: 1
+                                                  type: string
+                                                namespace:
+                                                  description: |-
+                                                    Namespace is the namespace of the backend. When unspecified, the local
+                                                    namespace is inferred.
+
+                                                    Note that when a namespace different than the local namespace is specified,
+                                                    a ReferenceGrant object is required in the referent namespace to allow that
+                                                    namespace's owner to accept the reference. See the ReferenceGrant
+                                                    documentation for details.
+
+                                                    Support: Core
+                                                  maxLength: 63
+                                                  minLength: 1
+                                                  pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                                                  type: string
+                                                port:
+                                                  description: |-
+                                                    Port specifies the destination port number to use for this resource.
+                                                    Port is required when the referent is a Kubernetes Service. In this
+                                                    case, the port number is the service port number, not the target port.
+                                                    For other resources, destination port might be derived from the referent
+                                                    resource or this field.
+                                                  format: int32
+                                                  maximum: 65535
+                                                  minimum: 1
+                                                  type: integer
+                                                weight:
+                                                  default: 1
+                                                  description: |-
+                                                    Weight specifies the proportion of requests forwarded to the referenced
+                                                    backend. This is computed as weight/(sum of all weights in this
+                                                    BackendRefs list). For non-zero values, there may be some epsilon from
+                                                    the exact proportion defined here depending on the precision an
+                                                    implementation supports. Weight is not a percentage and the sum of
+                                                    weights does not need to equal 100.
+
+                                                    If only one backend is specified and it has a weight greater than 0, 100%
+                                                    of the traffic is forwarded to that backend. If weight is set to 0, no
+                                                    traffic should be forwarded for this entry. If unspecified, weight
+                                                    defaults to 1.
+
+                                                    Support for this field varies based on the context where used.
+                                                  format: int32
+                                                  maximum: 1000000
+                                                  minimum: 0
+                                                  type: integer
+                                              required:
+                                              - name
+                                              type: object
+                                              x-kubernetes-validations:
+                                              - message: Must have port for Service
+                                                  reference
+                                                rule: '(size(self.group) == 0 && self.kind
+                                                  == ''Service'') ? has(self.port)
+                                                  : true'
+                                            path:
+                                              description: |-
+                                                The path to use for the OTLP/HTTP request.
+                                                Defaults to the standard OTLP path (`/v1/logs` for access logs, `/v1/traces` for tracing).
+                                                Override this if the collector endpoint is exposed at a different path.
+                                              maxLength: 2048
+                                              pattern: ^/[-a-zA-Z0-9@:%.+~#?&/=_]+$
+                                              type: string
+                                            requestHeadersToAdd:
+                                              description: Additional request headers
+                                                to add to each request sent to the
+                                                HTTP service.
+                                              items:
+                                                description: |-
+                                                  Header name/value pair.
+                                                  Ref: https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/core/v3/base.proto#envoy-v3-api-msg-config-core-v3-headervalue
+                                                properties:
+                                                  key:
+                                                    description: Header name.
+                                                    minLength: 1
+                                                    type: string
+                                                  value:
+                                                    description: Header value.
+                                                    type: string
+                                                required:
+                                                - key
+                                                type: object
+                                              type: array
+                                            timeout:
+                                              description: The timeout for the HTTP
+                                                request. Defaults to 2s if not set.
                                               maxLength: 32
                                               type: string
                                               x-kubernetes-validations:
@@ -7872,9 +8734,12 @@ spec:
                                             The name for the service. This will be populated in the ResourceSpan Resource attributes
                                             Defaults to the envoy cluster name. Ie: `<gateway-name>.<gateway-namespace>`
                                           type: string
-                                      required:
-                                      - grpcService
                                       type: object
+                                      x-kubernetes-validations:
+                                      - message: exactly one of the fields in [grpcService
+                                          httpService] must be set
+                                        rule: '[has(self.grpcService),has(self.httpService)].filter(x,x==true).size()
+                                          == 1'
                                   type: object
                                 randomSampling:
                                   description: Target percentage of requests managed
@@ -7890,6 +8755,16 @@ spec:
                                     Create separate tracing span for each upstream request if true. Defaults to false
                                     Link to envoy docs for more info
                                   type: boolean
+                                upstreamOperation:
+                                  description: |-
+                                    UpstreamOperation is the operation name of the upstream span.
+                                    It is an Envoy format string, so command operators such as
+                                    `%REQ(:AUTHORITY)%` may be used; unknown operators are replaced with an empty string.
+                                    It requires spawnUpstreamSpan to be true (enforced by validation).
+                                    Ref: https://www.envoyproxy.io/docs/envoy/latest/configuration/observability/access_log/usage#command-operators
+                                  maxLength: 2048
+                                  minLength: 1
+                                  type: string
                                 verbose:
                                   description: Whether to annotate spans with additional
                                     data. If true, spans will include logs for stream
@@ -7898,6 +8773,11 @@ spec:
                               required:
                               - provider
                               type: object
+                              x-kubernetes-validations:
+                              - message: upstreamOperation requires spawnUpstreamSpan
+                                  to be true
+                                rule: '!has(self.upstreamOperation) || (has(self.spawnUpstreamSpan)
+                                  && self.spawnUpstreamSpan)'
                             upgradeConfig:
                               description: |-
                                 UpgradeConfig contains configuration for HTTP upgrades like WebSocket.
@@ -7947,6 +8827,7 @@ spec:
                                 This is mutually exclusive with XffTrustedCIDRs.
                                 See here for more information: https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/filters/network/http_connection_manager/v3/http_connection_manager.proto#envoy-v3-api-field-extensions-filters-network-http-connection-manager-v3-httpconnectionmanager-xff-num-trusted-hops
                               format: int32
+                              maximum: 2147483647
                               minimum: 0
                               type: integer
                             xffTrustedCIDRs:
@@ -7987,6 +8868,7 @@ spec:
                             If unspecified, an implementation-defined default is applied (1MiB).
                             See here for more information: https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/listener/v3/listener.proto#envoy-v3-api-field-config-listener-v3-listener-per-connection-buffer-limit-bytes
                           format: int32
+                          maximum: 2147483647
                           minimum: 0
                           type: integer
                         proxyProtocol:
@@ -8035,6 +8917,7 @@ spec:
                               description: Maximum number of keep-alive probes to
                                 send before dropping the connection.
                               format: int32
+                              maximum: 2147483647
                               minimum: 0
                               type: integer
                             keepAliveTime:
@@ -8287,6 +9170,7 @@ spec:
                                                       description: Specifies the numerator.
                                                         Defaults to 0.
                                                       format: int32
+                                                      maximum: 2147483647
                                                       minimum: 0
                                                       type: integer
                                                   required:
@@ -8665,6 +9549,7 @@ spec:
                                                       description: Specifies the numerator.
                                                         Defaults to 0.
                                                       format: int32
+                                                      maximum: 2147483647
                                                       minimum: 0
                                                       type: integer
                                                   required:
@@ -8753,6 +9638,7 @@ spec:
                                                 description: Specifies the numerator.
                                                   Defaults to 0.
                                                 format: int32
+                                                maximum: 2147483647
                                                 minimum: 0
                                                 type: integer
                                             required:
@@ -8930,6 +9816,7 @@ spec:
                                           properties:
                                             key:
                                               description: Header name.
+                                              minLength: 1
                                               type: string
                                             value:
                                               description: Header value.
@@ -8946,6 +9833,7 @@ spec:
                                           Maximum gRPC message size that is allowed to be received. If a message over this limit is received, the gRPC stream is terminated with the RESOURCE_EXHAUSTED error.
                                           Defaults to 0, which means unlimited.
                                         format: int32
+                                        maximum: 2147483647
                                         minimum: 1
                                         type: integer
                                       retryPolicy:
@@ -8957,6 +9845,7 @@ spec:
                                             description: Specifies the allowed number
                                               of retries. Defaults to 1.
                                             format: int32
+                                            maximum: 2147483647
                                             minimum: 1
                                             type: integer
                                           retryBackOff:
@@ -8967,13 +9856,15 @@ spec:
                                               baseInterval:
                                                 description: The base interval to
                                                   be used for the next back off computation.
-                                                  It should be greater than zero and
-                                                  less than or equal to max_interval.
+                                                  Must be at least 1ms and less than
+                                                  or equal to max_interval.
                                                 maxLength: 32
                                                 type: string
                                                 x-kubernetes-validations:
                                                 - message: invalid duration value
                                                   rule: matches(self, '^([0-9]{1,5}(h|m|s|ms)){1,4}$')
+                                                - message: must be at least 1ms
+                                                  rule: duration(self) >= duration('1ms')
                                               maxInterval:
                                                 description: Specifies the maximum
                                                   interval between retries. This parameter
@@ -9066,7 +9957,9 @@ spec:
                                           zone_name, cluster_name, node_name.
                                         type: boolean
                                       grpcService:
-                                        description: Send access logs to gRPC service
+                                        description: |-
+                                          Send access logs to gRPC service
+                                          Mutually exclusive with HttpService.
                                         properties:
                                           authority:
                                             description: |-
@@ -9180,6 +10073,7 @@ spec:
                                               properties:
                                                 key:
                                                   description: Header name.
+                                                  minLength: 1
                                                   type: string
                                                 value:
                                                   description: Header value.
@@ -9196,6 +10090,7 @@ spec:
                                               Maximum gRPC message size that is allowed to be received. If a message over this limit is received, the gRPC stream is terminated with the RESOURCE_EXHAUSTED error.
                                               Defaults to 0, which means unlimited.
                                             format: int32
+                                            maximum: 2147483647
                                             minimum: 1
                                             type: integer
                                           retryPolicy:
@@ -9207,6 +10102,7 @@ spec:
                                                 description: Specifies the allowed
                                                   number of retries. Defaults to 1.
                                                 format: int32
+                                                maximum: 2147483647
                                                 minimum: 1
                                                 type: integer
                                               retryBackOff:
@@ -9217,14 +10113,16 @@ spec:
                                                   baseInterval:
                                                     description: The base interval
                                                       to be used for the next back
-                                                      off computation. It should be
-                                                      greater than zero and less than
-                                                      or equal to max_interval.
+                                                      off computation. Must be at
+                                                      least 1ms and less than or equal
+                                                      to max_interval.
                                                     maxLength: 32
                                                     type: string
                                                     x-kubernetes-validations:
                                                     - message: invalid duration value
                                                       rule: matches(self, '^([0-9]{1,5}(h|m|s|ms)){1,4}$')
+                                                    - message: must be at least 1ms
+                                                      rule: duration(self) >= duration('1ms')
                                                   maxInterval:
                                                     description: Specifies the maximum
                                                       interval between retries. This
@@ -9254,6 +10152,152 @@ spec:
                                             description: The timeout for the gRPC
                                               request. This is the timeout for a specific
                                               request
+                                            maxLength: 32
+                                            type: string
+                                            x-kubernetes-validations:
+                                            - message: invalid duration value
+                                              rule: matches(self, '^([0-9]{1,5}(h|m|s|ms)){1,4}$')
+                                        required:
+                                        - backendRef
+                                        - logName
+                                        type: object
+                                      httpService:
+                                        description: |-
+                                          Send access logs to HTTP service
+                                          Mutually exclusive with GrpcService.
+                                        properties:
+                                          backendRef:
+                                            description: |-
+                                              The backend HTTP service. Must have a resolvable hostname: a Kubernetes Service, or, for
+                                              an external endpoint not fronted by a Kubernetes Service (e.g. a SaaS OTLP collector), a
+                                              kgateway Backend of type Static.
+                                              To send the request over TLS with custom CA/SAN/mTLS settings, attach a BackendTLSPolicy
+                                              or BackendConfigPolicy.
+                                            properties:
+                                              group:
+                                                default: ""
+                                                description: |-
+                                                  Group is the group of the referent. For example, "gateway.networking.k8s.io".
+                                                  When unspecified or empty string, core API group is inferred.
+                                                maxLength: 253
+                                                pattern: ^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                                type: string
+                                              kind:
+                                                default: Service
+                                                description: |-
+                                                  Kind is the Kubernetes resource kind of the referent. For example
+                                                  "Service".
+
+                                                  Defaults to "Service" when not specified.
+
+                                                  ExternalName services can refer to CNAME DNS records that may live
+                                                  outside of the cluster and as such are difficult to reason about in
+                                                  terms of conformance. They also may not be safe to forward to (see
+                                                  CVE-2021-25740 for more information). Implementations SHOULD NOT
+                                                  support ExternalName Services.
+
+                                                  Support: Core (Services with a type other than ExternalName)
+
+                                                  Support: Implementation-specific (Services with type ExternalName)
+                                                maxLength: 63
+                                                minLength: 1
+                                                pattern: ^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$
+                                                type: string
+                                              name:
+                                                description: Name is the name of the
+                                                  referent.
+                                                maxLength: 253
+                                                minLength: 1
+                                                type: string
+                                              namespace:
+                                                description: |-
+                                                  Namespace is the namespace of the backend. When unspecified, the local
+                                                  namespace is inferred.
+
+                                                  Note that when a namespace different than the local namespace is specified,
+                                                  a ReferenceGrant object is required in the referent namespace to allow that
+                                                  namespace's owner to accept the reference. See the ReferenceGrant
+                                                  documentation for details.
+
+                                                  Support: Core
+                                                maxLength: 63
+                                                minLength: 1
+                                                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                                                type: string
+                                              port:
+                                                description: |-
+                                                  Port specifies the destination port number to use for this resource.
+                                                  Port is required when the referent is a Kubernetes Service. In this
+                                                  case, the port number is the service port number, not the target port.
+                                                  For other resources, destination port might be derived from the referent
+                                                  resource or this field.
+                                                format: int32
+                                                maximum: 65535
+                                                minimum: 1
+                                                type: integer
+                                              weight:
+                                                default: 1
+                                                description: |-
+                                                  Weight specifies the proportion of requests forwarded to the referenced
+                                                  backend. This is computed as weight/(sum of all weights in this
+                                                  BackendRefs list). For non-zero values, there may be some epsilon from
+                                                  the exact proportion defined here depending on the precision an
+                                                  implementation supports. Weight is not a percentage and the sum of
+                                                  weights does not need to equal 100.
+
+                                                  If only one backend is specified and it has a weight greater than 0, 100%
+                                                  of the traffic is forwarded to that backend. If weight is set to 0, no
+                                                  traffic should be forwarded for this entry. If unspecified, weight
+                                                  defaults to 1.
+
+                                                  Support for this field varies based on the context where used.
+                                                format: int32
+                                                maximum: 1000000
+                                                minimum: 0
+                                                type: integer
+                                            required:
+                                            - name
+                                            type: object
+                                            x-kubernetes-validations:
+                                            - message: Must have port for Service
+                                                reference
+                                              rule: '(size(self.group) == 0 && self.kind
+                                                == ''Service'') ? has(self.port) :
+                                                true'
+                                          logName:
+                                            description: name of log stream
+                                            type: string
+                                          path:
+                                            description: |-
+                                              The path to use for the OTLP/HTTP request.
+                                              Defaults to the standard OTLP path (`/v1/logs` for access logs, `/v1/traces` for tracing).
+                                              Override this if the collector endpoint is exposed at a different path.
+                                            maxLength: 2048
+                                            pattern: ^/[-a-zA-Z0-9@:%.+~#?&/=_]+$
+                                            type: string
+                                          requestHeadersToAdd:
+                                            description: Additional request headers
+                                              to add to each request sent to the HTTP
+                                              service.
+                                            items:
+                                              description: |-
+                                                Header name/value pair.
+                                                Ref: https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/core/v3/base.proto#envoy-v3-api-msg-config-core-v3-headervalue
+                                              properties:
+                                                key:
+                                                  description: Header name.
+                                                  minLength: 1
+                                                  type: string
+                                                value:
+                                                  description: Header value.
+                                                  type: string
+                                              required:
+                                              - key
+                                              type: object
+                                            type: array
+                                          timeout:
+                                            description: The timeout for the HTTP
+                                              request. Defaults to 2s if not set.
                                             maxLength: 32
                                             type: string
                                             x-kubernetes-validations:
@@ -9307,9 +10351,12 @@ spec:
                                               type: object
                                             type: array
                                         type: object
-                                    required:
-                                    - grpcService
                                     type: object
+                                    x-kubernetes-validations:
+                                    - message: exactly one of the fields in [grpcService
+                                        httpService] must be set
+                                      rule: '[has(self.grpcService),has(self.httpService)].filter(x,x==true).size()
+                                        == 1'
                                 type: object
                               maxItems: 16
                               type: array
@@ -9706,6 +10753,7 @@ spec:
                               For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
                               with respect to the current state of the instance.
                             format: int64
+                            maximum: 9223372036854774784
                             minimum: 0
                             type: integer
                           reason:

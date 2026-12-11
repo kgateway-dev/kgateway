@@ -142,6 +142,13 @@ type ListenerDefaultConfig struct {
 	// allowing different listeners on the same port to enforce different mTLS trust boundaries.
 	// When configured on a ListenerPolicy targeting a specific listener (via sectionName),
 	// it overrides any Gateway-level mTLS configuration for that listener.
+	// When configured on a ListenerPolicy targeting the whole Gateway (no sectionName), it applies to
+	// every TLS-terminating listener of the Gateway, including those of attached ListenerSets, and it
+	// overrides the Gateway's spec.tls.frontend validation (default and perPort) for those listeners.
+	// A ListenerPolicy targeting a specific listener takes precedence over it, even when that policy's CA
+	// certificates cannot be fetched: if it requires client certificates the listener fails, otherwise the
+	// Gateway's spec.tls.frontend validation applies to the listener.
+	// CA certificate references without a namespace are resolved in the ListenerPolicy's namespace.
 	//
 	// Security Note: Per-listener CA certificate validation can be bypassed in scenarios where
 	// wildcard listeners (e.g., *.example.com) overlap with more specific hostnames on the same port,
@@ -460,8 +467,8 @@ type LocalReplyMapper struct {
 	// A filter that determines if this mapper should apply.
 	// +required
 	Filter AccessLogFilter `json:"filter"`
-	// New response status code for the reply if specified.
-	// +kubebuilder:validation:Minimum=100
+	// New response status code for the reply if specified. Must be between 200 and 599.
+	// +kubebuilder:validation:Minimum=200
 	// +kubebuilder:validation:Maximum=599
 	// +optional
 	StatusCode *uint32 `json:"statusCode,omitempty"`
@@ -484,13 +491,13 @@ type LocalReplyMapper struct {
 type ListenerHTTP2ProtocolOptions struct {
 	// InitialStreamWindowSize is the initial window size for the stream.
 	// Valid values range from 65535 (2^16 - 1, HTTP/2 default) to 2147483647 (2^31 - 1, HTTP/2 maximum).
-	// Defaults to 268435456 (256 * 1024 * 1024).
+	// Defaults to 16777216 (16 * 1024 * 1024).
 	// Values can be specified with units like "64Ki".
 	// +optional
 	InitialStreamWindowSize *resource.Quantity `json:"initialStreamWindowSize,omitempty"`
 
 	// InitialConnectionWindowSize is similar to InitialStreamWindowSize, but for the connection level.
-	// Same range and default value as InitialStreamWindowSize.
+	// Same range as InitialStreamWindowSize. Defaults to 25165824 (24 * 1024 * 1024).
 	// Values can be specified with units like "64Ki".
 	// +optional
 	InitialConnectionWindowSize *resource.Quantity `json:"initialConnectionWindowSize,omitempty"`
@@ -597,10 +604,52 @@ type CommonGrpcService struct {
 	RetryPolicy *RetryPolicy `json:"retryPolicy,omitempty"`
 }
 
+// Common HTTP service configuration created by setting `http_service` as the OTLP exporter transport.
+// Ref: https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/core/v3/http_service.proto
+type CommonHttpService struct {
+	// The backend HTTP service. Must have a resolvable hostname: a Kubernetes Service, or, for
+	// an external endpoint not fronted by a Kubernetes Service (e.g. a SaaS OTLP collector), a
+	// kgateway Backend of type Static.
+	// To send the request over TLS with custom CA/SAN/mTLS settings, attach a BackendTLSPolicy
+	// or BackendConfigPolicy.
+	// +required
+	BackendRef gwv1.BackendRef `json:"backendRef"`
+
+	// The path to use for the OTLP/HTTP request.
+	// Defaults to the standard OTLP path (`/v1/logs` for access logs, `/v1/traces` for tracing).
+	// Override this if the collector endpoint is exposed at a different path.
+	// +optional
+	// +kubebuilder:validation:MaxLength=2048
+	// +kubebuilder:validation:Pattern="^/[-a-zA-Z0-9@:%.+~#?&/=_]+$"
+	Path *string `json:"path,omitempty"`
+
+	// The timeout for the HTTP request. Defaults to 2s if not set.
+	// +optional
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:MaxLength=32
+	// +kubebuilder:validation:XValidation:rule="matches(self, '^([0-9]{1,5}(h|m|s|ms)){1,4}$')",message="invalid duration value"
+	Timeout *metav1.Duration `json:"timeout,omitempty"`
+
+	// Additional request headers to add to each request sent to the HTTP service.
+	// +optional
+	RequestHeadersToAdd []HeaderValue `json:"requestHeadersToAdd,omitempty"`
+}
+
+// Common configuration for HTTP access logs.
+// Ref: https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/core/v3/http_service.proto
+type CommonAccessLogHttpService struct {
+	CommonHttpService `json:",inline"`
+
+	// name of log stream
+	// +required
+	LogName string `json:"logName"`
+}
+
 // Header name/value pair.
 // Ref: https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/core/v3/base.proto#envoy-v3-api-msg-config-core-v3-headervalue
 type HeaderValue struct {
 	// Header name.
+	// +kubebuilder:validation:MinLength=1
 	// +required
 	Key string `json:"key"`
 
@@ -626,11 +675,12 @@ type RetryPolicy struct {
 // Configuration defining a jittered exponential back off strategy.
 // Ref: https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/core/v3/backoff.proto#envoy-v3-api-msg-config-core-v3-backoffstrategy
 type BackoffStrategy struct {
-	// The base interval to be used for the next back off computation. It should be greater than zero and less than or equal to max_interval.
+	// The base interval to be used for the next back off computation. Must be at least 1ms and less than or equal to max_interval.
 	// +required
 	// +kubebuilder:validation:Type=string
 	// +kubebuilder:validation:MaxLength=32
 	// +kubebuilder:validation:XValidation:rule="matches(self, '^([0-9]{1,5}(h|m|s|ms)){1,4}$')",message="invalid duration value"
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1ms')",message="must be at least 1ms"
 	BaseInterval metav1.Duration `json:"baseInterval"`
 
 	// Specifies the maximum interval between retries. This parameter is optional, but must be greater than or equal to the base_interval if set. The default is 10 times the base_interval.
@@ -643,10 +693,17 @@ type BackoffStrategy struct {
 
 // OpenTelemetryAccessLogService represents the OTel configuration for access logs.
 // Ref: https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/access_loggers/open_telemetry/v3/logs_service.proto
+// +kubebuilder:validation:ExactlyOneOf=grpcService;httpService
 type OpenTelemetryAccessLogService struct {
 	// Send access logs to gRPC service
-	// +required
-	GrpcService CommonAccessLogGrpcService `json:"grpcService"`
+	// Mutually exclusive with HttpService.
+	// +optional
+	GrpcService *CommonAccessLogGrpcService `json:"grpcService,omitempty"`
+
+	// Send access logs to HTTP service
+	// Mutually exclusive with GrpcService.
+	// +optional
+	HttpService *CommonAccessLogHttpService `json:"httpService,omitempty"`
 
 	// OpenTelemetry LogResource fields, following Envoy access logging formatting.
 	// +optional
@@ -875,6 +932,7 @@ type GrpcStatusFilter struct {
 
 // Tracing represents the top-level Envoy's tracer.
 // Ref: https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/filters/network/http_connection_manager/v3/http_connection_manager.proto#extensions-filters-network-http-connection-manager-v3-httpconnectionmanager-tracing
+// +kubebuilder:validation:XValidation:message="upstreamOperation requires spawnUpstreamSpan to be true",rule="!has(self.upstreamOperation) || (has(self.spawnUpstreamSpan) && self.spawnUpstreamSpan)"
 type Tracing struct {
 	// Provider defines the upstream to which envoy sends traces
 	// +required
@@ -915,6 +973,27 @@ type Tracing struct {
 	// Link to envoy docs for more info
 	// +optional
 	SpawnUpstreamSpan *bool `json:"spawnUpstreamSpan,omitempty"`
+
+	// Operation is the operation name of the downstream span.
+	// It is an Envoy format string, so command operators such as
+	// `%REQ(:AUTHORITY)%` may be used; unknown operators are replaced with an empty string.
+	// When set, this takes precedence over the route decorator and the
+	// `x-envoy-decorator-operation` header.
+	// Ref: https://www.envoyproxy.io/docs/envoy/latest/configuration/observability/access_log/usage#command-operators
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=2048
+	Operation *string `json:"operation,omitempty"`
+
+	// UpstreamOperation is the operation name of the upstream span.
+	// It is an Envoy format string, so command operators such as
+	// `%REQ(:AUTHORITY)%` may be used; unknown operators are replaced with an empty string.
+	// It requires spawnUpstreamSpan to be true (enforced by validation).
+	// Ref: https://www.envoyproxy.io/docs/envoy/latest/configuration/observability/access_log/usage#command-operators
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=2048
+	UpstreamOperation *string `json:"upstreamOperation,omitempty"`
 }
 
 // Describes attributes for the active span.
@@ -1039,10 +1118,17 @@ type TracingProvider struct {
 
 // OpenTelemetryTracingConfig represents the top-level Envoy's OpenTelemetry tracer.
 // See here for more information: https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/trace/v3/opentelemetry.proto.html
+// +kubebuilder:validation:ExactlyOneOf=grpcService;httpService
 type OpenTelemetryTracingConfig struct {
 	// Send traces to the gRPC service
-	// +required
-	GrpcService CommonGrpcService `json:"grpcService"`
+	// Mutually exclusive with HttpService.
+	// +optional
+	GrpcService *CommonGrpcService `json:"grpcService,omitempty"`
+
+	// Send traces to the HTTP service
+	// Mutually exclusive with GrpcService.
+	// +optional
+	HttpService *CommonHttpService `json:"httpService,omitempty"`
 
 	// The name for the service. This will be populated in the ResourceSpan Resource attributes
 	// Defaults to the envoy cluster name. Ie: `<gateway-name>.<gateway-namespace>`
@@ -1185,6 +1271,15 @@ type EnvoyHealthCheck struct {
 type GrpcStats struct {
 	// StatsForAllMethods enables emitting stats for every gRPC method seen on the
 	// listener. Mutually exclusive with methodAllowlist.
+	//
+	// Every distinct method name that a client sends creates a new set of stats,
+	// and Envoy never frees them, so clients can grow proxy memory and the
+	// /metrics output without bound by sending made-up method names. Envoy
+	// documents this option as safe only when all clients are trusted. For a
+	// listener that untrusted clients can reach, use methodAllowlist instead.
+	// Only requests that a route sends to a backend are counted, so a listener
+	// whose GRPCRoutes match only exact service and method pairs creates stats
+	// for those names alone.
 	// +optional
 	StatsForAllMethods *bool `json:"statsForAllMethods,omitempty"`
 
@@ -1225,7 +1320,9 @@ type ClientCertificateValidationConfig struct {
 
 	// CACertificateRefs contains references to Kubernetes Secrets or ConfigMaps containing
 	// CA certificates. Multiple references will be combined into a single trusted CA pool for the listener.
-	// The referenced Secrets/ConfigMaps must have a ca.crt key containing the PEM data
+	// The referenced Secrets/ConfigMaps must have a ca.crt key containing the PEM data.
+	// A reference without a namespace is resolved in the ListenerPolicy's namespace. A reference to another
+	// namespace requires a ReferenceGrant in that namespace that allows references from ListenerPolicy.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=8
 	// +required

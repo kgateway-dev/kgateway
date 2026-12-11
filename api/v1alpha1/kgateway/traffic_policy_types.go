@@ -46,7 +46,7 @@ type TrafficPolicyList struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.statPrefix) || ((!has(self.targetRefs) || self.targetRefs.all(r, r.kind == 'HTTPRoute' || r.kind == 'GRPCRoute')) && (!has(self.targetSelectors) || self.targetSelectors.all(r, r.kind == 'HTTPRoute' || r.kind == 'GRPCRoute')))",message="statPrefix can only be used when targeting HTTPRoute or GRPCRoute resources"
 // +kubebuilder:validation:XValidation:rule="!has(self.httpUpgrade) || ((!has(self.targetRefs) || self.targetRefs.all(r, r.kind == 'Gateway' || r.kind == 'HTTPRoute' || r.kind.endsWith('ListenerSet'))) && (!has(self.targetSelectors) || self.targetSelectors.all(r, r.kind == 'Gateway' || r.kind == 'HTTPRoute' || r.kind.endsWith('ListenerSet'))))",message="httpUpgrade can only be used when targeting Gateway, HTTPRoute, or ListenerSet resources"
 // +kubebuilder:validation:XValidation:rule="!has(self.httpUpgrade) || self.httpUpgrade.all(x, self.httpUpgrade.exists_one(y, y.type.lowerAscii() == x.type.lowerAscii()))",message="httpUpgrade types must be unique ignoring ASCII case"
-// +kubebuilder:validation:XValidation:rule="has(self.retry) && has(self.timeouts) ? (has(self.retry.perTryTimeout) && has(self.timeouts.request) ? duration(self.retry.perTryTimeout) < duration(self.timeouts.request) : true) : true",message="retry.perTryTimeout must be less than timeouts.request"
+// +kubebuilder:validation:XValidation:rule="!(has(self.retry) && has(self.retry.perTryTimeout) && has(self.timeouts) && has(self.timeouts.request) && duration(self.timeouts.request) != duration('0s') && duration(self.retry.perTryTimeout) > duration(self.timeouts.request))",message="retry.perTryTimeout cannot be longer than timeouts.request unless timeouts.request is 0s"
 // +kubebuilder:validation:XValidation:rule="!has(self.buffer) || has(self.buffer.disable) || !has(self.httpUpgrade) || self.httpUpgrade.size() == 0",message="buffer cannot be used together with httpUpgrade unless buffering is disabled"
 type TrafficPolicySpec struct {
 	// TargetRefs specifies the target resources by reference to attach the policy to.
@@ -114,6 +114,19 @@ type TrafficPolicySpec struct {
 	// Requests exceeding this size will return a 413 response.
 	// +optional
 	Buffer *Buffer `json:"buffer,omitempty"`
+
+	// GRPCWeb enables gRPC-Web on the targeted routes: browser gRPC-Web requests are converted
+	// to gRPC before they reach the backend, and gRPC responses are converted back to gRPC-Web.
+	// Requests that are not gRPC-Web (by `content-type`) pass through unchanged.
+	// The backend must speak gRPC. A backend that already speaks gRPC-Web does not need this.
+	// gRPC-Web is disabled unless a policy enables it. Set `grpcWeb: {}` to enable it, or
+	// `grpcWeb: {disable: {}}` to disable it for routes covered by a broader policy that
+	// enables it.
+	// Browsers making cross-origin gRPC-Web calls also need a CORS policy that allows the
+	// `x-grpc-web` and `x-user-agent` request headers and exposes the `grpc-status` and
+	// `grpc-message` response headers.
+	// +optional
+	GRPCWeb *GRPCWebPolicy `json:"grpcWeb,omitempty"`
 
 	// HTTPUpgrade configures HTTP protocol upgrades on the targeted routes.
 	// Route-level upgrade settings override the matching upgrade type configured
@@ -501,6 +514,18 @@ type LocalRateLimitPolicy struct {
 	// Gateway. If the Gateway has more than one port or HTTPS filter chain, each
 	// one enforces the limit separately. To share the bucket across the replicas
 	// of a Gateway, set shareAcrossGateway.
+	//
+	// Buckets are kept in memory by each Envoy pod and are not persisted. A
+	// bucket starts full, with maxTokens tokens, and starts full again whenever
+	// the pod restarts or Envoy reloads the configuration that holds the bucket.
+	// That configuration is the Envoy route configuration of the HTTP port or
+	// HTTPS filter chain, so any change to any route served there reloads it,
+	// including a change that another route owner makes to their own HTTPRoute
+	// on a shared Gateway. Changes to the listener reload it too.
+	// shareAcrossGateway divides the rate between replicas but does not change
+	// this. A local rate limit is therefore not a guarantee against other users
+	// of the Gateway or across replicas. For limits that must hold, use global,
+	// which counts requests in an external rate limit service.
 	// +optional
 	TokenBucket *TokenBucket `json:"tokenBucket,omitempty"`
 
@@ -905,6 +930,15 @@ type RequestDecompression struct {
 	Disable *shared.PolicyDisable `json:"disable,omitempty"`
 }
 
+// GRPCWebPolicy configures gRPC-Web to gRPC conversion.
+type GRPCWebPolicy struct {
+	// Disable gRPC-Web.
+	// Can be used to disable gRPC-Web enabled by a policy applied at a higher level in the
+	// config hierarchy.
+	// +optional
+	Disable *shared.PolicyDisable `json:"disable,omitempty"`
+}
+
 // RouteTracing configures per-route tracing overrides.
 // These settings override the listener-level tracing configuration for matched routes.
 // The tracing provider (e.g., OpenTelemetry collector endpoint) must still be
@@ -973,6 +1007,8 @@ type FaultInjectionPolicy struct {
 	// If not specified, defaults to unlimited.
 	// +optional
 	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=4294967295
+	// +kubebuilder:validation:Format=uint32
 	MaxActiveFaults *uint32 `json:"maxActiveFaults,omitempty"`
 
 	// Disable the fault injection filter.
