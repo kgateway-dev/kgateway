@@ -167,13 +167,27 @@ type OAuth2CookieConfig struct {
 }
 
 // OAuth2Credentials specifies the Oauth2 client credentials.
+//
+// +kubebuilder:validation:ExactlyOneOf=clientID;clientIDRef
 type OAuth2Credentials struct {
 	// ClientID specifies the client ID issued to the client during the registration process.
+	// Exactly one of clientID or clientIDRef must be set.
 	// Refer to https://datatracker.ietf.org/doc/html/rfc6749#section-2.3.1 for more details.
-	// +required
+	// +optional
 	//
 	// +kubebuilder:validation:MinLength=1
-	ClientID string `json:"clientID"`
+	ClientID *string `json:"clientID,omitempty"`
+
+	// ClientIDRef specifies a Secret that contains the client ID stored in the key 'client-id',
+	// as an alternative to setting clientID inline. The Secret may be the same one referenced by
+	// clientSecretRef. Note that the client ID is not confidential: it is sent to the user's browser
+	// in the redirect to the authorization endpoint.
+	// Exactly one of clientID or clientIDRef must be set.
+	// Refer to https://datatracker.ietf.org/doc/html/rfc6749#section-2.3.1 for more details.
+	// +optional
+	//
+	// +kubebuilder:validation:XValidation:message="clientIDRef.name must be set",rule="self.name != ''"
+	ClientIDRef *corev1.LocalObjectReference `json:"clientIDRef,omitempty"`
 
 	// ClientSecretRef specifies a Secret that contains the client secret stored in the key 'client-secret'
 	// to use in the authentication request to obtain the access token.

@@ -188,7 +188,7 @@ func oauth2Extension(namespace, name, issuer string) *kgateway.GatewayExtension 
 					},
 				},
 				Credentials: kgateway.OAuth2Credentials{
-					ClientID:        "kgateway",
+					ClientID:        new("kgateway"),
 					ClientSecretRef: corev1.LocalObjectReference{Name: "idp-client-secret"},
 				},
 			},
@@ -697,7 +697,7 @@ func TestOIDCProviderMigrationNeverMixesProviders(t *testing.T) {
 
 	h.edit(t, func(p *kgateway.OAuth2Provider) {
 		p.IssuerURI = new(newIssuer.URL)
-		p.Credentials.ClientID = "kgateway-v2"
+		p.Credentials.ClientID = new("kgateway-v2")
 	})
 	h.waitPending(t, newIssuer.URL)
 	require.Eventually(t, func() bool {
