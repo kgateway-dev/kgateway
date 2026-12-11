@@ -3993,6 +3993,39 @@ func TestBasic(t *testing.T) {
 		})
 	})
 
+	t.Run("ListenerPolicy with errors and optional per-listener mTLS keeps the Gateway-wide required mTLS", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/per-listener-mtls-errored-optional.yaml"},
+			outputFile: "listener-policy/per-listener-mtls-errored-optional.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("ListenerPolicy with errors and required per-listener mTLS is still enforced", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/per-listener-mtls-errored-required.yaml"},
+			outputFile: "listener-policy/per-listener-mtls-errored-required.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("ListenerPolicy with errors and optional mTLS for the whole Gateway keeps the required frontend TLS validation", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/gateway-mtls-errored-optional-frontend.yaml"},
+			outputFile: "listener-policy/gateway-mtls-errored-optional-frontend.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
 	t.Run("ListenerPolicy with mTLS for the whole Gateway", func(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"listener-policy/gateway-mtls.yaml"},

@@ -148,6 +148,9 @@ type ListenerDefaultConfig struct {
 	// A ListenerPolicy targeting a specific listener takes precedence over it, even when that policy's CA
 	// certificates cannot be fetched: if it requires client certificates the listener fails, otherwise the
 	// Gateway's spec.tls.frontend validation applies to the listener.
+	// An invalid ListenerPolicy (its Accepted condition is False) with mode Optional overrides nothing: the
+	// validation it would have replaced, from a ListenerPolicy targeting the whole Gateway or from the
+	// Gateway's spec.tls.frontend, still applies. With mode Require it is still enforced.
 	// CA certificate references without a namespace are resolved in the ListenerPolicy's namespace.
 	//
 	// Security Note: Per-listener CA certificate validation can be bypassed in scenarios where

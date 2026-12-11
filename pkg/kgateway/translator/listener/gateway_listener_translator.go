@@ -1595,7 +1595,9 @@ func frontendCertSource(port gwv1.PortNumber, frontendTLSConfig *ir.FrontendTLSC
 // Each ref is held by its own ListenerPolicy. That is not always in the namespace of the listener's parent: a
 // policy in the global policy namespace can select a Gateway by label, and a Gateway-wide policy applies to
 // ListenerSet listeners in other namespaces.
-// Returns nil if no attached ListenerPolicy configures clientCertificateValidation.
+// A ListenerPolicy that has errors and does not require client certificates is left out, so that the
+// lower-precedence sources still apply. One that requires them is kept.
+// Returns nil if no attached ListenerPolicy contributes a clientCertificateValidation.
 func listenerPolicyCertSource(attachedPolicies ir.AttachedPolicies) *clientCertSource {
 	type refKey struct {
 		fromNamespace, group, kind, name, namespace string
@@ -1612,6 +1614,12 @@ func listenerPolicyCertSource(attachedPolicies ir.AttachedPolicies) *clientCertS
 		}
 		certVal := listenerPol.GetClientCertificateValidation()
 		if certVal == nil {
+			continue
+		}
+		if len(polAtt.Errors) > 0 && !certVal.RequireClientCertificate {
+			// A policy with errors must not relax client certificate validation: its optional validation
+			// would replace the lower-precedence sources, which may require a client certificate, on a
+			// listener that keeps serving. Its status reports the errors.
 			continue
 		}
 		policyNamespace := polAtt.PolicyRef.Namespace
