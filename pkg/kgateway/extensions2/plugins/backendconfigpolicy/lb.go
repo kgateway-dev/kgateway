@@ -212,11 +212,14 @@ func buildRingHashPolicy(config *kgateway.LoadBalancer) (*envoyclusterv3.LoadBal
 			Value: uint64(*config.RingHash.MaximumRingSize), // nolint:gosec // G115: kubebuilder validation ensures safe for uint64
 		}
 	}
-	if config.RingHash.UseHostnameForHashing != nil || len(config.RingHash.HashPolicies) > 0 {
+	if config.RingHash.UseHostnameForHashing != nil || config.RingHash.HashBalanceFactor != nil || len(config.RingHash.HashPolicies) > 0 {
 		hashingLBConfig := &envoycommonv3.ConsistentHashingLbConfig{}
 		if config.RingHash.UseHostnameForHashing != nil {
 			useHostnameForHashing = *config.RingHash.UseHostnameForHashing
 			hashingLBConfig.UseHostnameForHashing = *config.RingHash.UseHostnameForHashing
+		}
+		if config.RingHash.HashBalanceFactor != nil {
+			hashingLBConfig.HashBalanceFactor = &wrapperspb.UInt32Value{Value: *config.RingHash.HashBalanceFactor}
 		}
 		hashingLBConfig.HashPolicy = constructHashPolicy(config.RingHash.HashPolicies)
 		ringHash.ConsistentHashingLbConfig = hashingLBConfig
@@ -243,11 +246,14 @@ func buildMaglevPolicy(config *kgateway.LoadBalancer) (*envoyclusterv3.LoadBalan
 	maglev := &envoymaglevv3.Maglev{}
 	useHostnameForHashing := false
 
-	if config.Maglev.UseHostnameForHashing != nil || len(config.Maglev.HashPolicies) > 0 {
+	if config.Maglev.UseHostnameForHashing != nil || config.Maglev.HashBalanceFactor != nil || len(config.Maglev.HashPolicies) > 0 {
 		hashingLBConfig := &envoycommonv3.ConsistentHashingLbConfig{}
 		if config.Maglev.UseHostnameForHashing != nil {
 			useHostnameForHashing = *config.Maglev.UseHostnameForHashing
 			hashingLBConfig.UseHostnameForHashing = *config.Maglev.UseHostnameForHashing
+		}
+		if config.Maglev.HashBalanceFactor != nil {
+			hashingLBConfig.HashBalanceFactor = &wrapperspb.UInt32Value{Value: *config.Maglev.HashBalanceFactor}
 		}
 		hashingLBConfig.HashPolicy = constructHashPolicy(config.Maglev.HashPolicies)
 		maglev.ConsistentHashingLbConfig = hashingLBConfig

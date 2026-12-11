@@ -16,10 +16,12 @@ import (
 	roundrobinv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/load_balancing_policies/round_robin/v3"
 	typev3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/yaml"
 
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/utils"
@@ -1023,4 +1025,101 @@ func TestLoadBalancerConfigIREqualsWithZoneAware(t *testing.T) {
 		}
 		assert.False(t, a.Equals(b))
 	})
+}
+
+// TestLoadBalancerHashBalanceFactor parses a BackendConfigPolicy loadBalancer
+// fragment exactly as the API server would and verifies that hashBalanceFactor
+// reaches the typed Envoy consistent-hashing config. Parsing from YAML (rather
+// than building the Go struct directly) keeps this a black-box check that the
+// field is actually exposed on the CRD, not just wired into translation.
+func TestLoadBalancerHashBalanceFactor(t *testing.T) {
+	tests := []struct {
+		name      string
+		config    string
+		extension string
+		factor    uint32
+	}{
+		{
+			name: "ringHash",
+			config: `
+loadBalancer:
+  ringHash:
+    hashBalanceFactor: 150
+`,
+			extension: "envoy.load_balancing_policies.ring_hash",
+			factor:    150,
+		},
+		{
+			name: "ringHash alongside hash policies",
+			config: `
+loadBalancer:
+  ringHash:
+    hashBalanceFactor: 200
+    hashPolicies:
+    - header:
+        name: x-user-id
+`,
+			extension: "envoy.load_balancing_policies.ring_hash",
+			factor:    200,
+		},
+		{
+			name: "maglev",
+			config: `
+loadBalancer:
+  maglev:
+    hashBalanceFactor: 125
+`,
+			extension: "envoy.load_balancing_policies.maglev",
+			factor:    125,
+		},
+		{
+			name: "maglev alongside hash policies",
+			config: `
+loadBalancer:
+  maglev:
+    hashBalanceFactor: 175
+    hashPolicies:
+    - cookie:
+        name: session-id
+`,
+			extension: "envoy.load_balancing_policies.maglev",
+			factor:    175,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var fragment struct {
+				LoadBalancer *kgateway.LoadBalancer `json:"loadBalancer,omitempty"`
+			}
+			require.NoError(t, yaml.Unmarshal([]byte(test.config), &fragment))
+			require.NotNil(t, fragment.LoadBalancer)
+
+			ir, err := translateLoadBalancerConfig(fragment.LoadBalancer, "policy", "default")
+			require.NoError(t, err)
+
+			cluster := &envoyclusterv3.Cluster{Name: "test"}
+			applyLoadBalancerConfig(ir, cluster)
+
+			policies := cluster.GetLoadBalancingPolicy().GetPolicies()
+			require.Len(t, policies, 1)
+			typedCfg := policies[0].GetTypedExtensionConfig()
+			require.Equal(t, test.extension, typedCfg.GetName())
+
+			msg, err := utils.AnyToMessage(typedCfg.GetTypedConfig())
+			require.NoError(t, err)
+
+			var got *wrapperspb.UInt32Value
+			switch m := msg.(type) {
+			case *ringhashv3.RingHash:
+				got = m.GetConsistentHashingLbConfig().GetHashBalanceFactor()
+			case *maglevv3.Maglev:
+				got = m.GetConsistentHashingLbConfig().GetHashBalanceFactor()
+			default:
+				t.Fatalf("unexpected load balancing policy type %T", msg)
+			}
+			require.NotNil(t, got, "hashBalanceFactor was not translated to Envoy's consistent hashing config")
+			assert.Equal(t, test.factor, got.GetValue())
+		})
+	}
 }
