@@ -6,6 +6,14 @@ kgateway is a control plane implementing the Kubernetes Gateway API for Envoy. I
 ### Translation Pipeline
 Translation runs in 3 phases: Policy → IR, then HTTPRoute/Gateway → IR with policies attached, then IR → xDS. See `/devel/architecture/overview.md` and the translation diagram at `/devel/architecture/translation.svg`.
 
+### Translation Terminology (PRs and Comments)
+Follow `/devel/contributing/translation-terminology.md` for PR text, release notes, comments, and test descriptions.
+- Distinguish **Gateway listeners**, **IR listeners**, and **Envoy listeners**; qualify again whenever the layer changes.
+- Distinguish **Gateway listener/HTTPRoute hostnames** (configuration), **SNI matching** (connection/filter-chain selection), and **HTTP authority / virtual-host domains** (request/virtual-host selection). TLSRoute hostnames are SNI patterns, not HTTP authority constraints.
+- Do not imply SNI selects an HTTP route or assume a 1:1 Gateway-listener-to-Envoy-listener mapping.
+- Distinguish HTTPS termination from TLS passthrough, owning Gateway listeners from winning routes, and status conditions from runtime behavior. Name failures precisely: xDS rejection, connection close, and HTTP 421 are different; 421 is not a redirect.
+- Keep wording short by choosing precise nouns, not by dropping the layer or matching stage. Each title, release note, and separate comment must be understandable on its own.
+
 ### Plugin System
 kgateway translates Kubernetes Gateway API resources into Envoy configuration. Plugins *contribute* to that translation, usually by adding a new CRD (most commonly a Policy CRD) that users create to express their desired configuration. Policy CRDs attach to Gateway API resources via `targetRefs` or `targetSelectors`; kgateway manages the attachment during translation.
 
