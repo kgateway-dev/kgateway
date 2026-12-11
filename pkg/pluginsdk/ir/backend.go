@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"strconv"
 	"strings"
@@ -465,7 +466,9 @@ type Secret struct {
 	// original object. Opaque to us other than metadata.
 	Obj metav1.Object
 
-	// +krtEqualsTodo evaluate secret data equality handling
+	// Data is compared directly. versionEquals(Obj) only reads resourceVersion when generation
+	// is zero, and a Secret created with metadata.generation set keeps that generation across
+	// data updates, so the version alone can miss a rotation.
 	Data map[string][]byte
 
 	// TLSValidation keeps the result of ValidateTLS, so the listeners that reference this
@@ -481,7 +484,9 @@ func (c Secret) ResourceName() string {
 }
 
 func (c Secret) Equals(in Secret) bool {
-	return c.ObjectSource.Equals(in.ObjectSource) && versionEquals(c.Obj, in.Obj)
+	return c.ObjectSource.Equals(in.ObjectSource) &&
+		versionEquals(c.Obj, in.Obj) &&
+		maps.EqualFunc(c.Data, in.Data, bytes.Equal)
 }
 
 var (
@@ -535,9 +540,18 @@ func (c Listener) Equals(in Listener) bool {
 	if c.Parent != nil && !versionEquals(c.Parent, in.Parent) {
 		return false
 	}
-	return reflect.DeepEqual(c.Listener, in.Listener) &&
+	return reflect.DeepEqual(c.Listener, in.Listener) && //nolint:krtequals // gwv1.Listener is a large upstream API type with no protos: DeepEqual can only err toward a needless recompute, while a hand-written comparison would miss fields added upstream
 		c.AttachedPolicies.Equals(in.AttachedPolicies) &&
-		reflect.DeepEqual(c.PolicyAncestorRef, in.PolicyAncestorRef)
+		parentRefEquals(c.PolicyAncestorRef, in.PolicyAncestorRef)
+}
+
+func parentRefEquals(a, b gwv1.ParentReference) bool {
+	return ptr.Equal(a.Group, b.Group) &&
+		ptr.Equal(a.Kind, b.Kind) &&
+		ptr.Equal(a.Namespace, b.Namespace) &&
+		a.Name == b.Name &&
+		ptr.Equal(a.SectionName, b.SectionName) &&
+		ptr.Equal(a.Port, b.Port)
 }
 
 type GatewayForDeployer struct {

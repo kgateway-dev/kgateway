@@ -179,7 +179,7 @@ var _ json.Marshaler = LocalityLbMap{}
 type EndpointsForBackend struct {
 	// preserve the labels from the original backend object
 	// for use in endpoints plugins
-	// +krtEqualsTodo include backend labels in equality or confirm omission
+	// +noKrtEquals hashed into upstreamHash (NewEndpointsForBackend), which Equals compares
 	BackendLabels map[string]string
 
 	// AttachedPolicies carries the policy attachment view already resolved for
@@ -188,7 +188,11 @@ type EndpointsForBackend struct {
 	// +noKrtEquals
 	AttachedPolicies AttachedPolicies
 
-	// +krtEqualsTodo compare load-balanced endpoint map
+	// LbEps is summarized by epsEqualityHash, the wrapping sum of each endpoint's finalized
+	// digest (locality, labels and LbEndpoint), and endpointCount. Summing keeps the result
+	// independent of order while every occurrence still counts, so duplicates do not cancel.
+	// Writers must go through Add, ReuseEndpoint, ReuseEndpointsFrom or AdoptEndpointsFrom.
+	// +noKrtEquals epsEqualityHash and endpointCount summarize it (see above), and Equals compares both
 	LbEps                LocalityLbMap
 	ClusterName          string
 	UpstreamResourceName string
@@ -202,7 +206,7 @@ type EndpointsForBackend struct {
 	epsEqualityHash   uint64
 	// endpointCount is the number of endpoints across all localities. The
 	// equality hash needs the empty/non-empty distinction, and it cannot be
-	// derived from epsEqualityHash: a non-empty set can xor to zero. Maintaining
+	// derived from epsEqualityHash: a non-empty set can sum to zero. Maintaining
 	// it here keeps every writer — Add, ReuseEndpointsFrom, AdoptEndpointsFrom —
 	// answering that question the same way.
 	endpointCount        int
@@ -306,7 +310,14 @@ func hashEndpoints(l PodLocality, emd EndpointWithMd) uint64 {
 
 	utils.HashUint64(hasher, utils.HashLabels(emd.EndpointMd.Labels))
 	utils.HashProtoWithHasher(hasher, emd.LbEndpoint)
-	return hasher.Sum64()
+
+	// The digests are summed (see addWithEndpointHash), and FNV-1a ends with a multiply, so
+	// the raw digests of nearby addresses can sum to the same total ({.1, .4} and {.2, .3}).
+	// The SplitMix64 finalizer spreads every input bit across the digest first.
+	digest := hasher.Sum64()
+	digest = (digest ^ (digest >> 30)) * 0xbf58476d1ce4e5b9
+	digest = (digest ^ (digest >> 27)) * 0x94d049bb133111eb
+	return digest ^ (digest >> 31)
 }
 
 func hash(a, b uint64) uint64 {
@@ -339,9 +350,9 @@ func (e *EndpointsForBackend) ReuseEndpoint(l PodLocality, emd EndpointWithMd) {
 }
 
 func (e *EndpointsForBackend) addWithEndpointHash(l PodLocality, emd EndpointWithMd, endpointHash uint64) {
-	// xor it as we dont care about order - if we have the same endpoints in the same locality
-	// we are good.
-	e.epsEqualityHash ^= endpointHash
+	// Sum rather than xor: both ignore order, but with xor a pair of identical endpoints
+	// cancels, so [A, A] and [B, B] would hash the same.
+	e.epsEqualityHash += endpointHash
 	emd.endpointEqualityHash = endpointHash
 	e.LbEps[l] = append(e.LbEps[l], emd)
 	e.endpointCount++

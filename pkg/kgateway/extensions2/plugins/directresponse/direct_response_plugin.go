@@ -46,7 +46,7 @@ func (d *directResponse) Equals(in any) bool {
 	// pointers and `==` would spuriously report inequality, triggering needless
 	// re-translation. DirectResponseSpec is a plain (non-proto) API type, so a
 	// value-based DeepEqual is correct here.
-	return reflect.DeepEqual(d.spec, d2.spec)
+	return reflect.DeepEqual(d.spec, d2.spec) //nolint:krtequals // see above: plain API type with no protos, so DeepEqual compares by value
 }
 
 type directResponsePluginGwPass struct {
