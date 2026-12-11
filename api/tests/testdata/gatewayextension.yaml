@@ -213,6 +213,47 @@ spec:
         port: 80
     statusOnError: 418
 ---
+# GatewayExtension: extAuth accepts percentEnabled in [0, 100]
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: gwext-extauth-percent-enabled
+spec:
+  extAuth:
+    grpcService:
+      backendRef:
+        name: ext-authz
+        port: 80
+    percentEnabled: 0
+---
+# GatewayExtension: extAuth rejects percentEnabled above 100
+_err: 'spec.extAuth.percentEnabled: Invalid value: 101: spec.extAuth.percentEnabled in body should be less than or equal to 100'
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: gwext-extauth-percent-enabled-too-high
+spec:
+  extAuth:
+    grpcService:
+      backendRef:
+        name: ext-authz
+        port: 80
+    percentEnabled: 101
+---
+# GatewayExtension: extAuth rejects negative percentEnabled
+_err: 'spec.extAuth.percentEnabled: Invalid value: -1: spec.extAuth.percentEnabled in body should be greater than or equal to 0'
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: gwext-extauth-percent-enabled-negative
+spec:
+  extAuth:
+    grpcService:
+      backendRef:
+        name: ext-authz
+        port: 80
+    percentEnabled: -1
+---
 # GatewayExtension: extProc messageTimeout must be at most 1h
 _err: 'timeout must be at most 1h.'
 apiVersion: gateway.kgateway.dev/v1alpha1
