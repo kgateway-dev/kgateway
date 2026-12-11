@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/kgateway-dev/kgateway/v2/test/testutils/equalstest"
@@ -97,21 +96,21 @@ func TestPolicyRefEquals(t *testing.T) {
 func TestParentRefEquals(t *testing.T) {
 	base := func() gwv1.ParentReference {
 		return gwv1.ParentReference{
-			Group:       ptr.To(gwv1.Group("g")),
-			Kind:        ptr.To(gwv1.Kind("k")),
-			Namespace:   ptr.To(gwv1.Namespace("ns")),
+			Group:       new(gwv1.Group("g")),
+			Kind:        new(gwv1.Kind("k")),
+			Namespace:   new(gwv1.Namespace("ns")),
 			Name:        "n",
-			SectionName: ptr.To(gwv1.SectionName("s")),
-			Port:        ptr.To(gwv1.PortNumber(80)),
+			SectionName: new(gwv1.SectionName("s")),
+			Port:        new(gwv1.PortNumber(80)),
 		}
 	}
 	cases := []equalstest.Case[gwv1.ParentReference]{
-		{Field: "Group", Mutate: func(r *gwv1.ParentReference) { r.Group = ptr.To(gwv1.Group("x")) }},
+		{Field: "Group", Mutate: func(r *gwv1.ParentReference) { r.Group = new(gwv1.Group("x")) }},
 		{Field: "Kind", Mutate: func(r *gwv1.ParentReference) { r.Kind = nil }},
-		{Field: "Namespace", Mutate: func(r *gwv1.ParentReference) { r.Namespace = ptr.To(gwv1.Namespace("x")) }},
+		{Field: "Namespace", Mutate: func(r *gwv1.ParentReference) { r.Namespace = new(gwv1.Namespace("x")) }},
 		{Field: "Name", Mutate: func(r *gwv1.ParentReference) { r.Name = "x" }},
 		{Field: "SectionName", Mutate: func(r *gwv1.ParentReference) { r.SectionName = nil }},
-		{Field: "Port", Mutate: func(r *gwv1.ParentReference) { r.Port = ptr.To(gwv1.PortNumber(81)) }},
+		{Field: "Port", Mutate: func(r *gwv1.ParentReference) { r.Port = new(gwv1.PortNumber(81)) }},
 	}
 	equalstest.Run(t, base, parentRefEquals, cases, nil)
 }
