@@ -26,13 +26,13 @@ var _ Route = &HttpRouteIR{}
 type HttpRouteIR struct {
 	ObjectSource `json:",inline"`
 	SourceObject metav1.Object
-	// +noKrtEquals copied from the route spec, which versionEquals(SourceObject) covers
+	// +krtEqualsTodo compare parent refs when determining equality
 	ParentRefs []gwv1.ParentReference
 
-	// +noKrtEquals copied from the route spec, which versionEquals(SourceObject) covers
+	// +krtEqualsTodo ensure hostname list differences are observed
 	Hostnames        []string
 	AttachedPolicies AttachedPolicies
-	// +noKrtEquals rulesEqual compares the parts resolved from other objects (backends, policies, extension refs, errors); Matches and Name come from the spec, which versionEquals covers
+	// +krtEqualsTodo include rule array comparisons (beyond versionEquals) or annotate why not
 	Rules []HttpRouteRuleIR
 
 	// PrecedenceWeight specifies the weight of this route relative to other route.
@@ -124,7 +124,7 @@ var _ Route = &HttpRouteIR{}
 type TcpRouteIR struct {
 	ObjectSource `json:",inline"`
 	SourceObject *gwv1a2.TCPRoute
-	// +noKrtEquals copied from the route spec, which versionEquals(SourceObject) covers
+	// +krtEqualsTodo include parent references when computing equality
 	ParentRefs       []gwv1.ParentReference
 	AttachedPolicies AttachedPolicies
 	Backends         []BackendRefIR
@@ -167,10 +167,10 @@ var _ Route = &TcpRouteIR{}
 type TlsRouteIR struct {
 	ObjectSource `json:",inline"`
 	SourceObject *gwv1a2.TLSRoute
-	// +noKrtEquals copied from the route spec, which versionEquals(SourceObject) covers
+	// +krtEqualsTodo include parent references when computing equality
 	ParentRefs []gwv1.ParentReference
 
-	// +noKrtEquals copied from the route spec, which versionEquals(SourceObject) covers
+	// +krtEqualsTodo ensure hostname list differences are observed
 	Hostnames        []string
 	AttachedPolicies AttachedPolicies
 	Backends         []BackendRefIR

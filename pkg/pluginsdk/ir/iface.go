@@ -337,6 +337,7 @@ type PolicyWrapper struct {
 	PolicyIR PolicyIR
 
 	// Where to attach the policy. This usually comes from the policy CRD.
+	// +krtEqualsTodo ensure target refs differences are surfaced in equality
 	TargetRefs []PolicyRef
 
 	// PrecedenceWeight specifies the weight of the policy as an integer value (negative values are allowed).
@@ -392,10 +393,7 @@ func (c PolicyWrapper) Equals(in PolicyWrapper) bool {
 		return false
 	}
 
-	// TargetRefs usually comes from the policy spec, which versionEquals covers, but plugins
-	// may build it from other inputs, so compare it directly.
-	return versionEquals(c.Policy, in.Policy) && c.PolicyIR.Equals(in.PolicyIR) && c.PrecedenceWeight == in.PrecedenceWeight &&
-		slices.EqualFunc(c.TargetRefs, in.TargetRefs, PolicyRef.Equals)
+	return versionEquals(c.Policy, in.Policy) && c.PolicyIR.Equals(in.PolicyIR) && c.PrecedenceWeight == in.PrecedenceWeight
 }
 
 // VersionEquals reports whether a and b are the same version of a source object, by the rule

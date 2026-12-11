@@ -22,6 +22,7 @@ import (
 )
 
 type EndpointsSettings struct {
+	// +krtEqualsTodo propagate AutoMtls setting into equality
 	EnableAutoMtls bool
 }
 
@@ -32,7 +33,7 @@ var (
 )
 
 func (p EndpointsSettings) Equals(in EndpointsSettings) bool {
-	return p.EnableAutoMtls == in.EnableAutoMtls
+	return p == in
 }
 
 func (p EndpointsSettings) ResourceName() string {

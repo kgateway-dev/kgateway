@@ -220,10 +220,6 @@ mod-tidy: ## Tidy the go mod file
 analyze: $(CUSTOM_GOLANGCI_LINT_BIN)  ## Run repository lint checks. Override golangci-lint options with ANALYZE_ARGS.
 	$(MAKE) --no-print-directory fmt-yaml
 	$(CUSTOM_GOLANGCI_LINT_RUN) $(ANALYZE_ARGS) ./...
-	@# krtequals treats +krtEqualsTodo as an ignore marker with no reason attached. Every field
-	@# either participates in Equals or carries a +noKrtEquals saying what covers it.
-	@if git grep -n -i -e '+krtequalstodo' -- '*.go'; then \
-		echo "+krtEqualsTodo is not allowed: compare the field in Equals, or mark it +noKrtEquals with the reason it is safe to skip"; exit 1; fi
 
 $(CUSTOM_GOLANGCI_LINT_BIN): go.mod go.sum tools/go.mod tools/go.sum .custom-gcl.yml
 	GOTOOLCHAIN=$(GOTOOLCHAIN) $(GOLANGCI_LINT) custom

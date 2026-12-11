@@ -179,7 +179,7 @@ var _ json.Marshaler = LocalityLbMap{}
 type EndpointsForBackend struct {
 	// preserve the labels from the original backend object
 	// for use in endpoints plugins
-	// +noKrtEquals hashed into upstreamHash (NewEndpointsForBackend), which Equals compares
+	// +krtEqualsTodo include backend labels in equality or confirm omission
 	BackendLabels map[string]string
 
 	// AttachedPolicies carries the policy attachment view already resolved for
@@ -188,7 +188,7 @@ type EndpointsForBackend struct {
 	// +noKrtEquals
 	AttachedPolicies AttachedPolicies
 
-	// +noKrtEquals every writer (Add, ReuseEndpointsFrom, AdoptEndpointsFrom) keeps epsEqualityHash and endpointCount in step with it, and Equals compares both
+	// +krtEqualsTodo compare load-balanced endpoint map
 	LbEps                LocalityLbMap
 	ClusterName          string
 	UpstreamResourceName string

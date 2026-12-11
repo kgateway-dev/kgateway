@@ -29,6 +29,7 @@ var VirtualIstioGK = schema.GroupKind{
 }
 
 type IstioSettings struct {
+	// +krtEqualsTodo ensure ISTIO auto-mtls flag participates in equality
 	EnableAutoMtls bool
 }
 
@@ -47,7 +48,7 @@ func (i IstioSettings) Equals(in any) bool {
 	if !ok {
 		return false
 	}
-	return i.EnableAutoMtls == s.EnableAutoMtls
+	return i == s
 }
 
 var _ ir.PolicyIR = &IstioSettings{}

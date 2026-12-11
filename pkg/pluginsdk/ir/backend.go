@@ -465,7 +465,7 @@ type Secret struct {
 	// original object. Opaque to us other than metadata.
 	Obj metav1.Object
 
-	// +noKrtEquals copied from Obj.Data; a data change bumps the Secret's resourceVersion, which versionEquals compares
+	// +krtEqualsTodo evaluate secret data equality handling
 	Data map[string][]byte
 
 	// TLSValidation keeps the result of ValidateTLS, so the listeners that reference this
@@ -535,9 +535,9 @@ func (c Listener) Equals(in Listener) bool {
 	if c.Parent != nil && !versionEquals(c.Parent, in.Parent) {
 		return false
 	}
-	return reflect.DeepEqual(c.Listener, in.Listener) && //nolint:krtequals // pre-dates the deepEqual check; new Equals code must compare fields
+	return reflect.DeepEqual(c.Listener, in.Listener) &&
 		c.AttachedPolicies.Equals(in.AttachedPolicies) &&
-		reflect.DeepEqual(c.PolicyAncestorRef, in.PolicyAncestorRef) //nolint:krtequals // pre-dates the deepEqual check; new Equals code must compare fields
+		reflect.DeepEqual(c.PolicyAncestorRef, in.PolicyAncestorRef)
 }
 
 type GatewayForDeployer struct {

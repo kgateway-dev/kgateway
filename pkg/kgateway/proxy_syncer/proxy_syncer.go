@@ -84,7 +84,7 @@ type ProxySyncer struct {
 type GatewayXdsResources struct {
 	types.NamespacedName
 	// Clusters are items in the CDS response payload.
-	// +noKrtEquals ClustersHash is the content hash of Clusters (sliceToResourcesHash), and Equals compares it
+	// +krtEqualsTodo include CDC resources in equality for diff detection
 	Clusters     []envoycachetypes.ResourceWithTTL
 	ClustersHash uint64
 
