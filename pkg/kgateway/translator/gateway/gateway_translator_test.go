@@ -3828,6 +3828,61 @@ func TestBasic(t *testing.T) {
 		})
 	})
 
+	t.Run("ListenerPolicy with TLS fingerprinting on HTTPS listener without hostname", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/tls-fingerprinting-https-no-hostname.yaml"},
+			outputFile: "listener-policy/tls-fingerprinting-https-no-hostname.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("ListenerPolicy with TLS fingerprinting on HTTPS listener with hostname", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/tls-fingerprinting-https-hostname.yaml"},
+			outputFile: "listener-policy/tls-fingerprinting-https-hostname.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("ListenerPolicy with TLS fingerprinting on one listener of a shared port", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/tls-fingerprinting-section.yaml"},
+			outputFile: "listener-policy/tls-fingerprinting-section.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("ListenerPolicy with TLS fingerprinting on a TLS passthrough listener", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/tls-fingerprinting-passthrough-section.yaml"},
+			outputFile: "listener-policy/tls-fingerprinting-passthrough-section.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("ListenerPolicy with TLS fingerprinting on a catch-all TLS passthrough listener", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/tls-fingerprinting-passthrough-catch-all.yaml"},
+			outputFile: "listener-policy/tls-fingerprinting-passthrough-catch-all.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
 	t.Run("ListenerPolicy with proxy protocol on TCP listener", func(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"listener-policy/tcp-proxy-protocol.yaml"},

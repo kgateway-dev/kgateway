@@ -11,6 +11,7 @@ import (
 	grpcstatsv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/grpc_stats/v3"
 	healthcheckv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/health_check/v3"
 	proxy_protocol "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/listener/proxy_protocol/v3"
+	envoy_tls_inspector "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/listener/tls_inspector/v3"
 	envoy_hcm "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/network/http_connection_manager/v3"
 	preserve_case_v3 "github.com/envoyproxy/go-control-plane/envoy/extensions/http/header_formatters/preserve_case/v3"
 	"github.com/envoyproxy/go-control-plane/pkg/wellknown"
@@ -50,6 +51,7 @@ type ListenerPolicyIR struct {
 
 type listenerPolicy struct {
 	proxyProtocol                 *anypb.Any
+	tlsInspector                  *envoy_tls_inspector.TlsInspector
 	tcpKeepalive                  *envoycorev3.TcpKeepalive
 	perConnectionBufferLimitBytes *uint32
 	transportSocketConnectTimeout *durationpb.Duration
@@ -81,6 +83,7 @@ func newListenerPolicy(
 
 	return listenerPolicy{
 		proxyProtocol:                 convertProxyProtocolConfig(objSrc, i.ProxyProtocol),
+		tlsInspector:                  convertTLSFingerprinting(i.TLSFingerprinting),
 		tcpKeepalive:                  backendconfigpolicy.TranslateTCPKeepalive(i.TCPKeepalive),
 		perConnectionBufferLimitBytes: perConnectionBufferLimitBytes,
 		transportSocketConnectTimeout: tsct,
@@ -149,6 +152,10 @@ func (d listenerPolicy) clone() listenerPolicy {
 
 func (d listenerPolicy) Equals(d2 listenerPolicy) bool {
 	if !proto.Equal(d.proxyProtocol, d2.proxyProtocol) {
+		return false
+	}
+
+	if !proto.Equal(d.tlsInspector, d2.tlsInspector) {
 		return false
 	}
 
@@ -336,14 +343,16 @@ func (p *listenerPolicyPluginGwPass) ApplyPostListener(
 	out *envoylistenerv3.Listener,
 ) {
 	cfg := p.getPolicy(pCtx.Policy, pCtx.Port)
-	if cfg.transportSocketConnectTimeout == nil {
-		return
-	}
-	for _, fc := range out.GetFilterChains() {
-		if pCtx.FilterChainName != "" && fc.GetName() != pCtx.FilterChainName {
-			continue
+	if cfg.transportSocketConnectTimeout != nil {
+		for _, fc := range out.GetFilterChains() {
+			if pCtx.FilterChainName != "" && fc.GetName() != pCtx.FilterChainName {
+				continue
+			}
+			fc.TransportSocketConnectTimeout = cfg.transportSocketConnectTimeout
 		}
-		fc.TransportSocketConnectTimeout = cfg.transportSocketConnectTimeout
+	}
+	if cfg.tlsInspector != nil {
+		applyTLSFingerprinting(out, pCtx.FilterChainTLS, cfg.tlsInspector)
 	}
 }
 
@@ -615,6 +624,84 @@ func convertClientCertificateValidationConfig(_ ir.ObjectSource, config *kgatewa
 	return &ir.ClientCertificateValidationIR{
 		RequireClientCertificate: requireClientCertificate,
 		CACertificateRefs:        config.CACertificateRefs,
+	}
+}
+
+// convertTLSFingerprinting keeps only the fingerprints the policy enables, so that a policy that
+// sets both to false adds no TLS inspector.
+func convertTLSFingerprinting(config *kgateway.TLSFingerprintingConfig) *envoy_tls_inspector.TlsInspector {
+	if config == nil {
+		return nil
+	}
+	out := &envoy_tls_inspector.TlsInspector{}
+	if config.JA4 != nil {
+		out.EnableJa4Fingerprinting = wrapperspb.Bool(*config.JA4)
+	}
+	if config.JA3 != nil {
+		out.EnableJa3Fingerprinting = wrapperspb.Bool(*config.JA3)
+	}
+	return out
+}
+
+// applyTLSFingerprinting enables the fingerprints in want on the listener's TLS inspector. A
+// listener that accepts TLS without matching on SNI, such as an HTTPS listener without a
+// hostname, has no inspector, so one is added when chainTLS is set. The inspector is shared by
+// every filter chain on the listener, so a fingerprint enabled for one chain is never turned off
+// for another.
+func applyTLSFingerprinting(out *envoylistenerv3.Listener, chainTLS bool, want *envoy_tls_inspector.TlsInspector) {
+	ja4 := want.GetEnableJa4Fingerprinting().GetValue()
+	ja3 := want.GetEnableJa3Fingerprinting().GetValue()
+	if !ja4 && !ja3 {
+		return
+	}
+	// The TLS inspector only works on TCP listeners.
+	if out.GetAddress().GetSocketAddress().GetProtocol() == envoycorev3.SocketAddress_UDP {
+		return
+	}
+
+	for _, lf := range out.GetListenerFilters() {
+		if lf.GetName() != wellknown.TLSInspector {
+			continue
+		}
+		inspector := &envoy_tls_inspector.TlsInspector{}
+		if err := lf.GetTypedConfig().UnmarshalTo(inspector); err != nil {
+			logger.Error("failed to read the TLS inspector config", "listener", out.GetName(), "error", err)
+			return
+		}
+		enableFingerprints(inspector, ja4, ja3)
+		inspectorAny, err := utils.MessageToAny(inspector)
+		if err != nil {
+			logger.Error("failed to convert the TLS inspector config", "listener", out.GetName(), "error", err)
+			return
+		}
+		lf.ConfigType = &envoylistenerv3.ListenerFilter_TypedConfig{TypedConfig: inspectorAny}
+		return
+	}
+
+	if !chainTLS {
+		return
+	}
+	inspector := &envoy_tls_inspector.TlsInspector{}
+	enableFingerprints(inspector, ja4, ja3)
+	inspectorAny, err := utils.MessageToAny(inspector)
+	if err != nil {
+		logger.Error("failed to convert the TLS inspector config", "listener", out.GetName(), "error", err)
+		return
+	}
+	// Append so that the inspector runs after the PROXY protocol filter, which must read the
+	// connection first.
+	out.ListenerFilters = append(out.GetListenerFilters(), &envoylistenerv3.ListenerFilter{
+		Name:       wellknown.TLSInspector,
+		ConfigType: &envoylistenerv3.ListenerFilter_TypedConfig{TypedConfig: inspectorAny},
+	})
+}
+
+func enableFingerprints(inspector *envoy_tls_inspector.TlsInspector, ja4, ja3 bool) {
+	if ja4 {
+		inspector.EnableJa4Fingerprinting = wrapperspb.Bool(true)
+	}
+	if ja3 {
+		inspector.EnableJa3Fingerprinting = wrapperspb.Bool(true)
 	}
 }
 
