@@ -175,7 +175,9 @@ type oidcHarness struct {
 
 func oauth2Extension(namespace, name, issuer string) *kgateway.GatewayExtension {
 	return &kgateway.GatewayExtension{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+		// The fake client never bumps generation, but GatewayExtension.Equals relies on it to see
+		// spec changes, so start at 1 and have every edit increment it as the API server would.
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Generation: 1},
 		Spec: kgateway.GatewayExtensionSpec{
 			OAuth2: &kgateway.OAuth2Provider{
 				IssuerURI:  new(issuer),
@@ -623,6 +625,7 @@ func (h *pendingEditHarness) edit(t *testing.T, change func(*kgateway.OAuth2Prov
 	current, err := gatewayExtensions.Get(t.Context(), "sso", metav1.GetOptions{})
 	require.NoError(t, err)
 	change(current.Spec.OAuth2)
+	current.Generation++
 	_, err = gatewayExtensions.Update(t.Context(), current, metav1.UpdateOptions{})
 	require.NoError(t, err)
 }
@@ -795,6 +798,7 @@ func TestOIDCExtensionNoLongerDiscoveringReleasesEntry(t *testing.T) {
 	current.Spec.OAuth2.TokenEndpoint = &explicit
 	current.Spec.OAuth2.AuthorizationEndpoint = &explicit
 	current.Spec.OAuth2.EndSessionEndpoint = &explicit
+	current.Generation++
 	_, err = gatewayExtensions.Update(ctx, current, metav1.UpdateOptions{})
 	r.NoError(err)
 

@@ -535,9 +535,18 @@ func (c Listener) Equals(in Listener) bool {
 	if c.Parent != nil && !versionEquals(c.Parent, in.Parent) {
 		return false
 	}
-	return reflect.DeepEqual(c.Listener, in.Listener) && //nolint:krtequals // pre-dates the deepEqual check; new Equals code must compare fields
+	return reflect.DeepEqual(c.Listener, in.Listener) && //nolint:krtequals // gwv1.Listener is a large upstream API type with no protos: DeepEqual can only err toward a needless recompute, while a hand-written comparison would miss fields added upstream
 		c.AttachedPolicies.Equals(in.AttachedPolicies) &&
-		reflect.DeepEqual(c.PolicyAncestorRef, in.PolicyAncestorRef) //nolint:krtequals // pre-dates the deepEqual check; new Equals code must compare fields
+		parentRefEquals(c.PolicyAncestorRef, in.PolicyAncestorRef)
+}
+
+func parentRefEquals(a, b gwv1.ParentReference) bool {
+	return ptr.Equal(a.Group, b.Group) &&
+		ptr.Equal(a.Kind, b.Kind) &&
+		ptr.Equal(a.Namespace, b.Namespace) &&
+		a.Name == b.Name &&
+		ptr.Equal(a.SectionName, b.SectionName) &&
+		ptr.Equal(a.Port, b.Port)
 }
 
 type GatewayForDeployer struct {

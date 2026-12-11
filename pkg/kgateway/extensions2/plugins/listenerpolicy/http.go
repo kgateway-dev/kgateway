@@ -97,7 +97,7 @@ func (d *HttpListenerPolicyIr) Equals(in any) bool {
 		return false
 	}
 	if !slices.EqualFunc(d.accessLogPolicies, d2.accessLogPolicies, func(log kgateway.AccessLog, log2 kgateway.AccessLog) bool {
-		return reflect.DeepEqual(log, log2) //nolint:krtequals // pre-dates the deepEqual check; new Equals code must compare fields
+		return reflect.DeepEqual(log, log2) //nolint:krtequals // AccessLog is a deep API type with no protos: DeepEqual can only err toward a needless recompute, while a hand-written comparison would miss fields added later
 	}) {
 		return false
 	}

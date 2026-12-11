@@ -403,6 +403,7 @@ func baseHarnessGatewayExtension() GatewayExtension {
 			Namespace: "default",
 			Name:      "my-extension",
 		},
+		Obj: &metav1.ObjectMeta{Name: "my-extension", Namespace: "default", UID: "uid-1", Generation: 1},
 		ExtAuth: &kgateway.ExtAuthProvider{
 			GrpcService: &kgateway.ExtGrpcService{
 				BackendRef: gwv1.BackendRef{
@@ -412,64 +413,25 @@ func baseHarnessGatewayExtension() GatewayExtension {
 				},
 			},
 		},
-		ExtProc: nil,
 		RateLimit: &kgateway.RateLimitProvider{
 			Domain: "my-domain",
 		},
-		JWT:              nil,
-		OAuth2:           nil,
 		PrecedenceWeight: 5,
 	}
 }
 
-// TestHarnessGatewayExtensionEquals drives the ObjectSource fix in Step 4.
-// The "ObjectSource" mutation case will FAIL until Step 4 adds the comparison.
 func TestHarnessGatewayExtensionEquals(t *testing.T) {
-	differentSvcName := gwv1.ObjectName("different-svc")
 	cases := []equalstest.Case[GatewayExtension]{
 		{
-			// ObjectSource: mutate Name. This case passes only after Step 4.
 			Field: "ObjectSource",
 			Mutate: func(e *GatewayExtension) {
 				e.ObjectSource.Name = "other-extension"
 			},
 		},
 		{
-			Field: "ExtAuth",
+			Field: "Obj",
 			Mutate: func(e *GatewayExtension) {
-				e.ExtAuth = &kgateway.ExtAuthProvider{
-					GrpcService: &kgateway.ExtGrpcService{
-						BackendRef: gwv1.BackendRef{
-							BackendObjectReference: gwv1.BackendObjectReference{
-								Name: differentSvcName,
-							},
-						},
-					},
-				}
-			},
-		},
-		{
-			Field: "ExtProc",
-			Mutate: func(e *GatewayExtension) {
-				e.ExtProc = &kgateway.ExtProcProvider{}
-			},
-		},
-		{
-			Field: "RateLimit",
-			Mutate: func(e *GatewayExtension) {
-				e.RateLimit = &kgateway.RateLimitProvider{Domain: "other-domain"}
-			},
-		},
-		{
-			Field: "JWT",
-			Mutate: func(e *GatewayExtension) {
-				e.JWT = &kgateway.JWT{}
-			},
-		},
-		{
-			Field: "OAuth2",
-			Mutate: func(e *GatewayExtension) {
-				e.OAuth2 = &kgateway.OAuth2Provider{}
+				e.Obj = &metav1.ObjectMeta{Name: "my-extension", Namespace: "default", UID: "uid-1", Generation: 2}
 			},
 		},
 		{
@@ -478,14 +440,16 @@ func TestHarnessGatewayExtensionEquals(t *testing.T) {
 		},
 	}
 
-	// ObjectSource is embedded; exempt its flattened field names since we cover
-	// them via the "ObjectSource" case.
 	equalstest.Run(
 		t,
 		baseHarnessGatewayExtension,
 		func(a, b GatewayExtension) bool { return a.Equals(b) },
 		cases,
-		[]string{"Group", "Kind", "Namespace", "Name"}, // embedded ObjectSource fields
+		[]string{
+			"Group", "Kind", "Namespace", "Name", // embedded ObjectSource fields, covered by the "ObjectSource" case
+			// Copied from Obj's spec: a spec change bumps Obj's generation, which the "Obj" case covers.
+			"ExtAuth", "ExtProc", "RateLimit", "JWT", "OAuth2",
+		},
 	)
 }
 
