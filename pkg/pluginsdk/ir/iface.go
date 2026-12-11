@@ -16,6 +16,7 @@ import (
 	envoytlsv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/tls/v3"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
@@ -358,7 +359,7 @@ func versionEquals(a, b metav1.Object) bool {
 		return a == b
 	}
 	var versionEquals bool
-	if a.GetGeneration() != 0 && b.GetGeneration() != 0 {
+	if generationTracksSpec(a) && generationTracksSpec(b) && a.GetGeneration() != 0 && b.GetGeneration() != 0 {
 		versionEquals = a.GetGeneration() == b.GetGeneration()
 		// Generation alone is insufficient because Kubernetes only increments generation on spec changes,
 		// not metadata changes like labels.
@@ -370,6 +371,19 @@ func versionEquals(a, b metav1.Object) bool {
 		versionEquals = a.GetResourceVersion() == b.GetResourceVersion()
 	}
 	return versionEquals && a.GetUID() == b.GetUID()
+}
+
+// generationTracksSpec reports whether the API server maintains metadata.generation for obj's kind.
+// For Secrets and Services it does not: it stores whatever generation the creator sent and never
+// increments it, so a non-zero generation there says nothing about the content and only
+// resourceVersion can be trusted. Any other built-in kind that is compared with versionEquals
+// needs the same consideration.
+func generationTracksSpec(obj metav1.Object) bool {
+	switch obj.(type) {
+	case *corev1.Secret, *corev1.Service:
+		return false
+	}
+	return true
 }
 
 func (c PolicyWrapper) Equals(in PolicyWrapper) bool {
