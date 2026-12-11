@@ -525,6 +525,8 @@ jobs:
         env:
           VERSION: ${{ needs.setup.outputs.version }}
           SKIP_DOCKER: "true"
+          # Authenticates the Gateway API CRD download.
+          GITHUB_TOKEN: ${{ github.token }}
 
       # No registry login: the chart is installed from the packaged .tgz downloaded from the helm
       # job, and the staged images are pulled by the kubelet, not by helm.
@@ -565,6 +567,8 @@ jobs:
         env:
           VERSION: ${{ needs.setup.outputs.version }}
           SKIP_DOCKER: "true"
+          # Authenticates the Gateway API CRD download.
+          GITHUB_TOKEN: ${{ github.token }}
 
       - name: Install the staged chart
         uses: ./.github/actions/install-staged-chart
@@ -869,6 +873,8 @@ jobs:
         env:
           VERSION: ${{ needs.setup.outputs.version }}
           SKIP_DOCKER: "true"
+          # Authenticates the Gateway API CRD download.
+          GITHUB_TOKEN: ${{ github.token }}
 
       - name: Install the published chart with its default image tag
         run: |
