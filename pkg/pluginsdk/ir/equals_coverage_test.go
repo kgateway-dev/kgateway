@@ -22,13 +22,17 @@ func TestEndpointsForBackendEqualsCoversEndpoints(t *testing.T) {
 	}
 	base := build(zoneA, testEndpointWithMd(1))
 
+	// Each case changes exactly one input to the endpoint hash, so dropping any one of them from
+	// hashEndpoints fails this test.
+	otherAddress := testEndpointWithMd(1)
+	otherAddress.LbEndpoint = testEndpointWithMd(2).LbEndpoint
 	otherLabels := testEndpointWithMd(1)
 	otherLabels.EndpointMd.Labels = map[string]string{"i": "other"}
 	twoEndpoints := build(zoneA, testEndpointWithMd(1))
 	twoEndpoints.Add(zoneA, testEndpointWithMd(2))
 
 	cases := map[string]EndpointsForBackend{
-		"different address":         build(zoneA, testEndpointWithMd(2)),
+		"different address":         build(zoneA, otherAddress),
 		"different locality":        build(PodLocality{Region: "r", Zone: "b"}, testEndpointWithMd(1)),
 		"different endpoint labels": build(zoneA, otherLabels),
 		"extra endpoint":            twoEndpoints,
