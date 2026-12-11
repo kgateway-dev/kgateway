@@ -14,7 +14,7 @@
 - All new packages and most new significant functionality must come with unit tests
 - Table-driven tests are preferred for testing multiple scenarios/inputs
 - Significant features should come with [kubernetes end-to-end (test/e2e) tests](/test/e2e/README.md)
-- Tests which are platform-dependent, should be marked as such using [test requirements](/test/testutils/requirements.go)
+- Tests which are platform-dependent should be marked using Go build constraints or `runtime.GOOS` checks
 
 ## Matchers
 ### Gomega Matchers
