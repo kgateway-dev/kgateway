@@ -305,11 +305,9 @@ Statuses:
           namespace: default
         conditions:
         - lastTransitionTime: null
-          message: 'Not applied: all settings on HTTP listener http-a. A policy that
-            targets a listener by sectionName only configures that listener''s filter
-            chain. Port-wide settings do not belong to one listener, and the HTTP
-            listeners on a port share one filter chain. Set these in a policy that
-            targets the Gateway, under default or perPort'
+          message: 'Not applied: all settings on HTTP listener http-a. The HTTP listeners
+            on a port share one filter chain: set their settings in a policy that
+            targets the Gateway.'
           reason: Invalid
           status: "False"
           type: Accepted

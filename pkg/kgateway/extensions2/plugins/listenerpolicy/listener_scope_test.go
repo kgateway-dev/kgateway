@@ -45,6 +45,27 @@ func TestPortScopedSettings(t *testing.T) {
 	assert.Empty(t, none.PortScopedSettings(8080))
 }
 
+func TestFilterChainSettings(t *testing.T) {
+	pol := &ListenerPolicyIR{
+		defaultPolicy: listenerPolicy{proxyProtocol: &anypb.Any{}, http: &HttpListenerPolicyIr{}},
+		perPortPolicy: map[uint32]listenerPolicy{
+			8443: {tcp: &tcpListenerPolicyIR{}, transportSocketConnectTimeout: durationpb.New(0)},
+			9443: {perConnectionBufferLimitBytes: new(uint32(4096))},
+		},
+	}
+	assert.Equal(t, []string{"httpSettings"}, pol.FilterChainSettings(8080), "port-scoped settings are not named")
+	assert.Equal(t, []string{"tcpSettings", "transportSocketConnectTimeout"}, pol.FilterChainSettings(8443),
+		"the entry for a port replaces the default")
+	assert.Empty(t, pol.FilterChainSettings(9443))
+
+	pol.defaultPolicy.clientCertificateValidation = &ir.ClientCertificateValidationIR{}
+	assert.Equal(t, []string{"clientCertificateValidation"}, pol.FilterChainSettings(9443),
+		"client certificate validation is only set in the default, and counts on every port")
+
+	var none *ListenerPolicyIR
+	assert.Empty(t, none.FilterChainSettings(8080))
+}
+
 func TestAppliesToFilterChain(t *testing.T) {
 	const port = uint32(8443)
 	tests := []struct {
