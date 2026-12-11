@@ -28,6 +28,18 @@ const (
 	// To set a different status code for individual route rules, the value must be a comma-separated list of rule-name=status-code pairs.
 	// E.g., kgateway.dev/http-redirect-status-code: "rule1=307,rule2=308" will set the status code to 307 for filter on rule1 and 308 for filter on rule2.
 	HTTPRedirectStatusCode = "kgateway.dev/http-redirect-status-code"
+
+	// HTTPRedirectPathFormatters is an annotation that can be set on an HTTPRoute to have the replaceFullPath of a
+	// RequestRedirect filter interpreted as an Envoy substitution format string, so the redirect path can be built
+	// from the request, e.g. "/new/%REQ(x-version)%". The value must be "true" or "false".
+	// By default, this annotation applies to all route rules using a RequestRedirect filter with a ReplaceFullPath
+	// path modifier; ReplacePrefixMatch path modifiers are not affected.
+	// E.g., kgateway.dev/http-redirect-path-formatters: "true" enables formatters for all RequestRedirect filters on the HTTPRoute.
+	// To enable formatters for individual route rules, the value must be a comma-separated list of rule-name=true|false pairs.
+	// E.g., kgateway.dev/http-redirect-path-formatters: "rule1=true" enables formatters only for the filter on rule1.
+	// When enabled, a literal '%' in the path must be written as "%%" (including percent-encoded octets, e.g. "%%20"),
+	// and a path that is not a valid format string is rejected.
+	HTTPRedirectPathFormatters = "kgateway.dev/http-redirect-path-formatters"
 )
 
 // InheritedPolicyPriorityValue is the value for the InheritedPolicyPriority annotation

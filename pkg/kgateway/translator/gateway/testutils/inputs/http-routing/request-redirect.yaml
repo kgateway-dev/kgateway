@@ -222,3 +222,69 @@ spec:
           type: ReplaceFullPath
           replaceFullPath: //test/../other?a=1#frag
         statusCode: 302
+---
+# https://github.com/kgateway-dev/kgateway/issues/14445
+# With kgateway.dev/http-redirect-path-formatters, a ReplaceFullPath is emitted as path_rewrite
+# and evaluated by Envoy as a substitution format string. Rule-scoped like the status code
+# annotation: rule1 is not opted in and keeps the literal path_redirect.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: path-formatters
+  annotations:
+    kgateway.dev/http-redirect-path-formatters: "rule0=true"
+spec:
+  parentRefs:
+    - name: test
+  hostnames:
+    - "path-formatters.com"
+  rules:
+  - name: rule0
+    matches:
+    - path:
+        type: PathPrefix
+        value: /rule0
+    filters:
+    - type: RequestRedirect
+      requestRedirect:
+        path:
+          type: ReplaceFullPath
+          replaceFullPath: /new/%REQ(x-version)%?from=%REQ(:path)%&pct=%%20
+        statusCode: 302
+  - name: rule1
+    matches:
+    - path:
+        type: PathPrefix
+        value: /rule1
+    filters:
+    - type: RequestRedirect
+      requestRedirect:
+        path:
+          type: ReplaceFullPath
+          replaceFullPath: /literal/%20
+        statusCode: 302
+---
+# A malformed format string fails only its own route.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: path-formatters-invalid
+  annotations:
+    kgateway.dev/http-redirect-path-formatters: "true"
+spec:
+  parentRefs:
+    - name: test
+  hostnames:
+    - "path-formatters-invalid.com"
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /rule0
+    filters:
+    - type: RequestRedirect
+      requestRedirect:
+        path:
+          type: ReplaceFullPath
+          replaceFullPath: /new/%20
+        statusCode: 302
