@@ -71,6 +71,9 @@ func NewTestingSuite(ctx context.Context, testInst *e2e.TestInstallation) suite.
 		"TestBackendConfigPolicyTunnel": {
 			Manifests: []string{nginxManifest, tunnelManifest},
 		},
+		"TestBackendConfigPolicyTCPHealthCheckBanner": {
+			Manifests: []string{tcpHealthCheckManifest},
+		},
 	}
 	return &testingSuite{
 		BaseTestingSuite: base.NewBaseTestingSuite(ctx, testInst, base.TestCase{Manifests: []string{backendsManifest}}, testCases),
@@ -306,6 +309,52 @@ func (s *testingSuite) TestBackendConfigPolicyOutlierDetection() {
 			g.Expect(stats[0].GetValue()).To(gomega.Equal(uint64(1)))
 			// If this fails, be aware of `lb_healthy_panic`.
 		}).WithTimeout(20 * time.Second).WithPolling(time.Second).Should(gomega.Succeed())
+	})
+}
+
+// TestBackendConfigPolicyTCPHealthCheckBanner verifies that a receive-only TCP
+// health check keeps passing against a server that sends its banner once per
+// connection and keeps the connection open. If Envoy reused the health check
+// connection, every probe after the first would wait for a second banner and
+// time out.
+func (s *testingSuite) TestBackendConfigPolicyTCPHealthCheckBanner() {
+	metricPrefix := "cluster.kube_kgateway-base_tcp-banner_2525.health_check"
+	s.TestInstallation.AssertionsT(s.T()).AssertEnvoyAdminApi(s.Ctx, proxyObjectMeta, func(ctx context.Context, adminClient *admincli.Client) {
+		g := s.TestInstallation.AssertionsT(s.T()).Gomega
+		getCounts := func(g gomega.Gomega) (success, failure uint64) {
+			out, err := adminClient.GetStats(ctx, map[string]string{
+				"format": "json",
+				"filter": fmt.Sprintf("^%s\\.(success|failure)$", metricPrefix),
+			})
+			g.Expect(err).NotTo(gomega.HaveOccurred(), "can get envoy stats")
+			var resp map[string][]adminv3.SimpleMetric
+			g.Expect(json.Unmarshal([]byte(out), &resp)).To(gomega.Succeed(), "can unmarshal envoy stats response")
+			stats := resp["stats"]
+			for i := range stats {
+				switch stats[i].GetName() {
+				case metricPrefix + ".success":
+					success = stats[i].GetValue()
+				case metricPrefix + ".failure":
+					failure = stats[i].GetValue()
+				}
+			}
+			return success, failure
+		}
+
+		// Wait for the first successful probe. Probes before the backend was
+		// reachable may have failed, so take the failure count as a baseline.
+		var baseSuccess, baseFailure uint64
+		g.Eventually(func(g gomega.Gomega) {
+			baseSuccess, baseFailure = getCounts(g)
+			g.Expect(baseSuccess).To(gomega.BeNumerically(">=", 1), "first health check probe should succeed")
+		}).WithTimeout(30 * time.Second).WithPolling(time.Second).Should(gomega.Succeed())
+
+		// The probes that follow (interval 1s, timeout 500ms) must all succeed.
+		g.Eventually(func(g gomega.Gomega) {
+			success, failure := getCounts(g)
+			g.Expect(failure).To(gomega.Equal(baseFailure), "no health check probe should fail after the first success")
+			g.Expect(success).To(gomega.BeNumerically(">=", baseSuccess+3), "consecutive health check probes should succeed")
+		}).WithTimeout(15 * time.Second).WithPolling(500 * time.Millisecond).Should(gomega.Succeed())
 	})
 }
 
