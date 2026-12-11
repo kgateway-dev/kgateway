@@ -19,7 +19,7 @@ dynamic metadata is the standard mechanism for passing such cross-filter state.
 
 ## How It Works
 
-When `EnableAuthSucceededMetadata` is `true`, the trafficpolicy plugin configures two things for
+When `EnableAuthMetadata` is `true`, the trafficpolicy plugin configures two things for
 each auth mechanism on a route:
 
 1. **Chain-level "enabled" filter** — A globally-disabled [auth enabled] filter (#auth_enabled_filter) is
@@ -87,7 +87,6 @@ Set the environment variable on the kgateway controller:
 KGW_ENABLE_AUTH_METADATA=true
 ```
 
-Or configure it in the Helm chart values under `settings.enableAuthSucceededMetadata`.
 
 ### Reading the Metadata
 
