@@ -34,6 +34,7 @@ Listeners:
             ads: {}
             resourceApiVersion: V3
           routeConfigName: tenant-a-https
+        serverName: tenant-a
         statPrefix: https_8443_tenant-a-https
         useRemoteAddress: true
     name: tenant-a-https
@@ -106,7 +107,7 @@ Routes:
       merge.ListenerPolicy.gateway.kgateway.dev:
         default.clientCertificateValidation:
         - gateway.kgateway.dev/ListenerPolicy/default/per-listener-mtls
-        default.proxyProtocol:
+        default.httpSettings.serverName:
         - gateway.kgateway.dev/ListenerPolicy/default/proxy-protocol
   name: tenant-a-https
   virtualHosts:
@@ -289,8 +290,10 @@ Statuses:
           namespace: default
         conditions:
         - lastTransitionTime: null
-          message: Policy accepted
-          reason: Valid
+          message: 'Not applied: proxyProtocol on listener tenant-a-https. proxyProtocol
+            configures a whole port: set it in a policy that targets the Gateway,
+            under default or perPort.'
+          reason: PartiallyValid
           status: "True"
           type: Accepted
         - lastTransitionTime: null

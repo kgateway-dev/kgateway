@@ -9,6 +9,7 @@ import (
 	envoytcp "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/network/tcp_proxy/v3"
 	"google.golang.org/protobuf/proto"
 	"istio.io/istio/pkg/kube/krt"
+	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/collections"
@@ -141,11 +142,14 @@ func validateTcpAccessLogFilter(f kgateway.FilterType) error {
 }
 
 // AppliesToTcpFilterChain reports whether a ListenerPolicy targeting a TCP or TLS Gateway listener
-// has an effect on its filter chains. Only tcpSettings and transportSocketConnectTimeout are
-// applied per filter chain; the listener-level fields only apply to gateway-wide policies.
-func (p *listenerPolicyPluginGwPass) AppliesToTcpFilterChain(policy ir.PolicyIR, listenerPort uint32) bool {
-	cfg := p.getPolicy(policy, listenerPort)
-	return cfg.tcp != nil || cfg.transportSocketConnectTimeout != nil
+// has an effect on its filter chains: tcpSettings and transportSocketConnectTimeout, and client
+// certificate validation when the filter chain terminates TLS. The port-scoped settings only apply
+// to gateway-wide policies. It is the decision the listener translator makes when it resolves what
+// the policy configures: see ListenerPolicyIR.AppliesToFilterChain.
+func (p *listenerPolicyPluginGwPass) AppliesToTcpFilterChain(policy ir.PolicyIR, listenerPort uint32, terminatesTLS bool) bool {
+	pol, ok := policy.(*ListenerPolicyIR)
+	// A TCP listener never terminates TLS, so the TLS case covers it too.
+	return ok && pol.AppliesToFilterChain(gwv1.TLSProtocolType, terminatesTLS, listenerPort)
 }
 
 var _ ir.TcpFilterChainPolicyPass = &listenerPolicyPluginGwPass{}
