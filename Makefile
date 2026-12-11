@@ -162,19 +162,26 @@ init-git-hooks:  ## Use the tracked version of Git hooks from this repo
 	git config core.hooksPath .githooks
 
 # go fix applies the modernize rewrites `make analyze` would otherwise reject, e.g. ptr.To(x) -> new(x).
-GO_FIX ?= go fix -tags e2e -newexpr
+GO_FIX_FLAGS ?= -tags e2e -newexpr
 
 .PHONY: fmt-go
 fmt-go:
-	$(GO_FIX) ./...
+	go fix $(GO_FIX_FLAGS) ./...
 	$(CUSTOM_GOLANGCI_LINT_FMT) ./...
 
-# Formats changed and new (untracked) Go files.
+# Formats changed and new (untracked) Go files. go fix runs once per Go module
+# (the repo root and tools/ are separate modules), from that module's directory.
 .PHONY: fmt-go-changed
 fmt-go-changed:
 	@files=$$(git status -s --untracked-files=all | awk '{print $$NF}' | grep '\.go$$' | while read -r f; do [ -f "$$f" ] && echo "$$f"; done); \
 	if [ -n "$$files" ]; then \
-		$(GO_FIX) $$(for f in $$files; do echo "./$$(dirname "$$f")"; done | sort -u) || echo "go fix failed; fix the build and rerun"; \
+		pkgs=$$(for f in $$files; do d=$$(dirname "$$f"); m=$$d; \
+			while [ "$$m" != "." ] && [ ! -f "$$m/go.mod" ]; do m=$$(dirname "$$m"); done; \
+			if [ "$$d" = "$$m" ]; then r=.; else r="./$${d#$$m/}"; fi; \
+			echo "$$m $$r"; done | sort -u); \
+		for m in $$(echo "$$pkgs" | cut -d' ' -f1 | sort -u); do \
+			go -C "$$m" fix $(GO_FIX_FLAGS) $$(echo "$$pkgs" | awk -v m="$$m" '$$1==m {print $$2}') || echo "go fix failed in $$m; fix the build and rerun"; \
+		done; \
 		$(CUSTOM_GOLANGCI_LINT_FMT) $$files; \
 	fi
 
