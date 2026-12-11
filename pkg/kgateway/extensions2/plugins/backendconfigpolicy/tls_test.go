@@ -16,6 +16,7 @@ import (
 
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
 	eiutils "github.com/kgateway-dev/kgateway/v2/internal/envoyinit/pkg/utils"
+	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/translator/sslutils"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
 )
 
@@ -35,7 +36,11 @@ func (m *MockSecretGetter) AddSecret(name, namespace string, secret *ir.Secret) 
 	m.secrets[key] = secret
 }
 
-func (m *MockSecretGetter) GetSecret(name, namespace string) (*ir.Secret, error) {
+func (m *MockSecretGetter) GetSecret(secretRef gwv1.SecretObjectReference, policyNamespace string) (*ir.Secret, error) {
+	name, namespace := string(secretRef.Name), policyNamespace
+	if secretRef.Namespace != nil {
+		namespace = string(*secretRef.Namespace)
+	}
 	key := namespace + "/" + name
 	if secret, ok := m.secrets[key]; ok {
 		return secret, nil
@@ -115,7 +120,7 @@ func TestTranslateTLSConfig(t *testing.T) {
 		{
 			name: "secret-based TLS config",
 			tlsConfig: &kgateway.TLS{
-				SecretRef: &corev1.LocalObjectReference{
+				SecretRef: &gwv1.SecretObjectReference{
 					Name: "test-secret",
 				},
 				Sni:                new("test.example.com"),
@@ -230,6 +235,7 @@ func TestTranslateTLSConfig(t *testing.T) {
 						TlsMinimumProtocolVersion: envoytlsv3.TlsParameters_TLSv1_2,
 						TlsMaximumProtocolVersion: envoytlsv3.TlsParameters_TLS_AUTO,
 					},
+					ValidationContextType: systemCAContext().ValidationContextType,
 				},
 			},
 		},
@@ -247,13 +253,14 @@ func TestTranslateTLSConfig(t *testing.T) {
 						TlsMinimumProtocolVersion: envoytlsv3.TlsParameters_TLS_AUTO,
 						TlsMaximumProtocolVersion: envoytlsv3.TlsParameters_TLSv1_3,
 					},
+					ValidationContextType: systemCAContext().ValidationContextType,
 				},
 			},
 		},
 		{
 			name: "invalid TLS config - missing secret",
 			tlsConfig: &kgateway.TLS{
-				SecretRef: &corev1.LocalObjectReference{
+				SecretRef: &gwv1.SecretObjectReference{
 					Name: "non-existent-secret",
 				},
 				AllowRenegotiation: new(true),
@@ -357,7 +364,7 @@ func TestTranslateTLSConfig(t *testing.T) {
 		{
 			name: "should not have validation context if no rootca",
 			tlsConfig: &kgateway.TLS{
-				SecretRef: &corev1.LocalObjectReference{
+				SecretRef: &gwv1.SecretObjectReference{
 					Name: "test-secret",
 				},
 			},
@@ -454,6 +461,66 @@ func TestTranslateTLSConfig(t *testing.T) {
 			},
 		},
 		{
+			name: "should error with unsupported well-known ca set",
+			tlsConfig: &kgateway.TLS{
+				WellKnownCACertificates: new(gwv1.WellKnownCACertificatesType("example.com/corporate-roots")),
+				Sni:                     new("test.example.com"),
+			},
+			wantErr: true,
+		},
+		{
+			name: "TLS config with system ca pins SAN to SNI",
+			tlsConfig: &kgateway.TLS{
+				WellKnownCACertificates: new(gwv1.WellKnownCACertificatesSystem),
+				Sni:                     new("test.example.com"),
+			},
+			expected: &envoytlsv3.UpstreamTlsContext{
+				CommonTlsContext: systemCAContext("test.example.com"),
+				Sni:              "test.example.com",
+			},
+		},
+		{
+			name: "TLS config with system ca prefers explicit SANs over SNI",
+			tlsConfig: &kgateway.TLS{
+				WellKnownCACertificates: new(gwv1.WellKnownCACertificatesSystem),
+				Sni:                     new("test.example.com"),
+				VerifySubjectAltNames:   []string{"api.example.com"},
+			},
+			expected: &envoytlsv3.UpstreamTlsContext{
+				CommonTlsContext: systemCAContext("api.example.com"),
+				Sni:              "test.example.com",
+			},
+		},
+		{
+			name:      "stored TLS config with no trust source and no SNI defaults to system ca",
+			tlsConfig: &kgateway.TLS{},
+			expected: &envoytlsv3.UpstreamTlsContext{
+				CommonTlsContext: systemCAContext(),
+			},
+		},
+		{
+			name: "stored TLS config with only SNI defaults to system ca pinned to SNI",
+			tlsConfig: &kgateway.TLS{
+				Sni:       new("test.example.com"),
+				SimpleTLS: new(true),
+			},
+			expected: &envoytlsv3.UpstreamTlsContext{
+				CommonTlsContext: systemCAContext("test.example.com"),
+				Sni:              "test.example.com",
+			},
+		},
+		{
+			name: "stored TLS config with insecure skip verify false defaults to system ca",
+			tlsConfig: &kgateway.TLS{
+				InsecureSkipVerify: new(false),
+				Sni:                new("test.example.com"),
+			},
+			expected: &envoytlsv3.UpstreamTlsContext{
+				CommonTlsContext: systemCAContext("test.example.com"),
+				Sni:              "test.example.com",
+			},
+		},
+		{
 			name: "TLS config with insecure skip verify",
 			tlsConfig: &kgateway.TLS{
 				InsecureSkipVerify: new(true),
@@ -495,155 +562,15 @@ func TestTranslateTLSConfig(t *testing.T) {
 	}
 }
 
-func TestVerifySanListToTypedMatchSanList(t *testing.T) {
-	tests := []struct {
-		name     string
-		sanList  []string
-		expected []*envoytlsv3.SubjectAltNameMatcher
-	}{
-		{
-			name:     "empty SAN list",
-			sanList:  []string{},
-			expected: []*envoytlsv3.SubjectAltNameMatcher{},
-		},
-		{
-			name:    "single SAN",
-			sanList: []string{"example.com"},
-			expected: []*envoytlsv3.SubjectAltNameMatcher{
-				{
-					SanType: envoytlsv3.SubjectAltNameMatcher_DNS,
-					Matcher: &envoymatcher.StringMatcher{
-						MatchPattern: &envoymatcher.StringMatcher_Exact{Exact: "example.com"},
-					},
+func systemCAContext(sans ...string) *envoytlsv3.CommonTlsContext {
+	return &envoytlsv3.CommonTlsContext{
+		ValidationContextType: &envoytlsv3.CommonTlsContext_CombinedValidationContext{
+			CombinedValidationContext: &envoytlsv3.CommonTlsContext_CombinedCertificateValidationContext{
+				DefaultValidationContext: &envoytlsv3.CertificateValidationContext{
+					MatchTypedSubjectAltNames: sslutils.VerifySanListToTypedMatchSanList(sans),
 				},
+				ValidationContextSdsSecretConfig: &envoytlsv3.SdsSecretConfig{Name: eiutils.SystemCaSecretName},
 			},
 		},
-		{
-			name:    "multiple SANs",
-			sanList: []string{"example.com", "api.example.com", "www.example.com"},
-			expected: []*envoytlsv3.SubjectAltNameMatcher{
-				{
-					SanType: envoytlsv3.SubjectAltNameMatcher_DNS,
-					Matcher: &envoymatcher.StringMatcher{
-						MatchPattern: &envoymatcher.StringMatcher_Exact{Exact: "example.com"},
-					},
-				},
-				{
-					SanType: envoytlsv3.SubjectAltNameMatcher_DNS,
-					Matcher: &envoymatcher.StringMatcher{
-						MatchPattern: &envoymatcher.StringMatcher_Exact{Exact: "api.example.com"},
-					},
-				},
-				{
-					SanType: envoytlsv3.SubjectAltNameMatcher_DNS,
-					Matcher: &envoymatcher.StringMatcher{
-						MatchPattern: &envoymatcher.StringMatcher_Exact{Exact: "www.example.com"},
-					},
-				},
-			},
-		},
-		{
-			name:    "SPIFFE ID is matched as a URI SAN",
-			sanList: []string{"spiffe://example.org/ns/default/sa/backend"},
-			expected: []*envoytlsv3.SubjectAltNameMatcher{
-				{
-					SanType: envoytlsv3.SubjectAltNameMatcher_URI,
-					Matcher: &envoymatcher.StringMatcher{
-						MatchPattern: &envoymatcher.StringMatcher_Exact{Exact: "spiffe://example.org/ns/default/sa/backend"},
-					},
-				},
-			},
-		},
-		{
-			name:    "IPv4 address is matched as an IP SAN and as a DNS SAN",
-			sanList: []string{"10.0.0.1"},
-			expected: []*envoytlsv3.SubjectAltNameMatcher{
-				{
-					SanType: envoytlsv3.SubjectAltNameMatcher_IP_ADDRESS,
-					Matcher: &envoymatcher.StringMatcher{
-						MatchPattern: &envoymatcher.StringMatcher_Exact{Exact: "10.0.0.1"},
-					},
-				},
-				{
-					SanType: envoytlsv3.SubjectAltNameMatcher_DNS,
-					Matcher: &envoymatcher.StringMatcher{
-						MatchPattern: &envoymatcher.StringMatcher_Exact{Exact: "10.0.0.1"},
-					},
-				},
-			},
-		},
-		{
-			name:    "IPv6 address is matched as an IP SAN and as a DNS SAN",
-			sanList: []string{"fd00::1"},
-			expected: []*envoytlsv3.SubjectAltNameMatcher{
-				{
-					SanType: envoytlsv3.SubjectAltNameMatcher_IP_ADDRESS,
-					Matcher: &envoymatcher.StringMatcher{
-						MatchPattern: &envoymatcher.StringMatcher_Exact{Exact: "fd00::1"},
-					},
-				},
-				{
-					SanType: envoytlsv3.SubjectAltNameMatcher_DNS,
-					Matcher: &envoymatcher.StringMatcher{
-						MatchPattern: &envoymatcher.StringMatcher_Exact{Exact: "fd00::1"},
-					},
-				},
-			},
-		},
-		{
-			name:    "IPv6 address in long form is matched in canonical form as an IP SAN",
-			sanList: []string{"fd00:0:0:0:0:0:0:1"},
-			expected: []*envoytlsv3.SubjectAltNameMatcher{
-				{
-					SanType: envoytlsv3.SubjectAltNameMatcher_IP_ADDRESS,
-					Matcher: &envoymatcher.StringMatcher{
-						MatchPattern: &envoymatcher.StringMatcher_Exact{Exact: "fd00::1"},
-					},
-				},
-				{
-					SanType: envoytlsv3.SubjectAltNameMatcher_DNS,
-					Matcher: &envoymatcher.StringMatcher{
-						MatchPattern: &envoymatcher.StringMatcher_Exact{Exact: "fd00:0:0:0:0:0:0:1"},
-					},
-				},
-			},
-		},
-		{
-			name:    "email address is matched as an email SAN",
-			sanList: []string{"svc@example.org"},
-			expected: []*envoytlsv3.SubjectAltNameMatcher{
-				{
-					SanType: envoytlsv3.SubjectAltNameMatcher_EMAIL,
-					Matcher: &envoymatcher.StringMatcher{
-						MatchPattern: &envoymatcher.StringMatcher_Exact{Exact: "svc@example.org"},
-					},
-				},
-			},
-		},
-		{
-			name:    "wildcard hostname stays a DNS SAN",
-			sanList: []string{"*.example.com"},
-			expected: []*envoytlsv3.SubjectAltNameMatcher{
-				{
-					SanType: envoytlsv3.SubjectAltNameMatcher_DNS,
-					Matcher: &envoymatcher.StringMatcher{
-						MatchPattern: &envoymatcher.StringMatcher_Exact{Exact: "*.example.com"},
-					},
-				},
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := verifySanListToTypedMatchSanList(tt.sanList)
-
-			assert.Len(t, result, len(tt.expected))
-
-			for i, expected := range tt.expected {
-				assert.Equal(t, expected.SanType, result[i].SanType)
-				assert.Equal(t, expected.Matcher.GetExact(), result[i].Matcher.GetExact())
-			}
-		})
 	}
 }

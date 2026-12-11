@@ -462,6 +462,8 @@ spec:
                           chain. Defaults to 0. Filters with the same stage, predicate, and
                           weight are sorted alphabetically by filter name for consistency.
                         format: int32
+                        maximum: 2147483647
+                        minimum: -2147483648
                         type: integer
                     required:
                     - stage
@@ -883,6 +885,7 @@ spec:
                       When the `MaxAge` field is unspecified, the gateway sets the response
                       header "Access-Control-Max-Age: 5" by default.
                     format: int32
+                    maximum: 2147483647
                     minimum: 1
                     type: integer
                 type: object
@@ -996,34 +999,46 @@ spec:
                     type: object
                   withRequestBody:
                     description: |-
-                      WithRequestBody allows the request body to be buffered and sent to the auth service.
+                      WithRequestBody overrides how the request body is buffered and sent to the
+                      auth service referenced by extensionRef, on the routes this policy applies to.
+                      Set maxRequestBytes to buffer the body, or disable to turn off buffering that
+                      the GatewayExtension enables.
                       Warning buffering has implications for streaming and therefore performance.
                     properties:
                       allowPartialMessage:
-                        default: false
                         description: |-
                           AllowPartialMessage determines if partial messages should be allowed.
                           When true, requests will be sent to the auth service even if they exceed maxRequestBytes.
                           The default behavior is false.
                         type: boolean
+                      disable:
+                        description: |-
+                          Disable turns off request body buffering that the GatewayExtension enables.
+                          The auth check then runs on headers alone: the request body is not sent to
+                          the auth service, and the GatewayExtension's maxRequestBytes limit does not
+                          apply. Use it for routes that carry large or streaming bodies.
+
+                          Unlike extAuth.disable, this follows normal policy priority: a policy that
+                          wins the merge for this provider replaces it, together with its
+                          contextExtensions.
+                        type: object
                       maxRequestBytes:
                         description: |-
                           MaxRequestBytes sets the maximum size of a message body to buffer.
                           Requests exceeding this size will receive HTTP 413 and not be sent to the auth service.
                         format: int32
+                        maximum: 2147483647
                         minimum: 1
                         type: integer
-                      packAsBytes:
-                        default: false
-                        description: |-
-                          PackAsBytes determines if the body should be sent as raw bytes.
-                          When true, the body is sent as raw bytes in the raw_body field.
-                          When false, the body is sent as UTF-8 string in the body field.
-                          The default behavior is false.
-                        type: boolean
-                    required:
-                    - maxRequestBytes
                     type: object
+                    x-kubernetes-validations:
+                    - message: allowPartialMessage cannot be set when disable is set
+                      rule: '!(has(self.disable) && has(self.allowPartialMessage)
+                        && self.allowPartialMessage)'
+                    - message: exactly one of the fields in [maxRequestBytes disable]
+                        must be set
+                      rule: '[has(self.maxRequestBytes),has(self.disable)].filter(x,x==true).size()
+                        == 1'
                 type: object
                 x-kubernetes-validations:
                 - message: exactly one of the fields in [extensionRef disable] must
@@ -1204,7 +1219,8 @@ spec:
                       MaxActiveFaults limits the number of concurrent active faults.
                       When this limit is reached, new requests will not have faults injected.
                       If not specified, defaults to unlimited.
-                    format: int32
+                    format: uint32
+                    maximum: 4294967295
                     minimum: 0
                     type: integer
                   responseRateLimit:
@@ -1216,6 +1232,7 @@ spec:
                         description: KbitsPerSecond limits the response rate to the
                           specified kilobits per second.
                         format: int64
+                        maximum: 9223372036854774784
                         minimum: 1
                         type: integer
                       percentage:
@@ -1235,6 +1252,26 @@ spec:
                     disable] must be set
                   rule: '[has(self.delay),has(self.abort),has(self.responseRateLimit),has(self.disable)].filter(x,x==true).size()
                     >= 1'
+              grpcWeb:
+                description: |-
+                  GRPCWeb enables gRPC-Web on the targeted routes: browser gRPC-Web requests are converted
+                  to gRPC before they reach the backend, and gRPC responses are converted back to gRPC-Web.
+                  Requests that are not gRPC-Web (by `content-type`) pass through unchanged.
+                  The backend must speak gRPC. A backend that already speaks gRPC-Web does not need this.
+                  gRPC-Web is disabled unless a policy enables it. Set `grpcWeb: {}` to enable it, or
+                  `grpcWeb: {disable: {}}` to disable it for routes covered by a broader policy that
+                  enables it.
+                  Browsers making cross-origin gRPC-Web calls also need a CORS policy that allows the
+                  `x-grpc-web` and `x-user-agent` request headers and exposes the `grpc-status` and
+                  `grpc-message` response headers.
+                properties:
+                  disable:
+                    description: |-
+                      Disable gRPC-Web.
+                      Can be used to disable gRPC-Web enabled by a policy applied at a higher level in the
+                      config hierarchy.
+                    type: object
+                type: object
               headerModifiers:
                 description: HeaderModifiers defines the policy to modify request
                   and response headers.
@@ -1721,7 +1758,8 @@ spec:
                     description: |-
                       MaxRedirects caps followed redirects for a single downstream request.
                       Defaults to 1.
-                    format: int32
+                    format: uint32
+                    maximum: 4294967295
                     minimum: 1
                     type: integer
                   redirectResponseCodes:
@@ -2000,6 +2038,18 @@ spec:
                           Gateway. If the Gateway has more than one port or HTTPS filter chain, each
                           one enforces the limit separately. To share the bucket across the replicas
                           of a Gateway, set shareAcrossGateway.
+
+                          Buckets are kept in memory by each Envoy pod and are not persisted. A
+                          bucket starts full, with maxTokens tokens, and starts full again whenever
+                          the pod restarts or Envoy reloads the configuration that holds the bucket.
+                          That configuration is the Envoy route configuration of the HTTP port or
+                          HTTPS filter chain, so any change to any route served there reloads it,
+                          including a change that another route owner makes to their own HTTPRoute
+                          on a shared Gateway. Changes to the listener reload it too.
+                          shareAcrossGateway divides the rate between replicas but does not change
+                          this. A local rate limit is therefore not a guarantee against other users
+                          of the Gateway or across replicas. For limits that must hold, use global,
+                          which counts requests in an external rate limit service.
                         properties:
                           fillInterval:
                             description: |-
@@ -2018,6 +2068,7 @@ spec:
                               This value must be greater than or equal to 1.
                               It determines the burst capacity of the rate limiter.
                             format: int32
+                            maximum: 2147483647
                             minimum: 1
                             type: integer
                           tokensPerFill:
@@ -2026,6 +2077,7 @@ spec:
                               TokensPerFill specifies the number of tokens added to the bucket during each fill interval.
                               If not specified, it defaults to 1.
                             format: int32
+                            maximum: 2147483647
                             minimum: 1
                             type: integer
                         required:
@@ -2123,6 +2175,7 @@ spec:
                       Defaults to 1 attempt if not set.
                       A value of 0 effectively disables retries.
                     format: int32
+                    maximum: 2147483647
                     minimum: 0
                     type: integer
                   backoffBaseInterval:
@@ -2144,8 +2197,7 @@ spec:
                   perTryTimeout:
                     description: |-
                       PerTryTimeout specifies the timeout per retry attempt (including the initial attempt).
-                      If a global timeout is configured on a route, this timeout must be less than the global
-                      route timeout.
+                      It cannot be longer than the route's request timeout, unless that timeout is 0s (disabled).
                       It is specified as a sequence of decimal numbers, each with optional fraction and a unit suffix, such as "1s" or "500ms".
                     maxLength: 32
                     type: string
@@ -2836,10 +2888,11 @@ spec:
             - message: httpUpgrade types must be unique ignoring ASCII case
               rule: '!has(self.httpUpgrade) || self.httpUpgrade.all(x, self.httpUpgrade.exists_one(y,
                 y.type.lowerAscii() == x.type.lowerAscii()))'
-            - message: retry.perTryTimeout must be less than timeouts.request
-              rule: 'has(self.retry) && has(self.timeouts) ? (has(self.retry.perTryTimeout)
-                && has(self.timeouts.request) ? duration(self.retry.perTryTimeout)
-                < duration(self.timeouts.request) : true) : true'
+            - message: retry.perTryTimeout cannot be longer than timeouts.request
+                unless timeouts.request is 0s
+              rule: '!(has(self.retry) && has(self.retry.perTryTimeout) && has(self.timeouts)
+                && has(self.timeouts.request) && duration(self.timeouts.request) !=
+                duration(''0s'') && duration(self.retry.perTryTimeout) > duration(self.timeouts.request))'
             - message: buffer cannot be used together with httpUpgrade unless buffering
                 is disabled
               rule: '!has(self.buffer) || has(self.buffer.disable) || !has(self.httpUpgrade)
@@ -3105,6 +3158,7 @@ spec:
                               For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
                               with respect to the current state of the instance.
                             format: int64
+                            maximum: 9223372036854774784
                             minimum: 0
                             type: integer
                           reason:

@@ -19,6 +19,9 @@ import (
 type HttpBackend struct {
 	Backend BackendRefIR
 	AttachedPolicies
+
+	// FiltersErr contains any error resolving the backendRef's filters. See HttpBackendOrDelegate.
+	FiltersErr error
 }
 
 type HttpRouteRuleMatchIR struct {
@@ -81,6 +84,10 @@ type VirtualHost struct {
 	// ParentRef is the parent reference of the virtual host. Used to report status
 	// to the correct parent. This is either a listener from a gateway or a listener set.
 	ParentRef Listener
+	// MisdirectedRequest makes the virtual host answer every request with 421 Misdirected
+	// Request. It has no Rules: its hostname belongs to another filter chain of the same
+	// Envoy listener, so a client that reused a connection for it must retry on a new one.
+	MisdirectedRequest bool
 }
 
 type FilterChainMatch struct {
