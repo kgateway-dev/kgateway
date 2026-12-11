@@ -465,7 +465,7 @@ type Secret struct {
 	// original object. Opaque to us other than metadata.
 	Obj metav1.Object
 
-	// +krtEqualsTodo evaluate secret data equality handling
+	// +noKrtEquals copied from Obj.Data; a data change bumps the Secret's resourceVersion, which versionEquals compares
 	Data map[string][]byte
 
 	// TLSValidation keeps the result of ValidateTLS, so the listeners that reference this

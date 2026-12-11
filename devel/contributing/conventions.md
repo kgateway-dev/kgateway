@@ -16,7 +16,7 @@ See [API Conventions](/api/README.md) for more details about API conventions and
 
 ### IR Conventions
 
-IRs output by a KRT collection need an `Equals` that notices every change, or KRT silently drops updates. The `krtequals` analyzer in `make analyze` checks that every field is compared (or marked `+noKrtEquals` with a reason) and rejects `reflect.DeepEqual`; `make analyze` also caps the legacy `+krtEqualsTodo` markers. What it cannot check: compare protos with `proto.Equal`, not `==`, and unit test `Equals`.
+IRs output by a KRT collection need an `Equals` that notices every change, or KRT silently drops updates. The `krtequals` analyzer in `make analyze` checks that every field is compared (or marked `+noKrtEquals` with a reason) and rejects `reflect.DeepEqual`; `make analyze` rejects `+krtEqualsTodo`. What it cannot check: compare protos with `proto.Equal`, not `==`, and unit test `Equals`.
 
 ## Testing conventions
 
