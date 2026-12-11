@@ -197,14 +197,6 @@ list_all_tests() {
         grep -v 'test/e2e/' | \
         sed -n 's/func \(Test[^(]*\).*/  - \1/p' | sort -u | head -30
     echo "  ... (showing first 30, use git grep to find more)"
-    echo ""
-
-    log_info "Ginkgo Describe blocks:"
-    git grep -h 'Describe("' -- '**/*_test.go' | \
-        grep -v 'test/e2e/tests/' | \
-        grep -v 'vendor/' | \
-        sed -n 's/.*Describe("\([^"]*\)".*/  - \1/p' | sort -u | head -30
-    echo "  ... (showing first 30)"
 }
 
 # Check if a pattern is an e2e test by finding where it's defined
@@ -272,15 +264,6 @@ find_unit_test() {
         grep -v 'test/e2e/tests/' | \
         grep -v 'vendor/' | \
         head -1)
-
-    if [[ -z "$test_file" ]]; then
-        # Try Ginkgo Describe blocks
-        test_file=$(git grep -l "Describe(\".*${pattern}.*\"" 2>/dev/null | \
-            grep '_test\.go$' | \
-            grep -v 'test/e2e/tests/' | \
-            grep -v 'vendor/' | \
-            head -1)
-    fi
 
     if [[ -z "$test_file" ]]; then
         # Try partial match on function name (with or without Test prefix)

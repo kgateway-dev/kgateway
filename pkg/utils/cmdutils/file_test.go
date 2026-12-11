@@ -4,49 +4,42 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"testing"
 
-	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
-var _ = Describe("File", func() {
-	Context("RunCommandOutputToFileFunc", func() {
-		var (
-			cmd     Cmd
-			tmpFile string
-		)
+func TestRunCommandOutputToFileFunc(t *testing.T) {
+	newCmd := func(t *testing.T) Cmd {
+		w := t.Output()
+		return Command(context.Background(), "ps").WithStdout(w).WithStderr(w)
+	}
 
-		BeforeEach(func() {
-			cmd = Command(context.Background(), "ps").WithStdout(GinkgoWriter).WithStderr(GinkgoWriter)
-			tmpFile = ""
-		})
+	t.Run("runs command to file, if file does exist", func(t *testing.T) {
+		g := NewWithT(t)
+		f, err := os.CreateTemp("", "cmdutils")
+		g.Expect(err).NotTo(HaveOccurred())
+		tmpFile := f.Name()
+		t.Cleanup(func() { _ = os.RemoveAll(tmpFile) })
 
-		AfterEach(func() {
-			_ = os.RemoveAll(tmpFile)
-		})
+		cmdFn := RunCommandOutputToFileFunc(newCmd(t), tmpFile)
+		g.Expect(cmdFn()).NotTo(HaveOccurred(), "Can execute the function without an error")
 
-		It("runs command to file, if file does exist", func() {
-			f, err := os.CreateTemp("", "cmdutils")
-			Expect(err).NotTo(HaveOccurred())
-			tmpFile = f.Name()
-
-			cmdFn := RunCommandOutputToFileFunc(cmd, tmpFile)
-			Expect(cmdFn()).NotTo(HaveOccurred(), "Can execute the function without an error")
-
-			fileInfo, err := os.Stat(tmpFile)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(fileInfo.Size()).NotTo(BeZero(), "process data was written to file")
-		})
-
-		It("runs command to file, if file does NOT exist", func() {
-			tmpFile = filepath.Join(os.TempDir(), "file-does-not-exist.txt")
-
-			cmdFn := RunCommandOutputToFileFunc(cmd, tmpFile)
-			Expect(cmdFn()).NotTo(HaveOccurred(), "Can execute the function without an error")
-
-			fileInfo, err := os.Stat(tmpFile)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(fileInfo.Size()).NotTo(BeZero(), "process data was written to file")
-		})
+		fileInfo, err := os.Stat(tmpFile)
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(fileInfo.Size()).NotTo(BeZero(), "process data was written to file")
 	})
-})
+
+	t.Run("runs command to file, if file does NOT exist", func(t *testing.T) {
+		g := NewWithT(t)
+		tmpFile := filepath.Join(os.TempDir(), "file-does-not-exist.txt")
+		t.Cleanup(func() { _ = os.RemoveAll(tmpFile) })
+
+		cmdFn := RunCommandOutputToFileFunc(newCmd(t), tmpFile)
+		g.Expect(cmdFn()).NotTo(HaveOccurred(), "Can execute the function without an error")
+
+		fileInfo, err := os.Stat(tmpFile)
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(fileInfo.Size()).NotTo(BeZero(), "process data was written to file")
+	})
+}
