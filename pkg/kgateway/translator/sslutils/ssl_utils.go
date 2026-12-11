@@ -29,7 +29,7 @@ var (
 
 	InvalidTlsSecretError = ir.InvalidTlsSecretError
 
-	NoCertificateFoundError = errors.New("no certificate information found")
+	NoCertificateFoundError = errors.New("no certificate information found") //nolint:staticcheck // ST1012: exported name predates the check
 
 	ErrMissingCACertKey = errors.New("ca.crt key missing")
 

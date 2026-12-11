@@ -204,6 +204,13 @@ mod-tidy: ## Tidy the go mod file
 analyze: $(CUSTOM_GOLANGCI_LINT_BIN)  ## Run repository lint checks. Override golangci-lint options with ANALYZE_ARGS.
 	$(MAKE) --no-print-directory fmt-yaml
 	$(CUSTOM_GOLANGCI_LINT_RUN) $(ANALYZE_ARGS) ./...
+	@# krtequals treats +krtEqualsTodo as an ignore marker. It tracks legacy gaps only:
+	@# lower KRT_EQUALS_TODO_LIMIT as they are fixed, never raise it.
+	@n=$$(git grep -i -e '+krtequalstodo' -- '*.go' | wc -l); if [ $$n -gt $(KRT_EQUALS_TODO_LIMIT) ]; then \
+		git grep -n -i -e '+krtequalstodo' -- '*.go'; \
+		echo "$$n +krtEqualsTodo markers (limit $(KRT_EQUALS_TODO_LIMIT)): compare the field in Equals, or mark it +noKrtEquals with a reason"; exit 1; fi
+
+KRT_EQUALS_TODO_LIMIT := 13
 
 $(CUSTOM_GOLANGCI_LINT_BIN): go.mod go.sum tools/go.mod tools/go.sum .custom-gcl.yml
 	GOTOOLCHAIN=$(GOTOOLCHAIN) $(GOLANGCI_LINT) custom

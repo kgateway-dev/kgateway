@@ -535,9 +535,9 @@ func (c Listener) Equals(in Listener) bool {
 	if c.Parent != nil && !versionEquals(c.Parent, in.Parent) {
 		return false
 	}
-	return reflect.DeepEqual(c.Listener, in.Listener) &&
+	return reflect.DeepEqual(c.Listener, in.Listener) && //nolint:krtequals // pre-dates the deepEqual check; new Equals code must compare fields
 		c.AttachedPolicies.Equals(in.AttachedPolicies) &&
-		reflect.DeepEqual(c.PolicyAncestorRef, in.PolicyAncestorRef)
+		reflect.DeepEqual(c.PolicyAncestorRef, in.PolicyAncestorRef) //nolint:krtequals // pre-dates the deepEqual check; new Equals code must compare fields
 }
 
 type GatewayForDeployer struct {

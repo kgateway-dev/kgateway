@@ -49,19 +49,19 @@ func (e GatewayExtension) Equals(other GatewayExtension) bool {
 	if e.ObjectSource != other.ObjectSource {
 		return false
 	}
-	if !reflect.DeepEqual(e.ExtAuth, other.ExtAuth) {
+	if !reflect.DeepEqual(e.ExtAuth, other.ExtAuth) { //nolint:krtequals // pre-dates the deepEqual check; new Equals code must compare fields
 		return false
 	}
-	if !reflect.DeepEqual(e.ExtProc, other.ExtProc) {
+	if !reflect.DeepEqual(e.ExtProc, other.ExtProc) { //nolint:krtequals // pre-dates the deepEqual check; new Equals code must compare fields
 		return false
 	}
-	if !reflect.DeepEqual(e.RateLimit, other.RateLimit) {
+	if !reflect.DeepEqual(e.RateLimit, other.RateLimit) { //nolint:krtequals // pre-dates the deepEqual check; new Equals code must compare fields
 		return false
 	}
-	if !reflect.DeepEqual(e.JWT, other.JWT) {
+	if !reflect.DeepEqual(e.JWT, other.JWT) { //nolint:krtequals // pre-dates the deepEqual check; new Equals code must compare fields
 		return false
 	}
-	if !reflect.DeepEqual(e.OAuth2, other.OAuth2) {
+	if !reflect.DeepEqual(e.OAuth2, other.OAuth2) { //nolint:krtequals // pre-dates the deepEqual check; new Equals code must compare fields
 		return false
 	}
 	if e.PrecedenceWeight != other.PrecedenceWeight {
