@@ -121,8 +121,8 @@ type HeaderSource struct {
 }
 
 // JWTTokenSource configures the source for the JWTToken
-// Exactly one of HeaderSource or QueryParameter must be specified.
-// +kubebuilder:validation:ExactlyOneOf=header;queryParameter
+// Exactly one of HeaderSource, QueryParameter, or Cookie must be specified.
+// +kubebuilder:validation:ExactlyOneOf=header;queryParameter;cookie
 type JWTTokenSource struct {
 	// HeaderSource configures retrieving token from a header
 	// +optional
@@ -130,6 +130,10 @@ type JWTTokenSource struct {
 	// QueryParameter configures retrieving token from the query parameter
 	// +optional
 	QueryParameter *string `json:"queryParameter,omitempty"`
+	// Cookie configures retrieving the token from the request cookie with this name,
+	// for example, "access_token".
+	// +optional
+	Cookie *CookieName `json:"cookie,omitempty"`
 }
 
 // JWTClaimToHeader allows copying verified claims to headers sent upstream
