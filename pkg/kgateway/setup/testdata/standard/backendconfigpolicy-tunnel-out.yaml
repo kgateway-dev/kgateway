@@ -14,13 +14,10 @@ clusters:
     name: envoy.transport_sockets.tls
     typedConfig:
       '@type': type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+      autoSniSanValidation: true
       commonTlsContext:
         combinedValidationContext:
-          defaultValidationContext:
-            matchTypedSubjectAltNames:
-            - matcher:
-                exact: external.example.com
-              sanType: DNS
+          defaultValidationContext: {}
           validationContextSdsSecretConfig:
             name: SYSTEM_CA_CERT
       sni: external.example.com

@@ -469,18 +469,19 @@ func TestTranslateTLSConfig(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name: "TLS config with system ca pins SAN to SNI",
+			name: "TLS config with system ca validates SAN against the sent SNI",
 			tlsConfig: &kgateway.TLS{
 				WellKnownCACertificates: new(gwv1.WellKnownCACertificatesSystem),
 				Sni:                     new("test.example.com"),
 			},
 			expected: &envoytlsv3.UpstreamTlsContext{
-				CommonTlsContext: systemCAContext("test.example.com"),
-				Sni:              "test.example.com",
+				CommonTlsContext:     systemCAContext(),
+				Sni:                  "test.example.com",
+				AutoSniSanValidation: true,
 			},
 		},
 		{
-			name: "TLS config with system ca prefers explicit SANs over SNI",
+			name: "TLS config with system ca prefers explicit SANs over the sent SNI",
 			tlsConfig: &kgateway.TLS{
 				WellKnownCACertificates: new(gwv1.WellKnownCACertificatesSystem),
 				Sni:                     new("test.example.com"),
@@ -499,14 +500,15 @@ func TestTranslateTLSConfig(t *testing.T) {
 			},
 		},
 		{
-			name: "stored TLS config with only SNI defaults to system ca pinned to SNI",
+			name: "stored TLS config with only SNI defaults to system ca validated against the sent SNI",
 			tlsConfig: &kgateway.TLS{
 				Sni:       new("test.example.com"),
 				SimpleTLS: new(true),
 			},
 			expected: &envoytlsv3.UpstreamTlsContext{
-				CommonTlsContext: systemCAContext("test.example.com"),
-				Sni:              "test.example.com",
+				CommonTlsContext:     systemCAContext(),
+				Sni:                  "test.example.com",
+				AutoSniSanValidation: true,
 			},
 		},
 		{
@@ -516,8 +518,9 @@ func TestTranslateTLSConfig(t *testing.T) {
 				Sni:                new("test.example.com"),
 			},
 			expected: &envoytlsv3.UpstreamTlsContext{
-				CommonTlsContext: systemCAContext("test.example.com"),
-				Sni:              "test.example.com",
+				CommonTlsContext:     systemCAContext(),
+				Sni:                  "test.example.com",
+				AutoSniSanValidation: true,
 			},
 		},
 		{
