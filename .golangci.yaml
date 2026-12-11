@@ -78,6 +78,30 @@ linters:
           deny:
             - pkg: "sort"
               desc: "Should be replaced with slices package"
+        # New unit tests use the standard testing package (Gomega matchers are fine).
+        # Ginkgo stays in e2e and in the suites below, which predate this rule.
+        no-new-ginkgo-unit-tests:
+          files:
+            - "$test"
+            - "!**/test/e2e/**"
+            - "!**/pkg/deployer/**"
+            - "!**/pkg/kgateway/admin/**"
+            - "!**/pkg/kgateway/query/**"
+            - "!**/pkg/kgateway/translator/httproute/**"
+            - "!**/pkg/kgateway/translator/routeutils/**"
+            - "!**/pkg/reports/**"
+            - "!**/pkg/sds/server/**"
+            - "!**/pkg/utils/cmdutils/**"
+            - "!**/pkg/utils/fsutils/**"
+            - "!**/pkg/utils/namespaces/**"
+            - "!**/pkg/utils/requestutils/curl/**"
+            - "!**/pkg/utils/stringutils/**"
+            - "!**/test/controllerutils/admincli/**"
+            - "!**/test/envoyutils/admincli/**"
+            - "!**/test/gomega/**"
+          deny:
+            - pkg: "github.com/onsi/ginkgo/v2"
+              desc: "write new unit tests with the standard testing package; Gomega matchers are fine"
     forbidigo:
       forbid:
         - pattern: anypb.New
@@ -211,6 +235,7 @@ linters:
     staticcheck:
       checks:
         - SA* # correctness checks
+        - ST1012 # error vars are named ErrFoo
         - ST1019 # duplicate imports
     testifylint:
       disable-all: true

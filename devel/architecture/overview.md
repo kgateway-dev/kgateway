@@ -61,7 +61,7 @@ but for our discussion we'll focus on these two:
 ```go
 type PolicyPlugin struct {
 	Policies       krt.Collection[ir.PolicyWrapper]
-	NewGatewayTranslationPass func(ctx context.Context, tctx ir.GwTranslationCtx) ir.ProxyTranslationPass
+	NewGatewayTranslationPass func(tctx ir.GwTranslationCtx, reporter reporter.Reporter) ir.ProxyTranslationPass
     // ... other fields
 }
 ```
@@ -79,7 +79,7 @@ type PolicyWrapper struct {
 	// Opaque to us other than metadata.
 	PolicyIR PolicyIR
 	// Where to attach the policy. This usually comes from the policy CRD.
-	TargetRefs []PolicyTargetRef
+	TargetRefs []PolicyRef
 }
 ```
 
