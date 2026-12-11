@@ -19,6 +19,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 
+	apisettings "github.com/kgateway-dev/kgateway/v2/api/settings"
 	"github.com/kgateway-dev/kgateway/v2/pkg/apiclient"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/query"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/translator"
@@ -105,6 +106,11 @@ type GatewayXdsResources struct {
 
 	// Secrets are items in the SDS response payload.
 	Secrets envoycache.Resources
+
+	// validatedInputs records the validation inputs that the translation was
+	// validated with. A new client's first snapshot is held until these cover its
+	// pod's bootstrap.
+	validatedInputs bootstrapCoverage
 }
 
 func (r GatewayXdsResources) ResourceName() string {
@@ -117,7 +123,8 @@ func (r GatewayXdsResources) Equals(in GatewayXdsResources) bool {
 		r.Routes.Version == in.Routes.Version &&
 		r.Listeners.Version == in.Listeners.Version &&
 		r.Secrets.Version == in.Secrets.Version &&
-		r.EmittedClusters.Equals(in.EmittedClusters)
+		r.EmittedClusters.Equals(in.EmittedClusters) &&
+		r.validatedInputs.Equals(in.validatedInputs)
 }
 
 // GatewayStatusSnapshot is the status-only half of one Gateway translation. Keeping it a
@@ -170,8 +177,10 @@ func sliceToResources[T proto.Message](slice []T) envoycache.Resources {
 }
 
 // toTranslationOutput projects one gateway translation into published xDS and
-// status. scoping gates the emitted-set walk (emittedClustersFor).
-func toTranslationOutput(gw ir.Gateway, xdsSnap irtranslator.TranslationResult, r reports.ReportMap, scoping clusterScoping) *gatewayTranslationOutput {
+// status. scoping gates the emitted-set walk (emittedClustersFor). mode is the
+// validation mode the Gateway was translated under. newBootstrapCoverage uses it to
+// decide whether the Gateway's validation runtime was used.
+func toTranslationOutput(gw ir.Gateway, xdsSnap irtranslator.TranslationResult, r reports.ReportMap, scoping clusterScoping, mode apisettings.ValidationMode) *gatewayTranslationOutput {
 	c, ch := sliceToResourcesHash(xdsSnap.ExtraClusters)
 	routes := sliceToResources(xdsSnap.Routes)
 	listeners := sliceToResources(xdsSnap.Listeners)
@@ -189,6 +198,7 @@ func toTranslationOutput(gw ir.Gateway, xdsSnap irtranslator.TranslationResult, 
 			Secrets:            sliceToResources(xdsSnap.Secrets),
 			ReferencedClusters: collectReferencedClusters(routes, listeners),
 			EmittedClusters:    emittedClustersFor(scoping, routes, listeners),
+			validatedInputs:    newBootstrapCoverage(gw.ValidationInputs, mode),
 		},
 		Status: GatewayStatusSnapshot{
 			NamespacedName: nn,
@@ -362,7 +372,7 @@ func (s *ProxySyncer) Init(ctx context.Context, krtopts krtutil.KrtOptions) {
 			return nil
 		}
 
-		return toTranslationOutput(gw, *xdsSnap, rm, scoping)
+		return toTranslationOutput(gw, *xdsSnap, rm, scoping, s.commonCols.Settings.ValidationMode)
 	}, krtopts.ToOptions("GatewayTranslationOutputs")...)
 	s.mostXdsSnapshots = krt.NewCollection(translationOutputs, func(_ krt.HandlerContext, output gatewayTranslationOutput) *GatewayXdsResources {
 		return &output.Xds

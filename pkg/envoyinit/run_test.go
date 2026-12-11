@@ -2,11 +2,13 @@ package envoyinit
 
 import (
 	"bytes"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	envoybootstrapv3 "github.com/envoyproxy/go-control-plane/envoy/config/bootstrap/v3"
 	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
@@ -15,9 +17,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/testing/protocmp"
+	"sigs.k8s.io/yaml"
 
 	"github.com/kgateway-dev/kgateway/v2/internal/envoyinit/pkg/utils"
-	// Register the Envoy types used in typed_config attributes, as cmd/envoyinit does.
+	// Register the Envoy types used in typed_config attributes, so decodeBootstrap can
+	// parse them.
 	_ "github.com/kgateway-dev/kgateway/v2/pkg/utils/filter_types"
 	"github.com/kgateway-dev/kgateway/v2/pkg/utils/protoutils"
 )
@@ -203,6 +207,225 @@ func TestRunEnvoyStartsEnvoyWhenOutputFileCannotBeWritten(t *testing.T) {
 	assert.NoFileExists(t, outputPath, "the output file should not be written")
 }
 
+const testCAPath = "/etc/ssl/certs/ca-certificates.crt"
+
+// systemCASecret is the secret addSystemCASecret appends, as a generic map.
+var systemCASecret = map[string]any{
+	"name": "SYSTEM_CA_CERT",
+	"validation_context": map[string]any{
+		"trusted_ca": map[string]any{"filename": testCAPath},
+	},
+}
+
+func TestAddSystemCASecretAppendsToSecrets(t *testing.T) {
+	// A bootstrap with an existing secret and a static cluster.
+	in := []byte(`
+static_resources:
+  secrets:
+  - name: existing
+    validation_context:
+      trusted_ca: {filename: /etc/existing.crt}
+  clusters:
+  - name: xds_cluster
+    connect_timeout: 5s
+`)
+
+	// The secret is appended after the existing one, and the cluster is untouched.
+	out, err := addSystemCASecret(in, testCAPath)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{
+		"static_resources": map[string]any{
+			"secrets": []any{
+				map[string]any{
+					"name": "existing",
+					"validation_context": map[string]any{
+						"trusted_ca": map[string]any{"filename": "/etc/existing.crt"},
+					},
+				},
+				systemCASecret,
+			},
+			"clusters": []any{
+				map[string]any{"name": "xds_cluster", "connect_timeout": "5s"},
+			},
+		},
+	}, decodeYAML(t, out))
+
+	// The result still parses as a Bootstrap, with the secret Envoy expects.
+	secrets := decodeBootstrap(t, string(out)).GetStaticResources().GetSecrets()
+	require.Len(t, secrets, 2, "the bootstrap should have the existing secret and the system CA secret")
+	assert.Equal(t, "SYSTEM_CA_CERT", secrets[1].GetName())
+	assert.Equal(t, testCAPath, secrets[1].GetValidationContext().GetTrustedCa().GetFilename())
+}
+
+func TestAddSystemCASecretCreatesStaticResources(t *testing.T) {
+	// A bootstrap without static_resources gets one holding only the secret.
+	out, err := addSystemCASecret([]byte("node: {id: proxy}\n"), testCAPath)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{
+		"node":             map[string]any{"id": "proxy"},
+		"static_resources": map[string]any{"secrets": []any{systemCASecret}},
+	}, decodeYAML(t, out))
+
+	// An empty bootstrap gets the same.
+	out, err = addSystemCASecret(nil, testCAPath)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{
+		"static_resources": map[string]any{"secrets": []any{systemCASecret}},
+	}, decodeYAML(t, out))
+}
+
+func TestAddSystemCASecretUsesCamelCase(t *testing.T) {
+	// A bootstrap that spells the field staticResources keeps that spelling, so the
+	// field is not set twice.
+	out, err := addSystemCASecret([]byte("staticResources:\n  clusters: []\n"), testCAPath)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{
+		"staticResources": map[string]any{
+			"clusters": []any{},
+			"secrets":  []any{systemCASecret},
+		},
+	}, decodeYAML(t, out))
+}
+
+func TestAddSystemCASecretKeepsUnknownFieldsAndNumbers(t *testing.T) {
+	// Each of these keeps its value, because the bootstrap is not parsed as a proto and
+	// integers are not rounded through float64:
+	//   - a field no Envoy proto has
+	//   - an unregistered extension type
+	//   - an integer too large for a float64
+	in := []byte(`
+field_from_a_newer_envoy: 9007199254740993
+bootstrap_extensions:
+- name: custom
+  typed_config:
+    "@type": type.googleapis.com/example.NotRegistered
+    value: 1
+`)
+	out, err := addSystemCASecret(in, testCAPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(out), "field_from_a_newer_envoy: 9007199254740993\n")
+	assert.Contains(t, string(out), "'@type': type.googleapis.com/example.NotRegistered")
+}
+
+func TestAddSystemCASecretRejectsWrongShapes(t *testing.T) {
+	// static_resources must be a mapping.
+	_, err := addSystemCASecret([]byte("static_resources: [a]\n"), testCAPath)
+	assert.EqualError(t, err, "the bootstrap's static_resources is not a mapping")
+
+	// secrets must be a list.
+	_, err = addSystemCASecret([]byte("staticResources:\n  secrets: {a: b}\n"), testCAPath)
+	assert.EqualError(t, err, "the bootstrap's staticResources.secrets is not a list")
+
+	// The bootstrap must be a mapping.
+	_, err = addSystemCASecret([]byte("- a\n"), testCAPath)
+	assert.ErrorContains(t, err, "the bootstrap is not a YAML mapping")
+}
+
+func TestWaitForFilePresent(t *testing.T) {
+	// Write the bootstrap file before waiting.
+	path := filepath.Join(t.TempDir(), "envoy-abc.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("node: {}"), 0o600))
+
+	// The wait returns without polling or logging.
+	var logs []string
+	waitForFile(path, time.Hour, os.Stat, func(format string, _ ...any) { logs = append(logs, format) })
+	assert.Empty(t, logs, "a present file should not be waited for")
+}
+
+func TestWaitForFileAppearsLater(t *testing.T) {
+	// Report the file missing for the first three checks.
+	path := "/etc/envoy/envoy-abc.yaml"
+	calls := 0
+	stat := func(name string) (fs.FileInfo, error) {
+		calls++
+		assert.Equal(t, path, name)
+		if calls <= 3 {
+			return nil, fs.ErrNotExist
+		}
+		return nil, nil
+	}
+
+	// The wait returns once the file is found, logging the start and the end.
+	var logs []string
+	waitForFile(path, time.Millisecond, stat, func(format string, _ ...any) { logs = append(logs, format) })
+	assert.Equal(t, 4, calls, "the wait should check until the file is found")
+	assert.Len(t, logs, 2, "the wait should log when it starts and when the file appears")
+}
+
+func TestWaitForFileOtherError(t *testing.T) {
+	// Fail the check with an error other than a missing file.
+	calls := 0
+	stat := func(string) (fs.FileInfo, error) {
+		calls++
+		return nil, fs.ErrPermission
+	}
+
+	// The wait returns at once, leaving the read to report the error.
+	waitForFile("/etc/envoy/envoy-abc.yaml", time.Hour, stat, func(string, ...any) {})
+	assert.Equal(t, 1, calls, "only a missing file should be waited for")
+}
+
+func TestWaitForInputConfigWithoutEnv(t *testing.T) {
+	// Leave INPUT_CONF unset and point at a file that never appears.
+	t.Setenv(inputConfigPathEnv, "")
+	configDir := t.TempDir()
+	path := filepath.Join(configDir, "envoy.yaml")
+
+	// The wait returns at once.
+	done := startWaitForInputConfig(path, configDir)
+	require.Eventually(t, isClosed(done), 5*time.Second, 10*time.Millisecond, "without INPUT_CONF the default path should not be waited for")
+}
+
+func TestWaitForInputConfigOutsideConfigDir(t *testing.T) {
+	// Set INPUT_CONF to a file that never appears, outside the directory the generated
+	// ConfigMap is mounted at.
+	path := filepath.Join(t.TempDir(), "envoy.yaml")
+	t.Setenv(inputConfigPathEnv, path)
+
+	// The wait returns at once, so reading the file reports that it is missing.
+	done := startWaitForInputConfig(path, t.TempDir())
+	require.Eventually(t, isClosed(done), 5*time.Second, 10*time.Millisecond, "a file outside the generated ConfigMap's mount should not be waited for")
+}
+
+func TestWaitForInputConfigWithEnv(t *testing.T) {
+	// Set INPUT_CONF to a file that does not exist yet, in the directory the generated
+	// ConfigMap is mounted at.
+	configDir := t.TempDir()
+	path := filepath.Join(configDir, "envoy-abc.yaml")
+	t.Setenv(inputConfigPathEnv, path)
+
+	// Start waiting, and check the wait has not returned.
+	done := startWaitForInputConfig(path, configDir)
+	assert.Never(t, isClosed(done), 1500*time.Millisecond, 100*time.Millisecond, "the wait should last while the file is missing")
+
+	// Write the file, and check that the wait returns.
+	require.NoError(t, os.WriteFile(path, []byte("node: {}"), 0o600))
+	require.Eventually(t, isClosed(done), 5*time.Second, 10*time.Millisecond, "the wait should return once the file appears")
+}
+
+// startWaitForInputConfig runs waitForInputConfig in a goroutine and returns a channel
+// that is closed when it returns.
+func startWaitForInputConfig(path, configDir string) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		waitForInputConfig(path, configDir)
+		close(done)
+	}()
+	return done
+}
+
+// isClosed returns a condition that reports whether ch is closed.
+func isClosed(ch <-chan struct{}) func() bool {
+	return func() bool {
+		select {
+		case <-ch:
+			return true
+		default:
+			return false
+		}
+	}
+}
+
 // envoyRun is the result of a RunEnvoy call that started Envoy.
 type envoyRun struct {
 	// envoyArgs are the arguments that RunEnvoy passed to Envoy.
@@ -283,4 +506,13 @@ func decodeBootstrap(t *testing.T, config string) *envoybootstrapv3.Bootstrap {
 	var bootstrap envoybootstrapv3.Bootstrap
 	require.NoError(t, protoutils.UnmarshalYaml([]byte(config), &bootstrap), "the config should parse as a bootstrap")
 	return &bootstrap
+}
+
+// decodeYAML parses YAML into a generic map for comparison.
+func decodeYAML(t *testing.T, in []byte) map[string]any {
+	t.Helper()
+
+	var out map[string]any
+	require.NoErrorf(t, yaml.Unmarshal(in, &out), "failed to decode %q", in)
+	return out
 }

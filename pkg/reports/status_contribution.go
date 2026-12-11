@@ -34,7 +34,8 @@ const (
 	// only source that can report on a policy whose target does not exist.
 	PolicyTargetStatusSource StatusSourceKind = "policy-target"
 	// GatewayParametersStatusSource contributions are the Gateway deployer's verdict on a
-	// Gateway's infrastructure parameters; see GatewayParametersStatus.
+	// Gateway's infrastructure parameters and the other conditions it reports on the Gateway;
+	// see GatewayParametersStatus.
 	GatewayParametersStatusSource StatusSourceKind = "gateway-parameters"
 )
 

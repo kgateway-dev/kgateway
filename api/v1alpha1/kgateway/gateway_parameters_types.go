@@ -3,6 +3,7 @@ package kgateway
 import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 
@@ -434,6 +435,76 @@ type EnvoyBootstrap struct {
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=9007199254740991
 	MaxDownstreamConnections *int64 `json:"maxDownstreamConnections,omitempty"`
+
+	// Overlay is a partial Envoy bootstrap merged into the bootstrap kgateway generates
+	// for the proxy. Where the overlay and the other fields of this struct set the same
+	// value, the overlay wins. kgateway validates the merged bootstrap with Envoy before
+	// using it, and changing the overlay restarts the proxy.
+	//
+	// The Gateway's kgateway.dev/BootstrapApplied condition reports the result:
+	//   - True: the merged bootstrap is deployed.
+	//   - False with reason BootstrapNotMounted: kgateway applied the overlay, but the
+	//     proxy is set up to read a different bootstrap file. Other changes to the
+	//     GatewayParameters still roll out.
+	//   - False with any other reason: kgateway could not apply the overlay, and other
+	//     changes to the GatewayParameters are not rolled out either.
+	//
+	// If both the GatewayClass and the Gateway have an overlay, the Gateway's is applied
+	// on top of the GatewayClass's.
+	//
+	// +optional
+	Overlay *BootstrapOverlay `json:"overlay,omitempty"`
+}
+
+// BootstrapOverlay is a partial Envoy bootstrap merged into the generated one.
+type BootstrapOverlay struct {
+	// Value is a partial envoy.config.bootstrap.v3.Bootstrap in the proto JSON mapping.
+	// It is merged into the generated bootstrap as a protobuf merge:
+	//   - A scalar replaces the generated value.
+	//   - A message merges field by field.
+	//   - An Any or a map entry replaces the generated value whole.
+	//   - A list puts the overlay's entries before the generated ones.
+	//
+	// Two kinds of list are exceptions:
+	//   - Static clusters, listeners and secrets, and overload manager resource
+	//     monitors, merge by name. An overlay entry replaces the generated entry with
+	//     the same name whole.
+	//   - Runtime layers are inserted before the admin layer, so values set through
+	//     the admin endpoint /runtime_modify still take precedence.
+	//
+	// Field names can be snake_case or lowerCamelCase, and each Any needs an `@type`.
+	// See
+	// https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/bootstrap/v3/bootstrap.proto.
+	//
+	// The value must not:
+	//   - define the static secret SYSTEM_CA_CERT, which the proxy adds itself
+	//   - add a runtime layer other than a static_layer
+	//   - add a static cluster or listener whose name does not start with "user_"
+	//
+	// kgateway, not the API server, checks these rules.
+	//
+	// When the overlay sets a path kgateway manages, the Gateway's status lists it.
+	// Managed paths include the node, the xDS cluster, the readiness listener and any
+	// other named entry of the generated bootstrap. The controller's
+	// KGW_BOOTSTRAP_OVERLAY_MANAGED_PATHS setting decides what happens to them:
+	//   - WARN (the default): they are applied.
+	//   - PRUNE: they are ignored, and the rest of the overlay is applied.
+	//   - REJECT: the whole overlay is rejected.
+	//
+	// For example, to set an Envoy runtime feature flag:
+	//
+	//	value:
+	//	  layered_runtime:
+	//	    layers:
+	//	    - name: user_runtime
+	//	      static_layer:
+	//	        envoy.reloadable_features.http_reject_path_with_fragment: false
+	//
+	// +required
+	// +kubebuilder:validation:Type=object
+	// +kubebuilder:validation:MinProperties=1
+	// +kubebuilder:pruning:PreserveUnknownFields
+	Value apiextensionsv1.JSON `json:"value"`
 }
 
 // LogFormat configures Envoy's application log format. Either JSON or Text must be specified.
@@ -504,6 +575,13 @@ func (in *EnvoyBootstrap) GetMaxDownstreamConnections() *int64 {
 		return nil
 	}
 	return in.MaxDownstreamConnections
+}
+
+func (in *EnvoyBootstrap) GetOverlay() *BootstrapOverlay {
+	if in == nil {
+		return nil
+	}
+	return in.Overlay
 }
 
 func (in *DnsResolver) GetUdpMaxQueries() *int32 {
