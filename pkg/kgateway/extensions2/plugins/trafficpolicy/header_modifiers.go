@@ -10,6 +10,7 @@ import (
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/extensions2/pluginutils"
 	"github.com/kgateway-dev/kgateway/v2/pkg/krtcollections"
+	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/filters"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
 )
 
@@ -17,8 +18,15 @@ const (
 	headerMutationFilterName = "envoy.extensions.filters.http.header_mutation"
 )
 
+// defaultHeaderModifiersFilterStage is where the header mutation filter goes when no policy on the
+// chain asks for an earlier placement: after authentication, authorization and rate limiting.
+var defaultHeaderModifiersFilterStage = filters.DuringStage(filters.RouteStage)
+
 type headerModifiersIR struct {
 	policy *header_mutationv3.HeaderMutationPerRoute
+	// filterStage is where this policy asks the chain's header mutation filter to be placed. It is
+	// a chain-level property rather than a per-route one, see headerMutationChainEntry.
+	filterStage filters.FilterStage[filters.WellKnownFilterStage]
 }
 
 var _ PolicySubIR = &headerModifiersIR{}
@@ -32,6 +40,9 @@ func (hm *headerModifiersIR) Equals(other PolicySubIR) bool {
 		return hm == nil && otherheaderModifiers == nil
 	}
 
+	if hm.filterStage != otherheaderModifiers.filterStage {
+		return false
+	}
 	return proto.Equal(hm.policy, otherheaderModifiers.policy)
 }
 
@@ -80,8 +91,23 @@ func constructHeaderModifiers(
 		p.Mutations = nil
 	}
 
-	out.headerModifiers = &headerModifiersIR{policy: p}
+	out.headerModifiers = &headerModifiersIR{
+		policy:      p,
+		filterStage: convertFilterStageSpec(spec.FilterStage, defaultHeaderModifiersFilterStage),
+	}
 	return nil
+}
+
+// headerMutationChainEntry is the single header mutation filter installed in a filter chain.
+//
+// Envoy resolves typed_per_filter_config by filter name, and that name-based lookup is what makes
+// a route-level policy apply at all. Naming the filter after its stage would break that, so a chain
+// gets exactly one header mutation filter under the well-known name and a single stage. When
+// policies on the same chain disagree, the earliest requested stage wins, which keeps the output
+// independent of the order in which policies are visited.
+type headerMutationChainEntry struct {
+	filter *header_mutationv3.HeaderMutationPerRoute
+	stage  filters.FilterStage[filters.WellKnownFilterStage]
 }
 
 // handleHeaderModifiers adds header modifier filters.
@@ -96,10 +122,18 @@ func (p *trafficPolicyPluginGwPass) handleHeaderModifiers(fcn string, typedFilte
 	// empty header mutation filter in the chain, otherwise it will be ignored.
 	// If there is also header mutation filter for the listener, it will not override this one.
 	if p.headerMutationInChain == nil {
-		p.headerMutationInChain = make(map[string]*header_mutationv3.HeaderMutationPerRoute)
+		p.headerMutationInChain = make(map[string]*headerMutationChainEntry)
 	}
 
-	if _, ok := p.headerMutationInChain[fcn]; !ok {
-		p.headerMutationInChain[fcn] = &header_mutationv3.HeaderMutationPerRoute{}
+	entry, ok := p.headerMutationInChain[fcn]
+	if !ok {
+		p.headerMutationInChain[fcn] = &headerMutationChainEntry{
+			filter: &header_mutationv3.HeaderMutationPerRoute{},
+			stage:  ir.filterStage,
+		}
+		return
+	}
+	if filters.FilterStageComparison(ir.filterStage, entry.stage) < 0 {
+		entry.stage = ir.filterStage
 	}
 }

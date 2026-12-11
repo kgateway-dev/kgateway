@@ -363,3 +363,47 @@ spec:
       stage: AuthN
       predicate: Before
       weight: 1
+---
+# TrafficPolicy headerModifiers with filterStage
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: header-modifiers-with-filterstage
+spec:
+  headerModifiers:
+    request:
+      set:
+      - name: x-api-key
+        value: abc
+    filterStage:
+      stage: AuthN
+      predicate: Before
+---
+# TrafficPolicy headerModifiers filterStage with a weight
+_err: filterStage.weight has no effect for headerModifiers and must be 0
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: header-modifiers-filterstage-with-a-weight
+spec:
+  headerModifiers:
+    request:
+      set:
+      - name: x-api-key
+        value: abc
+    filterStage:
+      stage: AuthN
+      predicate: Before
+      weight: 1
+---
+# TrafficPolicy headerModifiers with only filterStage
+_err: at least one of the fields in [request response] must be set
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: header-modifiers-only-filterstage
+spec:
+  headerModifiers:
+    filterStage:
+      stage: AuthN
+      predicate: Before
