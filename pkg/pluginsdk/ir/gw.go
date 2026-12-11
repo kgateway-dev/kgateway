@@ -39,6 +39,14 @@ type PolicyRef struct {
 	MatchLabels map[string]string
 }
 
+func (r PolicyRef) Equals(in PolicyRef) bool {
+	return r.Group == in.Group &&
+		r.Kind == in.Kind &&
+		r.Name == in.Name &&
+		r.SectionName == in.SectionName &&
+		maps.Equal(r.MatchLabels, in.MatchLabels)
+}
+
 type AttachedPolicyRef struct {
 	Group string
 	Kind  string

@@ -80,7 +80,7 @@ func (e TrafficPolicyGatewayExtensionIR) Equals(other TrafficPolicyGatewayExtens
 	if e.PrecedenceWeight != other.PrecedenceWeight {
 		return false
 	}
-	if !reflect.DeepEqual(e.FilterStage, other.FilterStage) {
+	if !reflect.DeepEqual(e.FilterStage, other.FilterStage) { //nolint:krtequals // pre-dates the deepEqual check; new Equals code must compare fields
 		return false
 	}
 
