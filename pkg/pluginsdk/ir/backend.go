@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"strconv"
 	"strings"
@@ -465,7 +466,9 @@ type Secret struct {
 	// original object. Opaque to us other than metadata.
 	Obj metav1.Object
 
-	// +noKrtEquals copied from Obj.Data; a data change bumps the Secret's resourceVersion, which versionEquals compares
+	// Data is compared directly. versionEquals(Obj) only reads resourceVersion when generation
+	// is zero, and a Secret created with metadata.generation set keeps that generation across
+	// data updates, so the version alone can miss a rotation.
 	Data map[string][]byte
 
 	// TLSValidation keeps the result of ValidateTLS, so the listeners that reference this
@@ -481,7 +484,9 @@ func (c Secret) ResourceName() string {
 }
 
 func (c Secret) Equals(in Secret) bool {
-	return c.ObjectSource.Equals(in.ObjectSource) && versionEquals(c.Obj, in.Obj)
+	return c.ObjectSource.Equals(in.ObjectSource) &&
+		versionEquals(c.Obj, in.Obj) &&
+		maps.EqualFunc(c.Data, in.Data, bytes.Equal)
 }
 
 var (

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
@@ -113,4 +114,25 @@ func TestParentRefEquals(t *testing.T) {
 		{Field: "Port", Mutate: func(r *gwv1.ParentReference) { r.Port = new(gwv1.PortNumber(81)) }},
 	}
 	equalstest.Run(t, base, parentRefEquals, cases, nil)
+}
+
+// TestSecretEqualsObservesRotationUnderFixedGeneration covers a Secret created with
+// metadata.generation set: the API server keeps that generation across updates, so
+// versionEquals never reads resourceVersion and a key rotation shows only in Data.
+func TestSecretEqualsObservesRotationUnderFixedGeneration(t *testing.T) {
+	secret := func(resourceVersion, key string) Secret {
+		obj := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "tls", Namespace: "default", UID: "uid-1", Generation: 1, ResourceVersion: resourceVersion,
+			},
+			Data: map[string][]byte{corev1.TLSPrivateKeyKey: []byte(key)},
+		}
+		return Secret{ObjectSource: ObjectSource{Kind: "Secret", Namespace: "default", Name: "tls"}, Obj: obj, Data: obj.Data}
+	}
+	if secret("1", "original").Equals(secret("2", "rotated")) {
+		t.Error("Equals returned true for a rotated Secret whose generation did not change")
+	}
+	if !secret("1", "same").Equals(secret("1", "same")) {
+		t.Error("Equals returned false for identical Secrets")
+	}
 }
