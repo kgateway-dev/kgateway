@@ -8,9 +8,9 @@ Tests must account for the eventually consistent nature of kgateway. Writing det
 ### 1. Identify that it is a flake
 The best way to identify that a flake occurred is to run the test locally.
 
-First, we recommend [focusing the test](https://onsi.github.io/ginkgo/#focused-specs) to ensure that no other tests are causing an impact, and following the Ginkgo recommendations for [managing flaky tests](https://onsi.github.io/ginkgo/#repeating-spec-runs-and-managing-flaky-specs).
+First, we recommend running only that test (`go test -run '^TestName$/^subtest_name$'`) to ensure that no other tests are causing an impact, and running it repeatedly to reproduce the flake (`-count=N`, optionally with `-failfast`).
 
-If running the test alone does not reproduce the error, it is likely the failure is caused by test pollution. Repeat the above process, but this time move the focus one level up, so that other tests which may be creating or deleting resources are also run, repeating as necessary until the whole suite is focused.
+If running the test alone does not reproduce the error, it is likely the failure is caused by test pollution. Repeat the above process, but this time widen the `-run` pattern one level up, so that other tests which may be creating or deleting resources are also run, repeating as necessary until the whole suite runs.
 
 An additional suggestion is to add highly verbose, even excessive, debug logging, and then run the test repeatedly until the flake occurs, use the logging to trace back the buggy behavior
 
