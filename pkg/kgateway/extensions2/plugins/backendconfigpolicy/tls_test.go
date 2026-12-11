@@ -111,11 +111,12 @@ const (
 
 func TestTranslateTLSConfig(t *testing.T) {
 	tests := []struct {
-		name      string
-		tlsConfig *kgateway.TLS
-		secret    *ir.Secret
-		wantErr   bool
-		expected  *envoytlsv3.UpstreamTlsContext
+		name            string
+		tlsConfig       *kgateway.TLS
+		secret          *ir.Secret
+		wantErr         bool
+		wantErrContains string
+		expected        *envoytlsv3.UpstreamTlsContext
 	}{
 		{
 			name: "secret-based TLS config",
@@ -295,6 +296,29 @@ func TestTranslateTLSConfig(t *testing.T) {
 				VerifySubjectAltNames: []string{"test.example.com"},
 			},
 			wantErr: true,
+		},
+		{
+			name: "should error with secretRef, san, and no ca.crt",
+			tlsConfig: &kgateway.TLS{
+				SecretRef: &corev1.LocalObjectReference{
+					Name: "test-secret",
+				},
+				VerifySubjectAltNames: []string{"test.example.com"},
+			},
+			secret: &ir.Secret{
+				ObjectSource: ir.ObjectSource{
+					Group:     "",
+					Kind:      "Secret",
+					Namespace: "default",
+					Name:      "test-secret",
+				},
+				Obj: &corev1.Secret{},
+				Data: map[string][]byte{
+					"tls.crt": []byte(CACert),
+					"tls.key": []byte(TLSKey),
+				},
+			},
+			wantErrContains: "has no ca.crt",
 		},
 		{
 			name: "should error with only cert and no key",
@@ -550,6 +574,10 @@ func TestTranslateTLSConfig(t *testing.T) {
 			result, err := translateTLSConfig(secretGetter, tt.tlsConfig, "default")
 
 			// Check error
+			if tt.wantErrContains != "" {
+				require.ErrorContains(t, err, tt.wantErrContains)
+				return
+			}
 			if tt.wantErr {
 				assert.Error(t, err)
 				return
