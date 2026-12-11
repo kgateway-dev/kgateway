@@ -256,10 +256,8 @@ Statuses:
         conditions:
         - lastTransitionTime: null
           message: 'Not applied: perConnectionBufferLimitBytes on listener https.
-            A policy that targets a listener by sectionName only configures that listener''s
-            filter chain. Port-wide settings do not belong to one listener, and the
-            HTTP listeners on a port share one filter chain. Set these in a policy
-            that targets the Gateway, under default or perPort'
+            perConnectionBufferLimitBytes configures a whole port: set it in a policy
+            that targets the Gateway, under default or perPort.'
           reason: PartiallyValid
           status: "True"
           type: Accepted
@@ -279,10 +277,8 @@ Statuses:
         conditions:
         - lastTransitionTime: null
           message: 'Not applied: perConnectionBufferLimitBytes on listener tls-terminate.
-            A policy that targets a listener by sectionName only configures that listener''s
-            filter chain. Port-wide settings do not belong to one listener, and the
-            HTTP listeners on a port share one filter chain. Set these in a policy
-            that targets the Gateway, under default or perPort'
+            perConnectionBufferLimitBytes configures a whole port: set it in a policy
+            that targets the Gateway, under default or perPort.'
           reason: Invalid
           status: "False"
           type: Accepted

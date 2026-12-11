@@ -290,11 +290,9 @@ Statuses:
           namespace: default
         conditions:
         - lastTransitionTime: null
-          message: 'Not applied: proxyProtocol on listener tenant-a-https. A policy
-            that targets a listener by sectionName only configures that listener''s
-            filter chain. Port-wide settings do not belong to one listener, and the
-            HTTP listeners on a port share one filter chain. Set these in a policy
-            that targets the Gateway, under default or perPort'
+          message: 'Not applied: proxyProtocol on listener tenant-a-https. proxyProtocol
+            configures a whole port: set it in a policy that targets the Gateway,
+            under default or perPort.'
           reason: PartiallyValid
           status: "True"
           type: Accepted

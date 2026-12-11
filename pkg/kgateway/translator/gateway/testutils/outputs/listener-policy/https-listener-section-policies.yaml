@@ -733,12 +733,10 @@ Statuses:
           namespace: default
         conditions:
         - lastTransitionTime: null
-          message: 'Not applied: all settings on HTTP listener http; all settings
-            on listener https-b, which uses none of them. A policy that targets a
-            listener by sectionName only configures that listener''s filter chain.
-            Port-wide settings do not belong to one listener, and the HTTP listeners
-            on a port share one filter chain. Set these in a policy that targets the
-            Gateway, under default or perPort'
+          message: 'Not applied: all settings on HTTP listener http. The policy has
+            no settings for the port of listener https-b. The HTTP listeners on a
+            port share one filter chain: set their settings in a policy that targets
+            the Gateway.'
           reason: Invalid
           status: "False"
           type: Accepted
@@ -795,11 +793,9 @@ Statuses:
           namespace: default
         conditions:
         - lastTransitionTime: null
-          message: 'Not applied: all settings on HTTP listener http. A policy that
-            targets a listener by sectionName only configures that listener''s filter
-            chain. Port-wide settings do not belong to one listener, and the HTTP
-            listeners on a port share one filter chain. Set these in a policy that
-            targets the Gateway, under default or perPort'
+          message: 'Not applied: all settings on HTTP listener http. The HTTP listeners
+            on a port share one filter chain: set their settings in a policy that
+            targets the Gateway.'
           reason: PartiallyValid
           status: "True"
           type: Accepted
@@ -838,10 +834,9 @@ Statuses:
         conditions:
         - lastTransitionTime: null
           message: 'Not applied: proxyProtocol, perConnectionBufferLimitBytes on listener
-            https-b. A policy that targets a listener by sectionName only configures
-            that listener''s filter chain. Port-wide settings do not belong to one
-            listener, and the HTTP listeners on a port share one filter chain. Set
-            these in a policy that targets the Gateway, under default or perPort'
+            https-b. proxyProtocol, perConnectionBufferLimitBytes configure a whole
+            port: set them in a policy that targets the Gateway, under default or
+            perPort.'
           reason: PartiallyValid
           status: "True"
           type: Accepted
@@ -861,10 +856,9 @@ Statuses:
         conditions:
         - lastTransitionTime: null
           message: 'Not applied: tcpKeepalive, perConnectionBufferLimitBytes on listener
-            https-b. A policy that targets a listener by sectionName only configures
-            that listener''s filter chain. Port-wide settings do not belong to one
-            listener, and the HTTP listeners on a port share one filter chain. Set
-            these in a policy that targets the Gateway, under default or perPort'
+            https-b. tcpKeepalive, perConnectionBufferLimitBytes configure a whole
+            port: set them in a policy that targets the Gateway, under default or
+            perPort.'
           reason: Invalid
           status: "False"
           type: Accepted
@@ -883,11 +877,9 @@ Statuses:
           namespace: default
         conditions:
         - lastTransitionTime: null
-          message: 'Not applied: proxyProtocol on listener https-c. A policy that
-            targets a listener by sectionName only configures that listener''s filter
-            chain. Port-wide settings do not belong to one listener, and the HTTP
-            listeners on a port share one filter chain. Set these in a policy that
-            targets the Gateway, under default or perPort'
+          message: 'Not applied: proxyProtocol on listener https-c. proxyProtocol
+            configures a whole port: set it in a policy that targets the Gateway,
+            under default or perPort.'
           reason: PartiallyValid
           status: "True"
           type: Accepted
@@ -906,11 +898,9 @@ Statuses:
           namespace: default
         conditions:
         - lastTransitionTime: null
-          message: 'Not applied: proxyProtocol on listener tls-no-routes. A policy
-            that targets a listener by sectionName only configures that listener''s
-            filter chain. Port-wide settings do not belong to one listener, and the
-            HTTP listeners on a port share one filter chain. Set these in a policy
-            that targets the Gateway, under default or perPort'
+          message: 'Not applied: proxyProtocol on listener tls-no-routes. proxyProtocol
+            configures a whole port: set it in a policy that targets the Gateway,
+            under default or perPort.'
           reason: Invalid
           status: "False"
           type: Accepted
@@ -929,11 +919,9 @@ Statuses:
           namespace: default
         conditions:
         - lastTransitionTime: null
-          message: 'Not applied: proxyProtocol on listener tls-passthrough. A policy
-            that targets a listener by sectionName only configures that listener''s
-            filter chain. Port-wide settings do not belong to one listener, and the
-            HTTP listeners on a port share one filter chain. Set these in a policy
-            that targets the Gateway, under default or perPort'
+          message: 'Not applied: proxyProtocol, clientCertificateValidation on listener
+            tls-passthrough. proxyProtocol configures a whole port: set it in a policy
+            that targets the Gateway, under default or perPort.'
           reason: Invalid
           status: "False"
           type: Accepted
@@ -952,11 +940,9 @@ Statuses:
           namespace: default
         conditions:
         - lastTransitionTime: null
-          message: 'Not applied: proxyProtocol on listener tls-terminate. A policy
-            that targets a listener by sectionName only configures that listener''s
-            filter chain. Port-wide settings do not belong to one listener, and the
-            HTTP listeners on a port share one filter chain. Set these in a policy
-            that targets the Gateway, under default or perPort'
+          message: 'Not applied: proxyProtocol on listener tls-terminate. proxyProtocol
+            configures a whole port: set it in a policy that targets the Gateway,
+            under default or perPort.'
           reason: PartiallyValid
           status: "True"
           type: Accepted
@@ -976,11 +962,9 @@ Statuses:
         conditions:
         - lastTransitionTime: null
           message: 'Not applied: perConnectionBufferLimitBytes on listener https-c;
-            tcpKeepalive on listener https-a. A policy that targets a listener by
-            sectionName only configures that listener''s filter chain. Port-wide settings
-            do not belong to one listener, and the HTTP listeners on a port share
-            one filter chain. Set these in a policy that targets the Gateway, under
-            default or perPort'
+            tcpKeepalive on listener https-a. tcpKeepalive, perConnectionBufferLimitBytes
+            configure a whole port: set them in a policy that targets the Gateway,
+            under default or perPort.'
           reason: PartiallyValid
           status: "True"
           type: Accepted

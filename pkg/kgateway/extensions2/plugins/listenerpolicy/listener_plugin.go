@@ -198,6 +198,29 @@ func (d *ListenerPolicyIR) AppliesToFilterChain(protocol gwv1.ProtocolType, term
 	}
 }
 
+// FilterChainSettings returns the names of the settings the policy has, for a listener on port,
+// other than those PortScopedSettings names, whatever filter chain they are for.
+func (d *ListenerPolicyIR) FilterChainSettings(port uint32) []string {
+	if d == nil {
+		return nil
+	}
+	cfg := d.forPort(port)
+	var names []string
+	if cfg.http != nil {
+		names = append(names, "httpSettings")
+	}
+	if cfg.tcp != nil {
+		names = append(names, "tcpSettings")
+	}
+	if cfg.transportSocketConnectTimeout != nil {
+		names = append(names, "transportSocketConnectTimeout")
+	}
+	if d.defaultPolicy.clientCertificateValidation != nil {
+		names = append(names, "clientCertificateValidation")
+	}
+	return names
+}
+
 // forPort returns the configuration that applies to a listener on port: the policy's entry for
 // the port if it has one, which replaces the default, and the default otherwise.
 func (d *ListenerPolicyIR) forPort(port uint32) listenerPolicy {

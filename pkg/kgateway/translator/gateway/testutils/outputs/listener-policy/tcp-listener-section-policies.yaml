@@ -162,11 +162,9 @@ Statuses:
           namespace: default
         conditions:
         - lastTransitionTime: null
-          message: 'Not applied: perConnectionBufferLimitBytes on listener tcp. A
-            policy that targets a listener by sectionName only configures that listener''s
-            filter chain. Port-wide settings do not belong to one listener, and the
-            HTTP listeners on a port share one filter chain. Set these in a policy
-            that targets the Gateway, under default or perPort'
+          message: 'Not applied: perConnectionBufferLimitBytes on listener tcp. perConnectionBufferLimitBytes
+            configures a whole port: set it in a policy that targets the Gateway,
+            under default or perPort.'
           reason: Invalid
           status: "False"
           type: Accepted
@@ -204,8 +202,7 @@ Statuses:
           namespace: default
         conditions:
         - lastTransitionTime: null
-          message: 'Not applied: all settings on listener tcp, which uses none of
-            them'
+          message: 'Not applied: httpSettings on listener tcp.'
           reason: Invalid
           status: "False"
           type: Accepted
@@ -225,10 +222,8 @@ Statuses:
         conditions:
         - lastTransitionTime: null
           message: 'Not applied: perConnectionBufferLimitBytes on listener tcp-2.
-            A policy that targets a listener by sectionName only configures that listener''s
-            filter chain. Port-wide settings do not belong to one listener, and the
-            HTTP listeners on a port share one filter chain. Set these in a policy
-            that targets the Gateway, under default or perPort'
+            perConnectionBufferLimitBytes configures a whole port: set it in a policy
+            that targets the Gateway, under default or perPort.'
           reason: Invalid
           status: "False"
           type: Accepted

@@ -3,6 +3,7 @@ package listener
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -40,6 +41,15 @@ func (s stubPolicyIR) PortScopedSettings(uint32) []string { return s.portScoped 
 func (s stubPolicyIR) WithoutPortScoped() ir.PolicyIR {
 	s.portScoped = nil
 	return s
+}
+
+// FilterChainSettings names the stub's filter-chain settings after the protocols they are for.
+func (s stubPolicyIR) FilterChainSettings(uint32) []string {
+	var names []string
+	for _, protocol := range s.filterChain {
+		names = append(names, strings.ToLower(string(protocol))+"Settings")
+	}
+	return names
 }
 
 func (s stubPolicyIR) AppliesToFilterChain(protocol gwv1.ProtocolType, terminatesTLS bool, _ uint32) bool {
@@ -202,8 +212,10 @@ func TestSectionPolicyReport(t *testing.T) {
 			slices.Reverse(listeners)
 		}
 		assert.Equal(t, messages[0], messages[1])
-		assert.Contains(t, messages[0],
-			"Not applied: proxyProtocol on listeners https-a, https-b; tcpKeepalive on listener https-c; all settings on HTTP listeners http-a, http-b. ")
+		assert.Equal(t, "Not applied: proxyProtocol on listeners https-a, https-b; tcpKeepalive on listener https-c; "+
+			"all settings on HTTP listeners http-a, http-b. "+
+			"proxyProtocol, tcpKeepalive configure a whole port: set them in a policy that targets the Gateway, under default or perPort. "+
+			"The HTTP listeners on a port share one filter chain: set their settings in a policy that targets the Gateway.", messages[0])
 	})
 
 	t.Run("a policy of which nothing is applied is invalid", func(t *testing.T) {
@@ -231,13 +243,32 @@ func TestSectionPolicyReport(t *testing.T) {
 		require.NotNil(t, cond)
 		assert.Equal(t, metav1.ConditionFalse, cond.Status)
 		assert.Equal(t, string(shared.PolicyReasonInvalid), cond.Reason)
-		assert.Contains(t, cond.Message, "Not applied: all settings on HTTP listener http; all settings on listener https-b, which uses none of them. ")
+		assert.Contains(t, cond.Message, "Not applied: tcpSettings on listener https-b; all settings on HTTP listener http. ")
 
 		cond = acceptedCondition(t, rm, "unused")
 		require.NotNil(t, cond)
 		assert.Equal(t, string(shared.PolicyReasonInvalid), cond.Reason)
-		assert.Equal(t, "Not applied: all settings on listeners https-a, https-b, which use none of them", cond.Message,
+		assert.Equal(t, "Not applied: tcpSettings on listeners https-a, https-b.", cond.Message,
 			"nothing here can be set in a policy that targets the Gateway instead, so the message does not say so")
+	})
+
+	t.Run("names every setting of a listener that takes none of them, and advises on the port-scoped ones only", func(t *testing.T) {
+		passthrough := func(name string, pol stubPolicyIR) ir.Listener {
+			l := testListener(name, gwv1.TLSProtocolType, listenerPolicyAtt("mtls-and-port", pol))
+			l.TLS = &gwv1.ListenerTLSConfig{Mode: new(gwv1.TLSModePassthrough)}
+			return l
+		}
+		mtlsAndPort := stubPolicyIR{portScoped: []string{"proxyProtocol"}, filterChain: []gwv1.ProtocolType{gwv1.TLSProtocolType}, terminatedOnly: true}
+		rm := report(t, ir.Gateway{}, passthrough("tls-b", mtlsAndPort), passthrough("tls-a", mtlsAndPort))
+		cond := acceptedCondition(t, rm, "mtls-and-port")
+		require.NotNil(t, cond)
+		assert.Equal(t, string(shared.PolicyReasonInvalid), cond.Reason)
+		assert.Equal(t, "Not applied: proxyProtocol, tlsSettings on listeners tls-a, tls-b. "+
+			"proxyProtocol configures a whole port: set it in a policy that targets the Gateway, under default or perPort.", cond.Message)
+
+		cond = acceptedCondition(t, report(t, ir.Gateway{}, passthrough("tls", stubPolicyIR{})), "mtls-and-port")
+		require.NotNil(t, cond)
+		assert.Equal(t, "The policy has no settings for the port of listener tls.", cond.Message)
 	})
 
 	t.Run("a policy applied to another listener is partially valid", func(t *testing.T) {
