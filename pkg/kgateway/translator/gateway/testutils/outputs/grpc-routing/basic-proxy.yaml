@@ -54,6 +54,41 @@ Routes:
       route:
         cluster: kube_default_example-grpc-svc_9000
         clusterNotFoundResponseCode: INTERNAL_SERVER_ERROR
+    - match:
+        safeRegex:
+          regex: /(?:foo|bar)/(?:Get)
+      name: listener~8090~*-route-1-grpcroute-example-grpc-route-default-0-1-matcher-1
+      route:
+        cluster: kube_default_example-grpc-svc_9000
+        clusterNotFoundResponseCode: INTERNAL_SERVER_ERROR
+    - match:
+        safeRegex:
+          regex: /(?:Service)/(?:Get|List)
+      name: listener~8090~*-route-2-grpcroute-example-grpc-route-default-0-2-matcher-2
+      route:
+        cluster: kube_default_example-grpc-svc_9000
+        clusterNotFoundResponseCode: INTERNAL_SERVER_ERROR
+    - match:
+        safeRegex:
+          regex: /(?:foo|bar)/.+
+      name: listener~8090~*-route-3-grpcroute-example-grpc-route-default-0-3-matcher-3
+      route:
+        cluster: kube_default_example-grpc-svc_9000
+        clusterNotFoundResponseCode: INTERNAL_SERVER_ERROR
+    - match:
+        safeRegex:
+          regex: /.+/(?:Get|List)
+      name: listener~8090~*-route-4-grpcroute-example-grpc-route-default-0-4-matcher-4
+      route:
+        cluster: kube_default_example-grpc-svc_9000
+        clusterNotFoundResponseCode: INTERNAL_SERVER_ERROR
+    - match:
+        safeRegex:
+          regex: /(?:foo|bar)/(?:Get|List)
+      name: listener~8090~*-route-5-grpcroute-example-grpc-route-default-0-5-matcher-5
+      route:
+        cluster: kube_default_example-grpc-svc_9000
+        clusterNotFoundResponseCode: INTERNAL_SERVER_ERROR
 Statuses:
   gateways:
     default/example-gateway:
