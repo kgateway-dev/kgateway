@@ -614,6 +614,7 @@ func convertClientCertificateValidationConfig(_ ir.ObjectSource, config *kgatewa
 
 	return &ir.ClientCertificateValidationIR{
 		RequireClientCertificate: requireClientCertificate,
+		AllowInsecureFallback:    config.TrustChainVerification != nil && *config.TrustChainVerification == kgateway.TrustChainVerificationAcceptUntrusted,
 		CACertificateRefs:        config.CACertificateRefs,
 	}
 }
