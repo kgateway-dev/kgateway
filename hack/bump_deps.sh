@@ -105,6 +105,46 @@ update_nightly_gateway_api_matrix_versions() {
   rm -f "$file.bak"
 }
 
+# Downloads a release asset through the GitHub REST API, authenticated when a
+# token is available (GITHUB_TOKEN, GH_TOKEN or `gh auth token`). Anonymous
+# downloads from github.com/<repo>/releases/download/ fail intermittently, with
+# 5xx errors and with HTTP 618 "jwt:expired" from the asset storage redirect.
+download_release_asset() {
+  local repo="$1"
+  local tag="$2"
+  local name="$3"
+  local out="$4"
+  local token="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+  if [ -z "${token}" ] && command -v gh >/dev/null; then
+    token="$(gh auth token 2>/dev/null || true)"
+  fi
+  local auth=()
+  if [ -n "${token}" ]; then
+    auth=(-H "Authorization: Bearer ${token}")
+  else
+    echo "WARN: no GitHub token (set GITHUB_TOKEN or run 'gh auth login'); downloading anonymously" >&2
+  fi
+
+  # --retry alone does not retry HTTP 618; --retry-all-errors (curl 7.71+) does.
+  local retry=(--retry 3)
+  if curl --help all 2>/dev/null | grep -q -- '--retry-all-errors'; then
+    retry+=(--retry-all-errors)
+  fi
+
+  local asset_url
+  asset_url="$(
+    curl -fsSL "${retry[@]}" ${auth[@]+"${auth[@]}"} \
+      -H "Accept: application/vnd.github+json" \
+      -H "X-GitHub-Api-Version: 2022-11-28" \
+      "https://api.github.com/repos/${repo}/releases/tags/${tag}" \
+      | jq -er --arg name "${name}" '.assets[] | select(.name == $name) | .url'
+  )" || return 1
+
+  curl -fsSL "${retry[@]}" ${auth[@]+"${auth[@]}"} \
+    -H "Accept: application/octet-stream" \
+    "${asset_url}" -o "${out}"
+}
+
 # Fetch and store the CRDs
 crd_dir="$root/pkg/kgateway/crds"
 mkdir -p "$crd_dir"
@@ -148,10 +188,9 @@ if [ $is_pseudo -eq 0 ]; then
   else
     asset="standard-install.yaml"
   fi
-  release_url="https://github.com/kubernetes-sigs/gateway-api/releases/download/${resolved_version}/${asset}"
-  echo "Attempting to fetch Gateway API release asset: ${release_url}"
+  echo "Attempting to fetch Gateway API release asset ${asset} from release ${resolved_version}"
   tmp_release="$(mktemp)"
-  if curl -fLSs "${release_url}" -o "${tmp_release}"; then
+  if download_release_asset "kubernetes-sigs/gateway-api" "${resolved_version}" "${asset}" "${tmp_release}"; then
     # Extra safety: ensure non-empty before replacing
     if [ -s "${tmp_release}" ]; then
       mv -f "${tmp_release}" "${out_all}"
