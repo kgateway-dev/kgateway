@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"testing"
 
 	envoybootstrapv3 "github.com/envoyproxy/go-control-plane/envoy/config/bootstrap/v3"
 	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
@@ -27,7 +28,6 @@ import (
 
 	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/upstreams/http/v3"
 
-	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
@@ -110,11 +110,11 @@ func (objs *clientObjects) findConfigMap(namespace, name string) *corev1.ConfigM
 	return nil
 }
 
-func (objs *clientObjects) getEnvoyConfig(namespace, name string) *envoybootstrapv3.Bootstrap {
+func (objs *clientObjects) getEnvoyConfig(g Gomega, namespace, name string) *envoybootstrapv3.Bootstrap {
 	cm := objs.findConfigMap(namespace, name).Data
 	var bootstrapCfg envoybootstrapv3.Bootstrap
 	err := unmarshalYaml([]byte(cm[envoyDataKey]), &bootstrapCfg)
-	ExpectWithOffset(1, err).ToNot(HaveOccurred())
+	g.ExpectWithOffset(1, err).ToNot(HaveOccurred())
 	return &bootstrapCfg
 }
 
@@ -132,7 +132,7 @@ func containMapElements[keyT comparable, valT any](m map[keyT]valT) types.Gomega
 	return And(subMatchers...)
 }
 
-var _ = Describe("Deployer", func() {
+func TestDeployer(t *testing.T) {
 	var (
 		defaultGatewayClass = func() *gwv1.GatewayClass {
 			return &gwv1.GatewayClass{
@@ -290,8 +290,9 @@ var _ = Describe("Deployer", func() {
 		}
 	)
 
-	Context("default case", func() {
-		It("should work with empty params", func() {
+	t.Run("default case", func(t *testing.T) {
+		t.Run("should work with empty params", func(t *testing.T) {
+			g := NewWithT(t)
 			gwc := &gwv1.GatewayClass{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: wellknown.DefaultGatewayClassName,
@@ -332,9 +333,9 @@ var _ = Describe("Deployer", func() {
 				},
 			}
 
-			fakeClient := fake.NewClient(GinkgoT(), gwc, gwParams)
+			fakeClient := fake.NewClient(t, gwc, gwParams)
 			gwp := deployerinternal.NewGatewayParameters(fakeClient, &deployer.Inputs{
-				CommonCollections: deployertest.NewCommonCols(GinkgoT(), gwc, gw),
+				CommonCollections: deployertest.NewCommonCols(t, gwc, gw),
 				Dev:               false,
 				ControlPlane: deployer.ControlPlaneInfo{
 					XdsHost: "something.cluster.local",
@@ -352,28 +353,28 @@ var _ = Describe("Deployer", func() {
 				fakeClient,
 				gwp,
 			)
-			Expect(err).NotTo(HaveOccurred())
+			g.Expect(err).NotTo(HaveOccurred())
 			fakeClient.RunAndWait(context.Background().Done())
 
 			var objs clientObjects
 			objs, err = d.GetObjsToDeploy(context.Background(), gw)
-			Expect(err).NotTo(HaveOccurred())
+			g.Expect(err).NotTo(HaveOccurred())
 			objs = d.SetNamespaceAndOwner(gw, objs)
-			Expect(objs).To(HaveLen(4))
-			Expect(objs.findDeployment(gw.Name)).ToNot(BeNil())
-			Expect(objs.findService(gw.Name)).ToNot(BeNil())
-			Expect(objs.findConfigMap(defaultNamespace, gw.Name)).ToNot(BeNil())
-			Expect(objs.findServiceAccount(gw.Name)).ToNot(BeNil())
+			g.Expect(objs).To(HaveLen(4))
+			g.Expect(objs.findDeployment(gw.Name)).ToNot(BeNil())
+			g.Expect(objs.findService(gw.Name)).ToNot(BeNil())
+			g.Expect(objs.findConfigMap(defaultNamespace, gw.Name)).ToNot(BeNil())
+			g.Expect(objs.findServiceAccount(gw.Name)).ToNot(BeNil())
 		})
 	})
 
-	Context("self managed gateway", func() {
+	t.Run("self managed gateway", func(t *testing.T) {
 		var (
 			d   *deployer.Deployer
 			gwp *kgateway.GatewayParameters
 			gwc *gwv1.GatewayClass
 		)
-		BeforeEach(func() {
+		beforeEach := func() {
 			gwp = selfManagedGatewayParam("self-managed-gateway-params")
 			gwc = &gwv1.GatewayClass{
 				ObjectMeta: metav1.ObjectMeta{
@@ -389,9 +390,11 @@ var _ = Describe("Deployer", func() {
 					},
 				},
 			}
-		})
+		}
 
-		It("deploys nothing", func() {
+		t.Run("deploys nothing", func(t *testing.T) {
+			g := NewWithT(t)
+			beforeEach()
 			gw := &gwv1.Gateway{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "foo",
@@ -413,9 +416,9 @@ var _ = Describe("Deployer", func() {
 				},
 			}
 			var err error
-			fakeClient := fake.NewClient(GinkgoT(), gwc, gwp)
+			fakeClient := fake.NewClient(t, gwc, gwp)
 			gwParams := deployerinternal.NewGatewayParameters(fakeClient, &deployer.Inputs{
-				CommonCollections: deployertest.NewCommonCols(GinkgoT(), gwc, gw),
+				CommonCollections: deployertest.NewCommonCols(t, gwc, gw),
 				Dev:               false,
 				ControlPlane: deployer.ControlPlaneInfo{
 					XdsHost: "something.cluster.local",
@@ -433,22 +436,22 @@ var _ = Describe("Deployer", func() {
 				fakeClient,
 				gwParams,
 			)
-			Expect(err).NotTo(HaveOccurred())
+			g.Expect(err).NotTo(HaveOccurred())
 			fakeClient.RunAndWait(context.Background().Done())
 
 			objs, err := d.GetObjsToDeploy(context.Background(), gw)
-			Expect(err).NotTo(HaveOccurred())
+			g.Expect(err).NotTo(HaveOccurred())
 			objs = d.SetNamespaceAndOwner(gw, objs)
-			Expect(objs).To(BeEmpty())
+			g.Expect(objs).To(BeEmpty())
 		})
 	})
 
-	Context("envoy", func() {
+	t.Run("envoy", func(t *testing.T) {
 		var (
 			gwp *kgateway.GatewayParameters
 			gwc *gwv1.GatewayClass
 		)
-		BeforeEach(func() {
+		beforeEach := func() {
 			gwp = envoyOmitDefaultSecurityContextParam("envoy-params")
 			gwc = &gwv1.GatewayClass{
 				ObjectMeta: metav1.ObjectMeta{
@@ -464,9 +467,11 @@ var _ = Describe("Deployer", func() {
 					},
 				},
 			}
-		})
+		}
 
-		It("omits our opinionated securityContexts for envoy when OmitDefaultSecurityContext=true and pod and container securityContexts are provided in GWP", func() {
+		t.Run("omits our opinionated securityContexts for envoy when OmitDefaultSecurityContext=true and pod and container securityContexts are provided in GWP", func(t *testing.T) {
+			g := NewWithT(t)
+			beforeEach()
 			gwp.Spec.Kube.OmitDefaultSecurityContext = new(true)
 			// also set a PodSecurityContext and ensure it flows to the pod
 			uid := int64(*gwp.Spec.Kube.EnvoyContainer.SecurityContext.RunAsUser + 1)
@@ -500,9 +505,9 @@ var _ = Describe("Deployer", func() {
 					}},
 				},
 			}
-			fakeClient := fake.NewClient(GinkgoT(), gwc, gwp)
+			fakeClient := fake.NewClient(t, gwc, gwp)
 			gwParams := deployerinternal.NewGatewayParameters(fakeClient, &deployer.Inputs{
-				CommonCollections: deployertest.NewCommonCols(GinkgoT(), gwc, gw),
+				CommonCollections: deployertest.NewCommonCols(t, gwc, gw),
 				Dev:               false,
 				ControlPlane: deployer.ControlPlaneInfo{
 					XdsHost: "something.cluster.local",
@@ -520,30 +525,32 @@ var _ = Describe("Deployer", func() {
 				fakeClient,
 				gwParams,
 			)
-			Expect(err).NotTo(HaveOccurred())
+			g.Expect(err).NotTo(HaveOccurred())
 			fakeClient.RunAndWait(context.Background().Done())
 
 			objsSlice, err := d.GetObjsToDeploy(context.Background(), gw)
-			Expect(err).NotTo(HaveOccurred())
+			g.Expect(err).NotTo(HaveOccurred())
 			objsSlice = d.SetNamespaceAndOwner(gw, objsSlice)
 
 			objs := clientObjects(objsSlice)
 			dep := objs.findDeployment(gw.ObjectMeta.Name)
-			Expect(dep).ToNot(BeNil())
+			g.Expect(dep).ToNot(BeNil())
 			expectedSecurityContext := dep.Spec.Template.Spec.Containers[0].SecurityContext
-			Expect(expectedSecurityContext).To(Not(BeNil()))
-			Expect(expectedSecurityContext.RunAsUser).To(Equal(containerRunAsUser))
+			g.Expect(expectedSecurityContext).To(Not(BeNil()))
+			g.Expect(expectedSecurityContext.RunAsUser).To(Equal(containerRunAsUser))
 			// assert pod-level security context is rendered, including the custom RunAsUser, while other fields preserved
 			psc := dep.Spec.Template.Spec.SecurityContext
-			Expect(psc).ToNot(BeNil())
-			Expect(*psc.RunAsUser).To(Equal(uid))
-			Expect(psc.RunAsGroup).ToNot(BeNil())
-			Expect(psc.FSGroup).ToNot(BeNil())
-			Expect(*psc.RunAsGroup).To(Equal(gid))
-			Expect(*psc.FSGroup).To(Equal(fsGroup))
+			g.Expect(psc).ToNot(BeNil())
+			g.Expect(*psc.RunAsUser).To(Equal(uid))
+			g.Expect(psc.RunAsGroup).ToNot(BeNil())
+			g.Expect(psc.FSGroup).ToNot(BeNil())
+			g.Expect(*psc.RunAsGroup).To(Equal(gid))
+			g.Expect(*psc.FSGroup).To(Equal(fsGroup))
 		})
 
-		It("omits PodSecurityContext (corev1.PodSecurityContext) and ContainerSecurityContext (corev1.SecurityContext) for envoy when OmitDefaultSecurityContext=true when neither is provided in GWP", func() {
+		t.Run("omits PodSecurityContext (corev1.PodSecurityContext) and ContainerSecurityContext (corev1.SecurityContext) for envoy when OmitDefaultSecurityContext=true when neither is provided in GWP", func(t *testing.T) {
+			g := NewWithT(t)
+			beforeEach()
 			gwp.Spec.Kube.OmitDefaultSecurityContext = new(true)
 			gwp.Spec.Kube.EnvoyContainer.SecurityContext = nil
 			gwp.Spec.Kube.PodTemplate = &kgateway.Pod{}
@@ -567,9 +574,9 @@ var _ = Describe("Deployer", func() {
 					}},
 				},
 			}
-			fakeClient := fake.NewClient(GinkgoT(), gwc, gwp)
+			fakeClient := fake.NewClient(t, gwc, gwp)
 			gwParams := deployerinternal.NewGatewayParameters(fakeClient, &deployer.Inputs{
-				CommonCollections: deployertest.NewCommonCols(GinkgoT(), gwc, gw),
+				CommonCollections: deployertest.NewCommonCols(t, gwc, gw),
 				Dev:               false,
 				ControlPlane: deployer.ControlPlaneInfo{
 					XdsHost: "something.cluster.local",
@@ -587,21 +594,23 @@ var _ = Describe("Deployer", func() {
 				fakeClient,
 				gwParams,
 			)
-			Expect(err).NotTo(HaveOccurred())
+			g.Expect(err).NotTo(HaveOccurred())
 			fakeClient.RunAndWait(context.Background().Done())
 
 			objsSlice, err := d.GetObjsToDeploy(context.Background(), gw)
-			Expect(err).NotTo(HaveOccurred())
+			g.Expect(err).NotTo(HaveOccurred())
 			objsSlice = d.SetNamespaceAndOwner(gw, objsSlice)
 			objs := clientObjects(objsSlice)
 			dep := objs.findDeployment(gw.ObjectMeta.Name)
-			Expect(dep).ToNot(BeNil())
-			Expect(dep.Spec.Template.Spec.Containers[0].SecurityContext).To(BeNil())
+			g.Expect(dep).ToNot(BeNil())
+			g.Expect(dep.Spec.Template.Spec.Containers[0].SecurityContext).To(BeNil())
 			psc := dep.Spec.Template.Spec.SecurityContext
-			Expect(psc).To(BeNil())
+			g.Expect(psc).To(BeNil())
 		})
 
-		It("renders inclusion stats_matcher in Envoy bootstrap when configured", func() {
+		t.Run("renders inclusion stats_matcher in Envoy bootstrap when configured", func(t *testing.T) {
+			g := NewWithT(t)
+			beforeEach()
 			// configure stats matcher with inclusion list
 			gwp.Spec.Kube.Stats = &kgateway.StatsConfig{
 				Enabled:                 new(true),
@@ -650,9 +659,9 @@ var _ = Describe("Deployer", func() {
 					}},
 				},
 			}
-			fakeClient := fake.NewClient(GinkgoT(), gwc, gwp)
+			fakeClient := fake.NewClient(t, gwc, gwp)
 			gwParams := deployerinternal.NewGatewayParameters(fakeClient, &deployer.Inputs{
-				CommonCollections: deployertest.NewCommonCols(GinkgoT(), gwc, gw),
+				CommonCollections: deployertest.NewCommonCols(t, gwc, gw),
 				Dev:               false,
 				ControlPlane: deployer.ControlPlaneInfo{
 					XdsHost: "something.cluster.local",
@@ -670,28 +679,30 @@ var _ = Describe("Deployer", func() {
 				fakeClient,
 				gwParams,
 			)
-			Expect(err).NotTo(HaveOccurred())
+			g.Expect(err).NotTo(HaveOccurred())
 			fakeClient.RunAndWait(context.Background().Done())
 
 			objsSlice, err := d.GetObjsToDeploy(context.Background(), gw)
-			Expect(err).NotTo(HaveOccurred())
+			g.Expect(err).NotTo(HaveOccurred())
 			objsSlice = d.SetNamespaceAndOwner(gw, objsSlice)
 			objs := clientObjects(objsSlice)
-			bootstrapCfg := objs.getEnvoyConfig(defaultNamespace, "envoy-gateway")
-			Expect(bootstrapCfg.GetStatsConfig()).ToNot(BeNil())
+			bootstrapCfg := objs.getEnvoyConfig(g, defaultNamespace, "envoy-gateway")
+			g.Expect(bootstrapCfg.GetStatsConfig()).ToNot(BeNil())
 			matcher := bootstrapCfg.GetStatsConfig().GetStatsMatcher()
-			Expect(matcher).ToNot(BeNil())
-			Expect(matcher.GetInclusionList()).ToNot(BeNil())
-			Expect(matcher.GetInclusionList().Patterns).To(HaveLen(5))
-			Expect(matcher.GetInclusionList().Patterns[0].GetExact()).To(Equal("cluster.my_service.upstream_cx_total"))
-			Expect(matcher.GetInclusionList().Patterns[1].GetPrefix()).To(Equal("http."))
-			Expect(matcher.GetInclusionList().Patterns[2].GetSuffix()).To(Equal(".pending"))
-			Expect(matcher.GetInclusionList().Patterns[3].GetContains()).To(Equal("CLUSTER"))
-			Expect(matcher.GetInclusionList().Patterns[3].GetIgnoreCase()).To(BeTrue())
-			Expect(matcher.GetInclusionList().Patterns[4].GetSafeRegex().GetRegex()).To(Equal("cluster\\..*\\.upstream_cx.*"))
+			g.Expect(matcher).ToNot(BeNil())
+			g.Expect(matcher.GetInclusionList()).ToNot(BeNil())
+			g.Expect(matcher.GetInclusionList().Patterns).To(HaveLen(5))
+			g.Expect(matcher.GetInclusionList().Patterns[0].GetExact()).To(Equal("cluster.my_service.upstream_cx_total"))
+			g.Expect(matcher.GetInclusionList().Patterns[1].GetPrefix()).To(Equal("http."))
+			g.Expect(matcher.GetInclusionList().Patterns[2].GetSuffix()).To(Equal(".pending"))
+			g.Expect(matcher.GetInclusionList().Patterns[3].GetContains()).To(Equal("CLUSTER"))
+			g.Expect(matcher.GetInclusionList().Patterns[3].GetIgnoreCase()).To(BeTrue())
+			g.Expect(matcher.GetInclusionList().Patterns[4].GetSafeRegex().GetRegex()).To(Equal("cluster\\..*\\.upstream_cx.*"))
 		})
 
-		It("renders exclusion stats_matcher in Envoy bootstrap when configured", func() {
+		t.Run("renders exclusion stats_matcher in Envoy bootstrap when configured", func(t *testing.T) {
+			g := NewWithT(t)
+			beforeEach()
 			// configure stats matcher with exclusion list
 			gwp.Spec.Kube.Stats = &kgateway.StatsConfig{
 				Enabled:                 new(true),
@@ -740,9 +751,9 @@ var _ = Describe("Deployer", func() {
 					}},
 				},
 			}
-			fakeClient := fake.NewClient(GinkgoT(), gwc, gwp)
+			fakeClient := fake.NewClient(t, gwc, gwp)
 			gwParams := deployerinternal.NewGatewayParameters(fakeClient, &deployer.Inputs{
-				CommonCollections: deployertest.NewCommonCols(GinkgoT(), gwc, gw),
+				CommonCollections: deployertest.NewCommonCols(t, gwc, gw),
 				Dev:               false,
 				ControlPlane: deployer.ControlPlaneInfo{
 					XdsHost: "something.cluster.local",
@@ -760,35 +771,37 @@ var _ = Describe("Deployer", func() {
 				fakeClient,
 				gwParams,
 			)
-			Expect(err).NotTo(HaveOccurred())
+			g.Expect(err).NotTo(HaveOccurred())
 			fakeClient.RunAndWait(context.Background().Done())
 
 			objsSlice, err := d.GetObjsToDeploy(context.Background(), gw)
-			Expect(err).NotTo(HaveOccurred())
+			g.Expect(err).NotTo(HaveOccurred())
 			objsSlice = d.SetNamespaceAndOwner(gw, objsSlice)
 			objs := clientObjects(objsSlice)
-			bootstrapCfg := objs.getEnvoyConfig(defaultNamespace, "envoy-gateway")
-			Expect(bootstrapCfg.GetStatsConfig()).ToNot(BeNil())
+			bootstrapCfg := objs.getEnvoyConfig(g, defaultNamespace, "envoy-gateway")
+			g.Expect(bootstrapCfg.GetStatsConfig()).ToNot(BeNil())
 			matcher := bootstrapCfg.GetStatsConfig().GetStatsMatcher()
-			Expect(matcher).ToNot(BeNil())
-			Expect(matcher.GetExclusionList()).ToNot(BeNil())
-			Expect(matcher.GetExclusionList().Patterns).To(HaveLen(5))
-			Expect(matcher.GetExclusionList().Patterns[0].GetExact()).To(Equal("cluster.my_service.upstream_cx_total"))
-			Expect(matcher.GetExclusionList().Patterns[1].GetPrefix()).To(Equal("http."))
-			Expect(matcher.GetExclusionList().Patterns[2].GetSuffix()).To(Equal(".pending"))
-			Expect(matcher.GetExclusionList().Patterns[3].GetContains()).To(Equal("CLUSTER"))
-			Expect(matcher.GetExclusionList().Patterns[3].GetIgnoreCase()).To(BeTrue())
-			Expect(matcher.GetExclusionList().Patterns[4].GetSafeRegex().GetRegex()).To(Equal("cluster\\..*\\.upstream_cx.*"))
+			g.Expect(matcher).ToNot(BeNil())
+			g.Expect(matcher.GetExclusionList()).ToNot(BeNil())
+			g.Expect(matcher.GetExclusionList().Patterns).To(HaveLen(5))
+			g.Expect(matcher.GetExclusionList().Patterns[0].GetExact()).To(Equal("cluster.my_service.upstream_cx_total"))
+			g.Expect(matcher.GetExclusionList().Patterns[1].GetPrefix()).To(Equal("http."))
+			g.Expect(matcher.GetExclusionList().Patterns[2].GetSuffix()).To(Equal(".pending"))
+			g.Expect(matcher.GetExclusionList().Patterns[3].GetContains()).To(Equal("CLUSTER"))
+			g.Expect(matcher.GetExclusionList().Patterns[3].GetIgnoreCase()).To(BeTrue())
+			g.Expect(matcher.GetExclusionList().Patterns[4].GetSafeRegex().GetRegex()).To(Equal("cluster\\..*\\.upstream_cx.*"))
 		})
 	})
 
-	Context("special cases", func() {
+	t.Run("special cases", func(t *testing.T) {
 		var gwc *gwv1.GatewayClass
-		BeforeEach(func() {
+		beforeEach := func() {
 			gwc = defaultGatewayClass()
-		})
+		}
 
-		It("deploys multiple GWs with the same GWP", func() {
+		t.Run("deploys multiple GWs with the same GWP", func(t *testing.T) {
+			g := NewWithT(t)
+			beforeEach()
 			gw1 := &gwv1.Gateway{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "foo",
@@ -825,9 +838,9 @@ var _ = Describe("Deployer", func() {
 				},
 			}
 
-			fakeClient := fake.NewClient(GinkgoT(), gwc, defaultGatewayParams())
+			fakeClient := fake.NewClient(t, gwc, defaultGatewayParams())
 			gwParams1 := deployerinternal.NewGatewayParameters(fakeClient, &deployer.Inputs{
-				CommonCollections: deployertest.NewCommonCols(GinkgoT(), gwc, gw1, gw2),
+				CommonCollections: deployertest.NewCommonCols(t, gwc, gw1, gw2),
 				Dev:               false,
 				ControlPlane: deployer.ControlPlaneInfo{
 					XdsHost: "something.cluster.local",
@@ -845,10 +858,10 @@ var _ = Describe("Deployer", func() {
 				fakeClient,
 				gwParams1,
 			)
-			Expect(err).NotTo(HaveOccurred())
+			g.Expect(err).NotTo(HaveOccurred())
 
 			gwParams2 := deployerinternal.NewGatewayParameters(fakeClient, &deployer.Inputs{
-				CommonCollections: deployertest.NewCommonCols(GinkgoT(), gwc, gw1, gw2),
+				CommonCollections: deployertest.NewCommonCols(t, gwc, gw1, gw2),
 				Dev:               false,
 				ControlPlane: deployer.ControlPlaneInfo{
 					XdsHost: "something.cluster.local",
@@ -866,39 +879,40 @@ var _ = Describe("Deployer", func() {
 				fakeClient,
 				gwParams2,
 			)
-			Expect(err).NotTo(HaveOccurred())
+			g.Expect(err).NotTo(HaveOccurred())
 			fakeClient.RunAndWait(context.Background().Done())
 
 			var objs1, objs2 clientObjects
 			objs1, err = d1.GetObjsToDeploy(context.Background(), gw1)
-			Expect(err).NotTo(HaveOccurred())
+			g.Expect(err).NotTo(HaveOccurred())
 			objs1 = d1.SetNamespaceAndOwner(gw1, objs1)
-			Expect(objs1).NotTo(BeEmpty())
-			Expect(objs1.findDeployment(gw1.Name)).ToNot(BeNil())
-			Expect(objs1.findService(gw1.Name)).ToNot(BeNil())
-			Expect(objs1.findConfigMap(defaultNamespace, gw1.Name)).ToNot(BeNil())
-			Expect(objs1.findServiceAccount(gw1.Name)).ToNot(BeNil())
+			g.Expect(objs1).NotTo(BeEmpty())
+			g.Expect(objs1.findDeployment(gw1.Name)).ToNot(BeNil())
+			g.Expect(objs1.findService(gw1.Name)).ToNot(BeNil())
+			g.Expect(objs1.findConfigMap(defaultNamespace, gw1.Name)).ToNot(BeNil())
+			g.Expect(objs1.findServiceAccount(gw1.Name)).ToNot(BeNil())
 
 			objs2, err = d2.GetObjsToDeploy(context.Background(), gw2)
-			Expect(err).NotTo(HaveOccurred())
+			g.Expect(err).NotTo(HaveOccurred())
 			objs2 = d2.SetNamespaceAndOwner(gw2, objs2)
-			Expect(objs2).NotTo(BeEmpty())
-			Expect(objs2.findDeployment(gw2.Name)).ToNot(BeNil())
-			Expect(objs2.findService(gw2.Name)).ToNot(BeNil())
-			Expect(objs2.findConfigMap(defaultNamespace, gw2.Name)).ToNot(BeNil())
-			Expect(objs2.findServiceAccount(gw2.Name)).ToNot(BeNil())
+			g.Expect(objs2).NotTo(BeEmpty())
+			g.Expect(objs2.findDeployment(gw2.Name)).ToNot(BeNil())
+			g.Expect(objs2.findService(gw2.Name)).ToNot(BeNil())
+			g.Expect(objs2.findConfigMap(defaultNamespace, gw2.Name)).ToNot(BeNil())
+			g.Expect(objs2.findServiceAccount(gw2.Name)).ToNot(BeNil())
 
 			for _, obj := range objs1 {
-				Expect(obj.GetName()).To(Equal(gw1.Name))
+				g.Expect(obj.GetName()).To(Equal(gw1.Name))
 			}
 			for _, obj := range objs2 {
-				Expect(obj.GetName()).To(Equal(gw2.Name))
+				g.Expect(obj.GetName()).To(Equal(gw2.Name))
 			}
 		})
 	})
 
-	Context("Gateway API infrastructure field", func() {
-		It("rejects invalid group in spec.infrastructure.parametersRef", func() {
+	t.Run("Gateway API infrastructure field", func(t *testing.T) {
+		t.Run("rejects invalid group in spec.infrastructure.parametersRef", func(t *testing.T) {
+			g := NewWithT(t)
 			gw := &gwv1.Gateway{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "foo",
@@ -917,9 +931,9 @@ var _ = Describe("Deployer", func() {
 				},
 			}
 
-			fakeClient := fake.NewClient(GinkgoT(), defaultGatewayClass())
+			fakeClient := fake.NewClient(t, defaultGatewayClass())
 			gwParams := deployerinternal.NewGatewayParameters(fakeClient, &deployer.Inputs{
-				CommonCollections: deployertest.NewCommonCols(GinkgoT(), defaultGatewayClass(), gw),
+				CommonCollections: deployertest.NewCommonCols(t, defaultGatewayClass(), gw),
 				Dev:               false,
 				ControlPlane: deployer.ControlPlaneInfo{
 					XdsHost: "something.cluster.local",
@@ -936,14 +950,15 @@ var _ = Describe("Deployer", func() {
 				fakeClient,
 				gwParams,
 			)
-			Expect(err).NotTo(HaveOccurred())
+			g.Expect(err).NotTo(HaveOccurred())
 			fakeClient.RunAndWait(context.Background().Done())
 
 			_, err = d.GetObjsToDeploy(context.Background(), gw)
-			Expect(err).To(MatchError(ContainSubstring("invalid group invalid.group for GatewayParameters")))
+			g.Expect(err).To(MatchError(ContainSubstring("invalid group invalid.group for GatewayParameters")))
 		})
 
-		It("rejects invalid kind in spec.infrastructure.parametersRef", func() {
+		t.Run("rejects invalid kind in spec.infrastructure.parametersRef", func(t *testing.T) {
+			g := NewWithT(t)
 			gw := &gwv1.Gateway{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "foo",
@@ -962,9 +977,9 @@ var _ = Describe("Deployer", func() {
 				},
 			}
 
-			fakeClient := fake.NewClient(GinkgoT(), defaultGatewayClass())
+			fakeClient := fake.NewClient(t, defaultGatewayClass())
 			gwParams := deployerinternal.NewGatewayParameters(fakeClient, &deployer.Inputs{
-				CommonCollections: deployertest.NewCommonCols(GinkgoT(), defaultGatewayClass(), gw),
+				CommonCollections: deployertest.NewCommonCols(t, defaultGatewayClass(), gw),
 				Dev:               false,
 				ControlPlane: deployer.ControlPlaneInfo{
 					XdsHost: "something.cluster.local",
@@ -981,26 +996,28 @@ var _ = Describe("Deployer", func() {
 				fakeClient,
 				gwParams,
 			)
-			Expect(err).NotTo(HaveOccurred())
+			g.Expect(err).NotTo(HaveOccurred())
 			fakeClient.RunAndWait(context.Background().Done())
 
 			_, err = d.GetObjsToDeploy(context.Background(), gw)
-			Expect(err).To(MatchError(ContainSubstring("invalid kind InvalidKind for GatewayParameters")))
+			g.Expect(err).To(MatchError(ContainSubstring("invalid kind InvalidKind for GatewayParameters")))
 		})
 	})
 
-	Context("defaulting", func() {
+	t.Run("defaulting", func(t *testing.T) {
 		var (
 			registry string
 			tag      string
 		)
-		BeforeEach(func() {
+		defaultingBeforeEach := func() {
 			registry = "foo"
 			tag = "1.2.3"
-		})
-		When("a GC is created with an empty spec.parametersRef", func() {
+		}
+		t.Run("a GC is created with an empty spec.parametersRef", func(t *testing.T) {
 			var d *deployer.Deployer
-			It("should use the default in-memory GWP", func() {
+			t.Run("should use the default in-memory GWP", func(t *testing.T) {
+				g := NewWithT(t)
+				defaultingBeforeEach()
 				var objs clientObjects
 				var err error
 
@@ -1020,9 +1037,9 @@ var _ = Describe("Deployer", func() {
 					},
 				}
 
-				fakeClient := fake.NewClient(GinkgoT(), gwc)
+				fakeClient := fake.NewClient(t, gwc)
 				gwParams := deployerinternal.NewGatewayParameters(fakeClient, &deployer.Inputs{
-					CommonCollections: deployertest.NewCommonCols(GinkgoT(), gwc, gw),
+					CommonCollections: deployertest.NewCommonCols(t, gwc, gw),
 					Dev:               false,
 					ControlPlane: deployer.ControlPlaneInfo{
 						XdsHost: "something.cluster.local",
@@ -1039,31 +1056,31 @@ var _ = Describe("Deployer", func() {
 					fakeClient,
 					gwParams,
 				)
-				Expect(err).NotTo(HaveOccurred())
+				g.Expect(err).NotTo(HaveOccurred())
 				fakeClient.RunAndWait(context.Background().Done())
 
 				objs, err = d.GetObjsToDeploy(context.Background(), gw)
-				Expect(err).NotTo(HaveOccurred())
+				g.Expect(err).NotTo(HaveOccurred())
 				objs = d.SetNamespaceAndOwner(gw, objs)
 
-				By("validating the expected objects are deployed")
-				Expect(objs).NotTo(BeEmpty())
-				Expect(objs.findDeployment("foo")).NotTo(BeNil())
-				Expect(objs.findService("foo")).NotTo(BeNil())
-				Expect(objs.findServiceAccount("foo")).NotTo(BeNil())
-				Expect(objs.findConfigMap(defaultNamespace, "foo")).NotTo(BeNil())
+				// validating the expected objects are deployed
+				g.Expect(objs).NotTo(BeEmpty())
+				g.Expect(objs.findDeployment("foo")).NotTo(BeNil())
+				g.Expect(objs.findService("foo")).NotTo(BeNil())
+				g.Expect(objs.findServiceAccount("foo")).NotTo(BeNil())
+				g.Expect(objs.findConfigMap(defaultNamespace, "foo")).NotTo(BeNil())
 
-				By("validating the default values are used")
-				Expect(objs.findDeployment("foo").Spec.Template.Spec.Containers[0].Image).To(Equal(fmt.Sprintf("%s/%s:%s", registry, wellknown.EnvoyWrapperImage, tag)))
+				// validating the default values are used
+				g.Expect(objs.findDeployment("foo").Spec.Template.Spec.Containers[0].Image).To(Equal(fmt.Sprintf("%s/%s:%s", registry, wellknown.EnvoyWrapperImage, tag)))
 			})
 		})
 
-		When("a Gateway has a GWP attached", func() {
+		t.Run("a Gateway has a GWP attached", func(t *testing.T) {
 			var (
 				d   *deployer.Deployer
 				gwp *kgateway.GatewayParameters
 			)
-			BeforeEach(func() {
+			beforeEach := func() {
 				gwp = &kgateway.GatewayParameters{
 					ObjectMeta: metav1.ObjectMeta{
 						Name:      wellknown.DefaultGatewayParametersName,
@@ -1081,8 +1098,11 @@ var _ = Describe("Deployer", func() {
 						},
 					},
 				}
-			})
-			It("should deploy the resources with the GWP overrides", func() {
+			}
+			t.Run("should deploy the resources with the GWP overrides", func(t *testing.T) {
+				g := NewWithT(t)
+				defaultingBeforeEach()
+				beforeEach()
 				var objs clientObjects
 				var err error
 
@@ -1108,9 +1128,9 @@ var _ = Describe("Deployer", func() {
 					},
 				}
 				gwc := defaultGatewayClass()
-				fakeClient := fake.NewClient(GinkgoT(), gwc, gwp)
+				fakeClient := fake.NewClient(t, gwc, gwp)
 				gwParams := deployerinternal.NewGatewayParameters(fakeClient, &deployer.Inputs{
-					CommonCollections: deployertest.NewCommonCols(GinkgoT(), gwc, gw),
+					CommonCollections: deployertest.NewCommonCols(t, gwc, gw),
 					Dev:               false,
 					ControlPlane: deployer.ControlPlaneInfo{
 						XdsHost: "something.cluster.local",
@@ -1127,32 +1147,32 @@ var _ = Describe("Deployer", func() {
 					fakeClient,
 					gwParams,
 				)
-				Expect(err).NotTo(HaveOccurred())
+				g.Expect(err).NotTo(HaveOccurred())
 				fakeClient.RunAndWait(context.Background().Done())
 
 				objs, err = d.GetObjsToDeploy(context.Background(), gw)
-				Expect(err).NotTo(HaveOccurred())
+				g.Expect(err).NotTo(HaveOccurred())
 				objs = d.SetNamespaceAndOwner(gw, objs)
 
-				By("validating the expected objects are deployed")
-				Expect(objs).NotTo(BeEmpty())
-				Expect(objs.findDeployment("foo")).NotTo(BeNil())
-				Expect(objs.findService("foo")).NotTo(BeNil())
-				Expect(objs.findServiceAccount("foo")).NotTo(BeNil())
-				Expect(objs.findConfigMap(defaultNamespace, "foo")).NotTo(BeNil())
+				// validating the expected objects are deployed
+				g.Expect(objs).NotTo(BeEmpty())
+				g.Expect(objs.findDeployment("foo")).NotTo(BeNil())
+				g.Expect(objs.findService("foo")).NotTo(BeNil())
+				g.Expect(objs.findServiceAccount("foo")).NotTo(BeNil())
+				g.Expect(objs.findConfigMap(defaultNamespace, "foo")).NotTo(BeNil())
 
-				By("validating the image overrides the default")
-				Expect(objs.findDeployment("foo").Spec.Template.Spec.Containers[0].Image).To(Equal(fmt.Sprintf("bar/%s:2.3.4", wellknown.EnvoyWrapperImage)))
+				// validating the image overrides the default
+				g.Expect(objs.findDeployment("foo").Spec.Template.Spec.Containers[0].Image).To(Equal(fmt.Sprintf("bar/%s:2.3.4", wellknown.EnvoyWrapperImage)))
 			})
 		})
 
-		When("a Gateway has a minimal GatewayParameters with only overrides", func() {
+		t.Run("a Gateway has a minimal GatewayParameters with only overrides", func(t *testing.T) {
 			var (
 				d   *deployer.Deployer
 				gwp *kgateway.GatewayParameters
 				gwc *gwv1.GatewayClass
 			)
-			BeforeEach(func() {
+			beforeEach := func() {
 				gwp = &kgateway.GatewayParameters{
 					ObjectMeta: metav1.ObjectMeta{
 						Name:      "minimal-gwp",
@@ -1174,8 +1194,11 @@ var _ = Describe("Deployer", func() {
 				}
 				gwc = defaultGatewayClassWithParamsRef()
 				gwc.Spec.ParametersRef.Name = gwp.GetName()
-			})
-			It("should inherit defaults for non-overridden fields", func() {
+			}
+			t.Run("should inherit defaults for non-overridden fields", func(t *testing.T) {
+				g := NewWithT(t)
+				defaultingBeforeEach()
+				beforeEach()
 				var objs clientObjects
 				var err error
 
@@ -1200,9 +1223,9 @@ var _ = Describe("Deployer", func() {
 						}},
 					},
 				}
-				fakeClient := fake.NewClient(GinkgoT(), gwc, gwp)
+				fakeClient := fake.NewClient(t, gwc, gwp)
 				gwParams := deployerinternal.NewGatewayParameters(fakeClient, &deployer.Inputs{
-					CommonCollections: deployertest.NewCommonCols(GinkgoT(), gwc, gw),
+					CommonCollections: deployertest.NewCommonCols(t, gwc, gw),
 					Dev:               false,
 					ControlPlane: deployer.ControlPlaneInfo{
 						XdsHost: "something.cluster.local",
@@ -1219,52 +1242,52 @@ var _ = Describe("Deployer", func() {
 					fakeClient,
 					gwParams,
 				)
-				Expect(err).NotTo(HaveOccurred())
+				g.Expect(err).NotTo(HaveOccurred())
 				fakeClient.RunAndWait(context.Background().Done())
 
 				objs, err = d.GetObjsToDeploy(context.Background(), gw)
-				Expect(err).NotTo(HaveOccurred())
+				g.Expect(err).NotTo(HaveOccurred())
 				objs = d.SetNamespaceAndOwner(gw, objs)
 
-				By("validating the expected objects are deployed")
-				Expect(objs).NotTo(BeEmpty())
-				Expect(objs).To(HaveLen(4))
+				// validating the expected objects are deployed
+				g.Expect(objs).NotTo(BeEmpty())
+				g.Expect(objs).To(HaveLen(4))
 
-				By("verifying service type was overridden")
+				// verifying service type was overridden
 				svc := objs.findService(defaultDeploymentName)
-				Expect(svc).ToNot(BeNil())
-				Expect(svc.Spec.Type).To(Equal(corev1.ServiceTypeClusterIP))
+				g.Expect(svc).ToNot(BeNil())
+				g.Expect(svc.Spec.Type).To(Equal(corev1.ServiceTypeClusterIP))
 
-				By("verifying deployment inherited default replicas")
+				// verifying deployment inherited default replicas
 				dep := objs.findDeployment(defaultDeploymentName)
-				Expect(dep).ToNot(BeNil())
-				Expect(dep.Spec.Replicas).To(BeNil())
+				g.Expect(dep).ToNot(BeNil())
+				g.Expect(dep.Spec.Replicas).To(BeNil())
 
-				By("verifying envoy container log level was overridden")
+				// verifying envoy container log level was overridden
 				envoyContainer := dep.Spec.Template.Spec.Containers[0]
 				foundLogLevel := false
 				for i, arg := range envoyContainer.Args {
 					if strings.HasPrefix(arg, "--log-level") {
-						Expect(envoyContainer.Args[i+1]).To(Equal("debug"))
+						g.Expect(envoyContainer.Args[i+1]).To(Equal("debug"))
 						foundLogLevel = true
 						break
 					}
 				}
-				Expect(foundLogLevel).To(BeTrue(), "envoy proxy log level not found")
+				g.Expect(foundLogLevel).To(BeTrue(), "envoy proxy log level not found")
 
-				bootstrapCfg := objs.getEnvoyConfig(defaultNamespace, defaultConfigMapName)
-				Expect(bootstrapCfg.StaticResources.Listeners).To(HaveLen(2))
+				bootstrapCfg := objs.getEnvoyConfig(g, defaultNamespace, defaultConfigMapName)
+				g.Expect(bootstrapCfg.StaticResources.Listeners).To(HaveLen(2))
 				prometheusListener := bootstrapCfg.StaticResources.Listeners[1]
 				port := prometheusListener.Address.GetSocketAddress().PortSpecifier.(*envoycorev3.SocketAddress_PortValue)
-				Expect(port.PortValue).To(Equal(uint32(9091)))
+				g.Expect(port.PortValue).To(Equal(uint32(9091)))
 
-				By("verifying image registry and tag were inherited")
-				Expect(envoyContainer.Image).To(Equal(fmt.Sprintf("%s/%s:%s", registry, wellknown.EnvoyWrapperImage, tag)))
+				// verifying image registry and tag were inherited
+				g.Expect(envoyContainer.Image).To(Equal(fmt.Sprintf("%s/%s:%s", registry, wellknown.EnvoyWrapperImage, tag)))
 			})
 		})
 	})
 
-	Context("Single gwc and gw", func() {
+	t.Run("Single gwc and gw", func(t *testing.T) {
 		type input struct {
 			dInputs        *deployer.Inputs
 			gw             *gwv1.Gateway
@@ -1276,7 +1299,7 @@ var _ = Describe("Deployer", func() {
 
 		type expectedOutput struct {
 			getObjsErr     error
-			validationFunc func(objs clientObjects, inp *input)
+			validationFunc func(g Gomega, objs clientObjects, inp *input)
 		}
 
 		var (
@@ -1537,7 +1560,7 @@ var _ = Describe("Deployer", func() {
 				}
 			}
 
-			helpTestImage = func(apiImage *kgateway.Image, container corev1.Container, defaultTagValue string) {
+			helpTestImage = func(g Gomega, apiImage *kgateway.Image, container corev1.Container, defaultTagValue string) {
 				// defaultGatewayParameters() contains the defaultTagValue,
 				// usually a semver tag like '1.22.0'
 				actualImageString := container.Image
@@ -1547,7 +1570,7 @@ var _ = Describe("Deployer", func() {
 					*apiImage.Repository,
 				)
 
-				Expect(actualImageString).To(HavePrefix(expectedImageRegAndRepo))
+				g.Expect(actualImageString).To(HavePrefix(expectedImageRegAndRepo))
 				expectedTagPtr := apiImage.Tag
 				expectedDigestValue := ptr.Deref(apiImage.Digest, "")
 				expectedTagValue := ptr.Deref(expectedTagPtr, "")
@@ -1555,7 +1578,7 @@ var _ = Describe("Deployer", func() {
 					// deepMergeImage indeed does a deep merge: if no tag was
 					// specified and no digest was specified, the default tag
 					// is inherited from the parent.
-					Expect(defaultTagValue).NotTo(BeEmpty())
+					g.Expect(defaultTagValue).NotTo(BeEmpty())
 					expectedTagValue = defaultTagValue
 				}
 				// When a digest is specified without a tag, the digest erases
@@ -1563,56 +1586,56 @@ var _ = Describe("Deployer", func() {
 				// `repo@digest` with no `:tag`.
 				expectedTagDelimiter := expectedImageRegAndRepo + ":"
 				if expectedTagValue != "" {
-					Expect(actualImageString).To(ContainSubstring(expectedTagDelimiter + expectedTagValue))
+					g.Expect(actualImageString).To(ContainSubstring(expectedTagDelimiter + expectedTagValue))
 				} else {
-					Expect(actualImageString).ToNot(ContainSubstring(expectedTagDelimiter))
+					g.Expect(actualImageString).ToNot(ContainSubstring(expectedTagDelimiter))
 				}
 				if expectedDigestValue != "" {
-					Expect(actualImageString).To(HaveSuffix("@" + expectedDigestValue))
+					g.Expect(actualImageString).To(HaveSuffix("@" + expectedDigestValue))
 				}
-				Expect(actualPullPolicy).To(Equal(*apiImage.PullPolicy))
+				g.Expect(actualPullPolicy).To(Equal(*apiImage.PullPolicy))
 			}
 
-			validateGatewayParametersPropagation = func(objs clientObjects, gwp *kgateway.GatewayParameters) {
+			validateGatewayParametersPropagation = func(g Gomega, objs clientObjects, gwp *kgateway.GatewayParameters) {
 				expectedGwp := gwp.Spec.Kube
-				Expect(objs).NotTo(BeEmpty())
+				g.Expect(objs).NotTo(BeEmpty())
 				// Check we have Deployment, ConfigMap, ServiceAccount, Service
-				Expect(objs).To(HaveLen(4))
+				g.Expect(objs).To(HaveLen(4))
 				dep := objs.findDeployment(defaultDeploymentName)
-				Expect(dep).ToNot(BeNil())
-				Expect(dep.Spec.Replicas).ToNot(BeNil())
-				Expect(*dep.Spec.Replicas).To(Equal(int32(*expectedGwp.Deployment.Replicas)))
+				g.Expect(dep).ToNot(BeNil())
+				g.Expect(dep.Spec.Replicas).ToNot(BeNil())
+				g.Expect(*dep.Spec.Replicas).To(Equal(int32(*expectedGwp.Deployment.Replicas)))
 
-				Expect(dep.Spec.Template.Spec.SecurityContext).To(Equal(expectedGwp.PodTemplate.SecurityContext))
+				g.Expect(dep.Spec.Template.Spec.SecurityContext).To(Equal(expectedGwp.PodTemplate.SecurityContext))
 
-				helpTestImage(expectedGwp.EnvoyContainer.Image, dep.Spec.Template.Spec.Containers[0], version.Version)
+				helpTestImage(g, expectedGwp.EnvoyContainer.Image, dep.Spec.Template.Spec.Containers[0], version.Version)
 
-				Expect(dep.Spec.Template.Annotations).To(containMapElements(expectedGwp.PodTemplate.ExtraAnnotations))
-				Expect(dep.Spec.Template.Annotations).To(HaveKeyWithValue("prometheus.io/scrape", "true"))
-				Expect(dep.Spec.Template.Spec.SecurityContext.RunAsUser).To(Equal(expectedGwp.PodTemplate.SecurityContext.RunAsUser))
-				Expect(dep.Spec.Template.Spec.SecurityContext.RunAsGroup).To(Equal(expectedGwp.PodTemplate.SecurityContext.RunAsGroup))
+				g.Expect(dep.Spec.Template.Annotations).To(containMapElements(expectedGwp.PodTemplate.ExtraAnnotations))
+				g.Expect(dep.Spec.Template.Annotations).To(HaveKeyWithValue("prometheus.io/scrape", "true"))
+				g.Expect(dep.Spec.Template.Spec.SecurityContext.RunAsUser).To(Equal(expectedGwp.PodTemplate.SecurityContext.RunAsUser))
+				g.Expect(dep.Spec.Template.Spec.SecurityContext.RunAsGroup).To(Equal(expectedGwp.PodTemplate.SecurityContext.RunAsGroup))
 
 				svc := objs.findService(defaultServiceName)
-				Expect(svc).ToNot(BeNil())
-				Expect(svc.GetAnnotations()).ToNot(BeNil())
-				Expect(svc.GetAnnotations()).To(containMapElements(expectedGwp.Service.ExtraAnnotations))
-				Expect(svc.GetLabels()).ToNot(BeNil())
-				Expect(svc.GetLabels()).To(containMapElements(expectedGwp.Service.ExtraLabels))
-				Expect(svc.Spec.Type).To(Equal(*expectedGwp.Service.Type))
-				Expect(svc.Spec.ClusterIP).To(Equal(*expectedGwp.Service.ClusterIP))
-				Expect(svc.Spec.ExternalTrafficPolicy).To(Equal(corev1.ServiceExternalTrafficPolicyTypeLocal))
+				g.Expect(svc).ToNot(BeNil())
+				g.Expect(svc.GetAnnotations()).ToNot(BeNil())
+				g.Expect(svc.GetAnnotations()).To(containMapElements(expectedGwp.Service.ExtraAnnotations))
+				g.Expect(svc.GetLabels()).ToNot(BeNil())
+				g.Expect(svc.GetLabels()).To(containMapElements(expectedGwp.Service.ExtraLabels))
+				g.Expect(svc.Spec.Type).To(Equal(*expectedGwp.Service.Type))
+				g.Expect(svc.Spec.ClusterIP).To(Equal(*expectedGwp.Service.ClusterIP))
+				g.Expect(svc.Spec.ExternalTrafficPolicy).To(Equal(corev1.ServiceExternalTrafficPolicyTypeLocal))
 
 				sa := objs.findServiceAccount(defaultServiceAccountName)
-				Expect(sa).ToNot(BeNil())
-				Expect(sa.GetAnnotations()).ToNot(BeNil())
-				Expect(sa.GetAnnotations()).To(containMapElements(expectedGwp.ServiceAccount.ExtraAnnotations))
-				Expect(sa.GetLabels()).ToNot(BeNil())
-				Expect(sa.GetLabels()).To(containMapElements(expectedGwp.ServiceAccount.ExtraLabels))
+				g.Expect(sa).ToNot(BeNil())
+				g.Expect(sa.GetAnnotations()).ToNot(BeNil())
+				g.Expect(sa.GetAnnotations()).To(containMapElements(expectedGwp.ServiceAccount.ExtraAnnotations))
+				g.Expect(sa.GetLabels()).ToNot(BeNil())
+				g.Expect(sa.GetLabels()).To(containMapElements(expectedGwp.ServiceAccount.ExtraLabels))
 
-				envoyBootstrap := objs.getEnvoyConfig(dep.Namespace, defaultConfigMapName)
+				envoyBootstrap := objs.getEnvoyConfig(g, dep.Namespace, defaultConfigMapName)
 				expectedClusterName := listenerpolicy.GenerateDefaultServiceName(dep.Name, dep.Namespace)
-				Expect(envoyBootstrap.GetNode().GetCluster()).To(Equal(expectedClusterName))
-				Expect(envoyBootstrap.GetClusterManager().GetLocalClusterName()).To(Equal(expectedClusterName))
+				g.Expect(envoyBootstrap.GetNode().GetCluster()).To(Equal(expectedClusterName))
+				g.Expect(envoyBootstrap.GetClusterManager().GetLocalClusterName()).To(Equal(expectedClusterName))
 
 				logLevelsMap := expectedGwp.EnvoyContainer.Bootstrap.ComponentLogLevels
 				levels := []types.GomegaMatcher{}
@@ -1627,7 +1650,7 @@ var _ = Describe("Deployer", func() {
 					And(levels...),
 				}
 
-				Expect(objs.findDeployment(defaultDeploymentName).Spec.Template.Spec.Containers[0].Args).To(ContainElements(
+				g.Expect(objs.findDeployment(defaultDeploymentName).Spec.Template.Spec.Containers[0].Args).To(ContainElements(
 					argsMatchers...,
 				))
 			}
@@ -1635,15 +1658,15 @@ var _ = Describe("Deployer", func() {
 
 		// fullyDefinedValidationWithoutRunAsUser doesn't validate "runAsUser" at the container level
 		// The entire PodSecurityContext is validated in this function.
-		fullyDefinedValidationWithoutRunAsUser := func(objs clientObjects, inp *input) {
+		fullyDefinedValidationWithoutRunAsUser := func(g Gomega, objs clientObjects, inp *input) {
 			expectedGwp := inp.defaultGwp.Spec.Kube
-			Expect(objs).NotTo(BeEmpty())
+			g.Expect(objs).NotTo(BeEmpty())
 			// Check we have Deployment, Envoy ConfigMap, ServiceAccount, Service
-			Expect(objs).To(HaveLen(4))
+			g.Expect(objs).To(HaveLen(4))
 			dep := objs.findDeployment(defaultDeploymentName)
-			Expect(dep).ToNot(BeNil())
-			Expect(dep.Spec.Replicas).ToNot(BeNil())
-			Expect(*dep.Spec.Replicas).To(Equal(int32(*expectedGwp.Deployment.Replicas)))
+			g.Expect(dep).ToNot(BeNil())
+			g.Expect(dep.Spec.Replicas).ToNot(BeNil())
+			g.Expect(*dep.Spec.Replicas).To(Equal(int32(*expectedGwp.Deployment.Replicas)))
 
 			// Calculate expected PodSecurityContext. The deployer conditionall addes the net.ipv4.ip_unprivileged_port_start=0 sysctl
 			// to the default parameters if the gateway uses low ports.
@@ -1671,27 +1694,27 @@ var _ = Describe("Deployer", func() {
 				}}
 			}
 			// assert pod level security context
-			Expect(dep.Spec.Template.Spec.SecurityContext).To(Equal(expectedPodSecurityContext))
+			g.Expect(dep.Spec.Template.Spec.SecurityContext).To(Equal(expectedPodSecurityContext))
 
-			Expect(dep.Spec.Template.Annotations).To(containMapElements(expectedGwp.PodTemplate.ExtraAnnotations))
+			g.Expect(dep.Spec.Template.Annotations).To(containMapElements(expectedGwp.PodTemplate.ExtraAnnotations))
 
 			// assert envoy container
 			envoyContainer := dep.Spec.Template.Spec.Containers[0]
-			helpTestImage(expectedGwp.EnvoyContainer.Image, envoyContainer, version.Version)
-			Expect(envoyContainer.Resources.Limits.Cpu()).To(Equal(expectedGwp.EnvoyContainer.Resources.Limits.Cpu()))
-			Expect(envoyContainer.Resources.Requests.Cpu()).To(Equal(expectedGwp.EnvoyContainer.Resources.Requests.Cpu()))
+			helpTestImage(g, expectedGwp.EnvoyContainer.Image, envoyContainer, version.Version)
+			g.Expect(envoyContainer.Resources.Limits.Cpu()).To(Equal(expectedGwp.EnvoyContainer.Resources.Limits.Cpu()))
+			g.Expect(envoyContainer.Resources.Requests.Cpu()).To(Equal(expectedGwp.EnvoyContainer.Resources.Requests.Cpu()))
 
 			// assert sds container
 			sdsContainer := dep.Spec.Template.Spec.Containers[1]
 			defaultSdsVersion := defaultImageTag
-			helpTestImage(expectedGwp.SdsContainer.Image, sdsContainer, defaultSdsVersion)
-			Expect(sdsContainer.Resources.Limits.Cpu()).To(Equal(expectedGwp.SdsContainer.Resources.Limits.Cpu()))
-			Expect(sdsContainer.Resources.Requests.Cpu()).To(Equal(expectedGwp.SdsContainer.Resources.Requests.Cpu()))
+			helpTestImage(g, expectedGwp.SdsContainer.Image, sdsContainer, defaultSdsVersion)
+			g.Expect(sdsContainer.Resources.Limits.Cpu()).To(Equal(expectedGwp.SdsContainer.Resources.Limits.Cpu()))
+			g.Expect(sdsContainer.Resources.Requests.Cpu()).To(Equal(expectedGwp.SdsContainer.Resources.Requests.Cpu()))
 			idx := slices.IndexFunc(sdsContainer.Env, func(e corev1.EnvVar) bool {
 				return e.Name == "LOG_LEVEL"
 			})
-			Expect(idx).ToNot(Equal(-1))
-			Expect(sdsContainer.Env[idx].Value).To(Equal(*expectedGwp.SdsContainer.Bootstrap.LogLevel))
+			g.Expect(idx).ToNot(Equal(-1))
+			g.Expect(sdsContainer.Env[idx].Value).To(Equal(*expectedGwp.SdsContainer.Bootstrap.LogLevel))
 
 			// assert istio container
 			istioContainer := dep.Spec.Template.Spec.Containers[2]
@@ -1701,33 +1724,33 @@ var _ = Describe("Deployer", func() {
 				ImageInfo:                  &deployer.ImageInfo{},
 				OmitDefaultSecurityContext: true,
 			})
-			Expect(err).NotTo(HaveOccurred())
+			g.Expect(err).NotTo(HaveOccurred())
 			defaultIstioVersion := *defaultGwp.Spec.Kube.Istio.IstioProxyContainer.Image.Tag
-			helpTestImage(expectedGwp.Istio.IstioProxyContainer.Image, istioContainer, defaultIstioVersion)
-			Expect(istioContainer.Resources.Limits.Cpu()).To(Equal(expectedGwp.Istio.IstioProxyContainer.Resources.Limits.Cpu()))
-			Expect(istioContainer.Resources.Requests.Cpu()).To(Equal(expectedGwp.Istio.IstioProxyContainer.Resources.Requests.Cpu()))
+			helpTestImage(g, expectedGwp.Istio.IstioProxyContainer.Image, istioContainer, defaultIstioVersion)
+			g.Expect(istioContainer.Resources.Limits.Cpu()).To(Equal(expectedGwp.Istio.IstioProxyContainer.Resources.Limits.Cpu()))
+			g.Expect(istioContainer.Resources.Requests.Cpu()).To(Equal(expectedGwp.Istio.IstioProxyContainer.Resources.Requests.Cpu()))
 			// TODO: assert on istio args (e.g. log level, istio meta fields, etc)
 
 			// assert Service
 			svc := objs.findService(defaultServiceName)
-			Expect(svc).ToNot(BeNil())
-			Expect(svc.GetAnnotations()).ToNot(BeNil())
-			Expect(svc.GetAnnotations()).To(containMapElements(expectedGwp.Service.ExtraAnnotations))
-			Expect(svc.GetLabels()).ToNot(BeNil())
-			Expect(svc.GetLabels()).To(containMapElements(expectedGwp.Service.ExtraLabels))
-			Expect(svc.Spec.Type).To(Equal(*expectedGwp.Service.Type))
-			Expect(svc.Spec.ClusterIP).To(Equal(*expectedGwp.Service.ClusterIP))
-			Expect(svc.Spec.ExternalTrafficPolicy).To(Equal(corev1.ServiceExternalTrafficPolicyTypeLocal))
+			g.Expect(svc).ToNot(BeNil())
+			g.Expect(svc.GetAnnotations()).ToNot(BeNil())
+			g.Expect(svc.GetAnnotations()).To(containMapElements(expectedGwp.Service.ExtraAnnotations))
+			g.Expect(svc.GetLabels()).ToNot(BeNil())
+			g.Expect(svc.GetLabels()).To(containMapElements(expectedGwp.Service.ExtraLabels))
+			g.Expect(svc.Spec.Type).To(Equal(*expectedGwp.Service.Type))
+			g.Expect(svc.Spec.ClusterIP).To(Equal(*expectedGwp.Service.ClusterIP))
+			g.Expect(svc.Spec.ExternalTrafficPolicy).To(Equal(corev1.ServiceExternalTrafficPolicyTypeLocal))
 
 			sa := objs.findServiceAccount(defaultServiceAccountName)
-			Expect(sa).ToNot(BeNil())
-			Expect(sa.GetAnnotations()).ToNot(BeNil())
-			Expect(sa.GetAnnotations()).To(containMapElements(expectedGwp.ServiceAccount.ExtraAnnotations))
-			Expect(sa.GetLabels()).ToNot(BeNil())
-			Expect(sa.GetLabels()).To(containMapElements(expectedGwp.ServiceAccount.ExtraLabels))
+			g.Expect(sa).ToNot(BeNil())
+			g.Expect(sa.GetAnnotations()).ToNot(BeNil())
+			g.Expect(sa.GetAnnotations()).To(containMapElements(expectedGwp.ServiceAccount.ExtraAnnotations))
+			g.Expect(sa.GetLabels()).ToNot(BeNil())
+			g.Expect(sa.GetLabels()).To(containMapElements(expectedGwp.ServiceAccount.ExtraLabels))
 
 			cm := objs.findConfigMap(defaultNamespace, defaultConfigMapName)
-			Expect(cm).ToNot(BeNil())
+			g.Expect(cm).ToNot(BeNil())
 
 			logLevelsMap := expectedGwp.EnvoyContainer.Bootstrap.ComponentLogLevels
 			levels := []types.GomegaMatcher{}
@@ -1742,80 +1765,80 @@ var _ = Describe("Deployer", func() {
 				And(levels...),
 			}
 
-			Expect(objs.findDeployment(defaultDeploymentName).Spec.Template.Spec.Containers[0].Args).To(ContainElements(
+			g.Expect(objs.findDeployment(defaultDeploymentName).Spec.Template.Spec.Containers[0].Args).To(ContainElements(
 				argsMatchers...,
 			))
 
 			deployment := objs.findDeployment(defaultDeploymentName)
 
-			Expect(deployment.Spec.Template.Spec.TopologySpreadConstraints).To(Equal(expectedGwp.PodTemplate.TopologySpreadConstraints))
-			Expect(deployment.Spec.Template.Spec.Tolerations).To(Equal(expectedGwp.PodTemplate.Tolerations))
-			Expect(deployment.Spec.Template.Spec.Affinity).To(Equal(expectedGwp.PodTemplate.Affinity))
-			Expect(deployment.Spec.Template.Spec.NodeSelector).To(Equal(expectedGwp.PodTemplate.NodeSelector))
+			g.Expect(deployment.Spec.Template.Spec.TopologySpreadConstraints).To(Equal(expectedGwp.PodTemplate.TopologySpreadConstraints))
+			g.Expect(deployment.Spec.Template.Spec.Tolerations).To(Equal(expectedGwp.PodTemplate.Tolerations))
+			g.Expect(deployment.Spec.Template.Spec.Affinity).To(Equal(expectedGwp.PodTemplate.Affinity))
+			g.Expect(deployment.Spec.Template.Spec.NodeSelector).To(Equal(expectedGwp.PodTemplate.NodeSelector))
 		}
 
-		validateRunAsUser := func(objs clientObjects, inp *input) {
+		validateRunAsUser := func(g Gomega, objs clientObjects, inp *input) {
 			expectedGwp := inp.defaultGwp.Spec.Kube
 			dep := objs.findDeployment(defaultDeploymentName)
-			Expect(dep.Spec.Template.Spec.SecurityContext.RunAsUser).To(Equal(expectedGwp.PodTemplate.SecurityContext.RunAsUser))
+			g.Expect(dep.Spec.Template.Spec.SecurityContext.RunAsUser).To(Equal(expectedGwp.PodTemplate.SecurityContext.RunAsUser))
 
 			sdsContainer := dep.Spec.Template.Spec.Containers[1]
-			Expect(sdsContainer.SecurityContext.RunAsUser).To(Equal(expectedGwp.SdsContainer.SecurityContext.RunAsUser))
+			g.Expect(sdsContainer.SecurityContext.RunAsUser).To(Equal(expectedGwp.SdsContainer.SecurityContext.RunAsUser))
 
 			istioContainer := dep.Spec.Template.Spec.Containers[2]
-			Expect(istioContainer.SecurityContext.RunAsUser).To(Equal(expectedGwp.Istio.IstioProxyContainer.SecurityContext.RunAsUser))
+			g.Expect(istioContainer.SecurityContext.RunAsUser).To(Equal(expectedGwp.Istio.IstioProxyContainer.SecurityContext.RunAsUser))
 		}
 
-		fullyDefinedValidation := func(objs clientObjects, inp *input) {
-			fullyDefinedValidationWithoutRunAsUser(objs, inp)
-			validateRunAsUser(objs, inp)
+		fullyDefinedValidation := func(g Gomega, objs clientObjects, inp *input) {
+			fullyDefinedValidationWithoutRunAsUser(g, objs, inp)
+			validateRunAsUser(g, objs, inp)
 		}
 
-		fullyDefinedValidationWithProbes := func(objs clientObjects, inp *input) {
-			fullyDefinedValidationWithoutRunAsUser(objs, inp)
+		fullyDefinedValidationWithProbes := func(g Gomega, objs clientObjects, inp *input) {
+			fullyDefinedValidationWithoutRunAsUser(g, objs, inp)
 
 			dep := objs.findDeployment(defaultDeploymentName)
-			Expect(*dep.Spec.Template.Spec.TerminationGracePeriodSeconds).To(Equal(int64(5)))
+			g.Expect(*dep.Spec.Template.Spec.TerminationGracePeriodSeconds).To(Equal(int64(5)))
 
 			envoyContainer := dep.Spec.Template.Spec.Containers[0]
-			Expect(envoyContainer.LivenessProbe).To(BeEquivalentTo(generateLivenessProbe()))
-			Expect(envoyContainer.ReadinessProbe).To(BeEquivalentTo(generateReadinessProbe()))
-			Expect(envoyContainer.StartupProbe).To(BeEquivalentTo(generateStartupProbe()))
-			Expect(envoyContainer.Lifecycle.PreStop.Exec.Command).To(BeEquivalentTo([]string{
+			g.Expect(envoyContainer.LivenessProbe).To(BeEquivalentTo(generateLivenessProbe()))
+			g.Expect(envoyContainer.ReadinessProbe).To(BeEquivalentTo(generateReadinessProbe()))
+			g.Expect(envoyContainer.StartupProbe).To(BeEquivalentTo(generateStartupProbe()))
+			g.Expect(envoyContainer.Lifecycle.PreStop.Exec.Command).To(BeEquivalentTo([]string{
 				"/bin/sh",
 				"-c",
 				"wget --post-data \"\" -O /dev/null 127.0.0.1:19000/healthcheck/fail; sleep 7",
 			}))
 		}
 
-		fullyDefinedValidationCustomEnv := func(objs clientObjects, inp *input) {
-			fullyDefinedValidationWithoutRunAsUser(objs, inp)
+		fullyDefinedValidationCustomEnv := func(g Gomega, objs clientObjects, inp *input) {
+			fullyDefinedValidationWithoutRunAsUser(g, objs, inp)
 
 			envoyContainer := objs.findDeployment(defaultDeploymentName).Spec.Template.Spec.Containers[0]
-			Expect(envoyContainer.Env).To(ContainElement(corev1.EnvVar{
+			g.Expect(envoyContainer.Env).To(ContainElement(corev1.EnvVar{
 				Name:      "CUSTOM_ENV",
 				Value:     "abcd",
 				ValueFrom: nil,
 			}))
 		}
 
-		fullyDefinedValidationExtraArgs := func(objs clientObjects, inp *input) {
-			fullyDefinedValidationWithoutRunAsUser(objs, inp)
+		fullyDefinedValidationExtraArgs := func(g Gomega, objs clientObjects, inp *input) {
+			fullyDefinedValidationWithoutRunAsUser(g, objs, inp)
 
 			envoyContainer := objs.findDeployment(defaultDeploymentName).Spec.Template.Spec.Containers[0]
 			extraArgs := []string{"--base-id", "7", "--cpuset-threads"}
-			Expect(envoyContainer.Args).To(ContainElements(extraArgs[0], extraArgs[1], extraArgs[2]))
-			Expect(envoyContainer.Args[len(envoyContainer.Args)-len(extraArgs):]).To(Equal(extraArgs))
+			g.Expect(envoyContainer.Args).To(ContainElements(extraArgs[0], extraArgs[1], extraArgs[2]))
+			g.Expect(envoyContainer.Args[len(envoyContainer.Args)-len(extraArgs):]).To(Equal(extraArgs))
 		}
 
-		DescribeTable("create and validate objs", func(inp *input, expected *expectedOutput) {
+		createAndValidateObjs := func(t *testing.T, g Gomega, inp *input, expected *expectedOutput) {
 			checkErr := func(err, expectedErr error) (shouldReturn bool) {
-				GinkgoHelper()
+				t.Helper()
 				if expectedErr != nil {
-					Expect(err.Error()).To(ContainSubstring(expectedErr.Error()))
+					g.Expect(err.Error()).To(ContainSubstring(expectedErr.Error()))
 					return true
 				}
-				Expect(err).NotTo(HaveOccurred())
+				g.Expect(err).NotTo(HaveOccurred())
 				return false
 			}
 
@@ -1827,7 +1850,7 @@ var _ = Describe("Deployer", func() {
 				inputObjs = append(inputObjs, inp.gwc)
 			}
 			if inp.dInputs != nil {
-				inp.dInputs.CommonCollections = deployertest.NewCommonCols(GinkgoT(), inputObjs...)
+				inp.dInputs.CommonCollections = deployertest.NewCommonCols(t, inputObjs...)
 			}
 
 			// run break-glass setup
@@ -1852,7 +1875,7 @@ var _ = Describe("Deployer", func() {
 				overrideGwp = &kgateway.GatewayParameters{}
 			}
 
-			fakeClient := fake.NewClient(GinkgoT(), gwc, defaultGwp, overrideGwp)
+			fakeClient := fake.NewClient(t, gwc, defaultGwp, overrideGwp)
 			gwParams := deployerinternal.NewGatewayParameters(fakeClient, inp.dInputs)
 			d, err := deployerinternal.NewGatewayDeployer(
 				wellknown.DefaultGatewayControllerName,
@@ -1860,7 +1883,7 @@ var _ = Describe("Deployer", func() {
 				fakeClient,
 				gwParams,
 			)
-			Expect(err).NotTo(HaveOccurred())
+			g.Expect(err).NotTo(HaveOccurred())
 			fakeClient.RunAndWait(context.Background().Done())
 
 			objs, err := d.GetObjsToDeploy(context.Background(), inp.gw)
@@ -1870,405 +1893,419 @@ var _ = Describe("Deployer", func() {
 			objs = d.SetNamespaceAndOwner(inp.gw, objs)
 
 			// handle custom test validation func
-			expected.validationFunc(objs, inp)
-		},
-			Entry("GatewayParameters overrides", &input{
-				dInputs:     defaultDeployerInputs(),
-				gw:          defaultGatewayWithGatewayParams(gwpOverrideName),
-				defaultGwp:  defaultGatewayParams(),
-				overrideGwp: defaultGatewayParamsOverride(),
-			}, &expectedOutput{
-				validationFunc: func(objs clientObjects, inp *input) {
-					validateGatewayParametersPropagation(objs, mergedGatewayParams())
-				},
-			}),
-			Entry("high port gateway", &input{
-				dInputs:     defaultDeployerInputs(),
-				gw:          highPortGatewayWithGatewayParams(gwpOverrideName),
-				defaultGwp:  defaultGatewayParams(),
-				overrideGwp: defaultGatewayParamsOverride(),
-			}, &expectedOutput{
-				validationFunc: func(objs clientObjects, inp *input) {
-					validateGatewayParametersPropagation(objs, mergedGatewayParamsNoLowPorts())
-				},
-			}),
-			Entry("Fully defined GatewayParameters", &input{
-				dInputs:    istioEnabledDeployerInputs(),
-				gw:         defaultGateway(),
-				defaultGwp: fullyDefinedGatewayParams(),
-			}, &expectedOutput{
-				validationFunc: func(objs clientObjects, inp *input) {
-					fullyDefinedValidation(objs, inp)
-				},
-			}),
-			Entry("Fully defined GatewayParameters with ip_unprivileged_port_start sysctl already defined", &input{
-				dInputs:    istioEnabledDeployerInputs(),
-				gw:         defaultGateway(),
-				defaultGwp: fullyDefinedGatewayParams(),
-			}, &expectedOutput{
-				validationFunc: func(objs clientObjects, inp *input) {
-					fullyDefinedValidation(objs, inp)
-				},
-			}),
-			Entry("Fully defined GatewayParameters with probes", &input{
-				dInputs:    istioEnabledDeployerInputs(),
-				gw:         defaultGateway(),
-				defaultGwp: fullyDefinedGatewayParamsWithProbes(),
-			}, &expectedOutput{
-				validationFunc: func(objs clientObjects, inp *input) {
-					fullyDefinedValidationWithProbes(objs, inp)
-				},
-			}),
-			Entry("Fully defined GatewayParameters with unprivileged port start sysctl", &input{
-				dInputs:    istioEnabledDeployerInputs(),
-				gw:         defaultGateway(),
-				defaultGwp: fullyDefinedGatewayParamsWithUnprivilegedPortStartSysctl(),
-			}, &expectedOutput{
-				validationFunc: func(objs clientObjects, inp *input) {
-					fullyDefinedValidation(objs, inp)
-				},
-			}),
-			Entry("Fully defined GatewayParameters with no pod template", &input{
-				dInputs:    istioEnabledDeployerInputs(),
-				gw:         defaultGateway(),
-				defaultGwp: gwParamsNoPodTemplate(),
-			}, &expectedOutput{
-				validationFunc: func(objs clientObjects, inp *input) {
-					fullyDefinedValidation(objs, inp)
-				},
-			}),
-			Entry("Fully defined GatewayParameters with custom env vars", &input{
-				dInputs:    istioEnabledDeployerInputs(),
-				gw:         defaultGateway(),
-				defaultGwp: fullyDefinedGatewayParamsWithCustomEnv(),
-			}, &expectedOutput{
-				validationFunc: func(objs clientObjects, inp *input) {
-					fullyDefinedValidationCustomEnv(objs, inp)
-				},
-			}),
-			Entry("Fully defined GatewayParameters with extra args", &input{
-				dInputs:    istioEnabledDeployerInputs(),
-				gw:         defaultGateway(),
-				defaultGwp: fullyDefinedGatewayParamsWithExtraArgs(),
-			}, &expectedOutput{
-				validationFunc: func(objs clientObjects, inp *input) {
-					fullyDefinedValidationExtraArgs(objs, inp)
-				},
-			}),
-			Entry("no listeners on gateway", &input{
-				dInputs: defaultDeployerInputs(),
-				gw: &gwv1.Gateway{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "foo",
-						Namespace: defaultNamespace,
-						UID:       "1235",
-					},
-					Spec: gwv1.GatewaySpec{
-						GatewayClassName: wellknown.DefaultGatewayClassName,
-					},
-				},
-				defaultGwp: defaultGatewayParams(),
-			}, &expectedOutput{
-				getObjsErr: deployerinternal.ErrNoValidPorts,
-			}),
-			Entry("no port offset", defaultInput(), &expectedOutput{
-				validationFunc: func(objs clientObjects, inp *input) {
-					svc := objs.findService(defaultServiceName)
-					Expect(svc).NotTo(BeNil())
+			expected.validationFunc(g, objs, inp)
+		}
 
-					port := svc.Spec.Ports[0]
-					Expect(port.Port).To(Equal(int32(80)))
-					Expect(port.TargetPort.IntVal).To(Equal(int32(80)))
-					Expect(port.NodePort).To(Equal(int32(0)))
-				},
-			}),
-			Entry("static NodePort on NodePort service", &input{
-				dInputs:    defaultDeployerInputs(),
-				gw:         defaultGatewayWithGatewayParams(gwpOverrideName),
-				defaultGwp: defaultGatewayParams(),
-				overrideGwp: &kgateway.GatewayParameters{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      gwpOverrideName,
-						Namespace: defaultNamespace,
+		t.Run("create and validate objs", func(t *testing.T) {
+			tests := []struct {
+				name     string
+				inp      *input
+				expected *expectedOutput
+			}{
+				{"GatewayParameters overrides", &input{
+					dInputs:     defaultDeployerInputs(),
+					gw:          defaultGatewayWithGatewayParams(gwpOverrideName),
+					defaultGwp:  defaultGatewayParams(),
+					overrideGwp: defaultGatewayParamsOverride(),
+				}, &expectedOutput{
+					validationFunc: func(g Gomega, objs clientObjects, inp *input) {
+						validateGatewayParametersPropagation(g, objs, mergedGatewayParams())
 					},
-					Spec: kgateway.GatewayParametersSpec{
-						Kube: &kgateway.KubernetesProxyConfig{
-							Service: &kgateway.Service{
-								Type: new(corev1.ServiceTypeNodePort),
-								Ports: []kgateway.Port{
-									{
-										Port:     80,
-										NodePort: new(int32(30000)),
+				}},
+				{"high port gateway", &input{
+					dInputs:     defaultDeployerInputs(),
+					gw:          highPortGatewayWithGatewayParams(gwpOverrideName),
+					defaultGwp:  defaultGatewayParams(),
+					overrideGwp: defaultGatewayParamsOverride(),
+				}, &expectedOutput{
+					validationFunc: func(g Gomega, objs clientObjects, inp *input) {
+						validateGatewayParametersPropagation(g, objs, mergedGatewayParamsNoLowPorts())
+					},
+				}},
+				{"Fully defined GatewayParameters", &input{
+					dInputs:    istioEnabledDeployerInputs(),
+					gw:         defaultGateway(),
+					defaultGwp: fullyDefinedGatewayParams(),
+				}, &expectedOutput{
+					validationFunc: func(g Gomega, objs clientObjects, inp *input) {
+						fullyDefinedValidation(g, objs, inp)
+					},
+				}},
+				{"Fully defined GatewayParameters with ip_unprivileged_port_start sysctl already defined", &input{
+					dInputs:    istioEnabledDeployerInputs(),
+					gw:         defaultGateway(),
+					defaultGwp: fullyDefinedGatewayParams(),
+				}, &expectedOutput{
+					validationFunc: func(g Gomega, objs clientObjects, inp *input) {
+						fullyDefinedValidation(g, objs, inp)
+					},
+				}},
+				{"Fully defined GatewayParameters with probes", &input{
+					dInputs:    istioEnabledDeployerInputs(),
+					gw:         defaultGateway(),
+					defaultGwp: fullyDefinedGatewayParamsWithProbes(),
+				}, &expectedOutput{
+					validationFunc: func(g Gomega, objs clientObjects, inp *input) {
+						fullyDefinedValidationWithProbes(g, objs, inp)
+					},
+				}},
+				{"Fully defined GatewayParameters with unprivileged port start sysctl", &input{
+					dInputs:    istioEnabledDeployerInputs(),
+					gw:         defaultGateway(),
+					defaultGwp: fullyDefinedGatewayParamsWithUnprivilegedPortStartSysctl(),
+				}, &expectedOutput{
+					validationFunc: func(g Gomega, objs clientObjects, inp *input) {
+						fullyDefinedValidation(g, objs, inp)
+					},
+				}},
+				{"Fully defined GatewayParameters with no pod template", &input{
+					dInputs:    istioEnabledDeployerInputs(),
+					gw:         defaultGateway(),
+					defaultGwp: gwParamsNoPodTemplate(),
+				}, &expectedOutput{
+					validationFunc: func(g Gomega, objs clientObjects, inp *input) {
+						fullyDefinedValidation(g, objs, inp)
+					},
+				}},
+				{"Fully defined GatewayParameters with custom env vars", &input{
+					dInputs:    istioEnabledDeployerInputs(),
+					gw:         defaultGateway(),
+					defaultGwp: fullyDefinedGatewayParamsWithCustomEnv(),
+				}, &expectedOutput{
+					validationFunc: func(g Gomega, objs clientObjects, inp *input) {
+						fullyDefinedValidationCustomEnv(g, objs, inp)
+					},
+				}},
+				{"Fully defined GatewayParameters with extra args", &input{
+					dInputs:    istioEnabledDeployerInputs(),
+					gw:         defaultGateway(),
+					defaultGwp: fullyDefinedGatewayParamsWithExtraArgs(),
+				}, &expectedOutput{
+					validationFunc: func(g Gomega, objs clientObjects, inp *input) {
+						fullyDefinedValidationExtraArgs(g, objs, inp)
+					},
+				}},
+				{"no listeners on gateway", &input{
+					dInputs: defaultDeployerInputs(),
+					gw: &gwv1.Gateway{
+						ObjectMeta: metav1.ObjectMeta{
+							Name:      "foo",
+							Namespace: defaultNamespace,
+							UID:       "1235",
+						},
+						Spec: gwv1.GatewaySpec{
+							GatewayClassName: wellknown.DefaultGatewayClassName,
+						},
+					},
+					defaultGwp: defaultGatewayParams(),
+				}, &expectedOutput{
+					getObjsErr: deployerinternal.ErrNoValidPorts,
+				}},
+				{"no port offset", defaultInput(), &expectedOutput{
+					validationFunc: func(g Gomega, objs clientObjects, inp *input) {
+						svc := objs.findService(defaultServiceName)
+						g.Expect(svc).NotTo(BeNil())
+
+						port := svc.Spec.Ports[0]
+						g.Expect(port.Port).To(Equal(int32(80)))
+						g.Expect(port.TargetPort.IntVal).To(Equal(int32(80)))
+						g.Expect(port.NodePort).To(Equal(int32(0)))
+					},
+				}},
+				{"static NodePort on NodePort service", &input{
+					dInputs:    defaultDeployerInputs(),
+					gw:         defaultGatewayWithGatewayParams(gwpOverrideName),
+					defaultGwp: defaultGatewayParams(),
+					overrideGwp: &kgateway.GatewayParameters{
+						ObjectMeta: metav1.ObjectMeta{
+							Name:      gwpOverrideName,
+							Namespace: defaultNamespace,
+						},
+						Spec: kgateway.GatewayParametersSpec{
+							Kube: &kgateway.KubernetesProxyConfig{
+								Service: &kgateway.Service{
+									Type: new(corev1.ServiceTypeNodePort),
+									Ports: []kgateway.Port{
+										{
+											Port:     80,
+											NodePort: new(int32(30000)),
+										},
 									},
 								},
 							},
 						},
 					},
-				},
-			}, &expectedOutput{
-				validationFunc: func(objs clientObjects, inp *input) {
-					svc := objs.findService(defaultServiceName)
-					Expect(svc).NotTo(BeNil())
+				}, &expectedOutput{
+					validationFunc: func(g Gomega, objs clientObjects, inp *input) {
+						svc := objs.findService(defaultServiceName)
+						g.Expect(svc).NotTo(BeNil())
 
-					port := svc.Spec.Ports[0]
-					Expect(port.Port).To(Equal(int32(80)))
-					Expect(port.TargetPort.IntVal).To(Equal(int32(80)))
-					Expect(port.NodePort).To(Equal(int32(30000)))
-				},
-			}),
-			Entry("static NodePort on LoadBalancer service", &input{
-				dInputs:    defaultDeployerInputs(),
-				gw:         defaultGatewayWithGatewayParams(gwpOverrideName),
-				defaultGwp: defaultGatewayParams(),
-				overrideGwp: &kgateway.GatewayParameters{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      gwpOverrideName,
-						Namespace: defaultNamespace,
+						port := svc.Spec.Ports[0]
+						g.Expect(port.Port).To(Equal(int32(80)))
+						g.Expect(port.TargetPort.IntVal).To(Equal(int32(80)))
+						g.Expect(port.NodePort).To(Equal(int32(30000)))
 					},
-					Spec: kgateway.GatewayParametersSpec{
-						Kube: &kgateway.KubernetesProxyConfig{
-							Service: &kgateway.Service{
-								Type: new(corev1.ServiceTypeLoadBalancer),
-								Ports: []kgateway.Port{
-									{
-										Port:     80,
-										NodePort: new(int32(30000)),
+				}},
+				{"static NodePort on LoadBalancer service", &input{
+					dInputs:    defaultDeployerInputs(),
+					gw:         defaultGatewayWithGatewayParams(gwpOverrideName),
+					defaultGwp: defaultGatewayParams(),
+					overrideGwp: &kgateway.GatewayParameters{
+						ObjectMeta: metav1.ObjectMeta{
+							Name:      gwpOverrideName,
+							Namespace: defaultNamespace,
+						},
+						Spec: kgateway.GatewayParametersSpec{
+							Kube: &kgateway.KubernetesProxyConfig{
+								Service: &kgateway.Service{
+									Type: new(corev1.ServiceTypeLoadBalancer),
+									Ports: []kgateway.Port{
+										{
+											Port:     80,
+											NodePort: new(int32(30000)),
+										},
 									},
 								},
 							},
 						},
 					},
-				},
-			}, &expectedOutput{
-				validationFunc: func(objs clientObjects, inp *input) {
-					svc := objs.findService(defaultServiceName)
-					Expect(svc).NotTo(BeNil())
+				}, &expectedOutput{
+					validationFunc: func(g Gomega, objs clientObjects, inp *input) {
+						svc := objs.findService(defaultServiceName)
+						g.Expect(svc).NotTo(BeNil())
 
-					port := svc.Spec.Ports[0]
-					Expect(port.Port).To(Equal(int32(80)))
-					Expect(port.TargetPort.IntVal).To(Equal(int32(80)))
-					Expect(port.NodePort).To(Equal(int32(30000)))
-				},
-			}),
-			Entry("duplicate ports", &input{
-				dInputs: defaultDeployerInputs(),
-				gw: &gwv1.Gateway{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "foo",
-						Namespace: defaultNamespace,
-						UID:       "1235",
+						port := svc.Spec.Ports[0]
+						g.Expect(port.Port).To(Equal(int32(80)))
+						g.Expect(port.TargetPort.IntVal).To(Equal(int32(80)))
+						g.Expect(port.NodePort).To(Equal(int32(30000)))
 					},
-					Spec: gwv1.GatewaySpec{
-						GatewayClassName: wellknown.DefaultGatewayClassName,
-						Listeners: []gwv1.Listener{
-							{
-								Name: "listener-1",
-								Port: 80,
-							},
-							{
-								Name: "listener-2",
-								Port: 80,
+				}},
+				{"duplicate ports", &input{
+					dInputs: defaultDeployerInputs(),
+					gw: &gwv1.Gateway{
+						ObjectMeta: metav1.ObjectMeta{
+							Name:      "foo",
+							Namespace: defaultNamespace,
+							UID:       "1235",
+						},
+						Spec: gwv1.GatewaySpec{
+							GatewayClassName: wellknown.DefaultGatewayClassName,
+							Listeners: []gwv1.Listener{
+								{
+									Name: "listener-1",
+									Port: 80,
+								},
+								{
+									Name: "listener-2",
+									Port: 80,
+								},
 							},
 						},
 					},
-				},
-				defaultGwp: defaultGatewayParams(),
-			}, &expectedOutput{
-				validationFunc: func(objs clientObjects, inp *input) {
-					svc := objs.findService(defaultServiceName)
-					Expect(svc).NotTo(BeNil())
+					defaultGwp: defaultGatewayParams(),
+				}, &expectedOutput{
+					validationFunc: func(g Gomega, objs clientObjects, inp *input) {
+						svc := objs.findService(defaultServiceName)
+						g.Expect(svc).NotTo(BeNil())
 
-					Expect(svc.Spec.Ports).To(HaveLen(1))
-					port := svc.Spec.Ports[0]
-					Expect(port.Port).To(Equal(int32(80)))
-					Expect(port.TargetPort.IntVal).To(Equal(int32(80)))
-				},
-			}),
-			Entry("object owner refs are set", defaultInput(), &expectedOutput{
-				validationFunc: func(objs clientObjects, inp *input) {
-					Expect(objs).NotTo(BeEmpty())
+						g.Expect(svc.Spec.Ports).To(HaveLen(1))
+						port := svc.Spec.Ports[0]
+						g.Expect(port.Port).To(Equal(int32(80)))
+						g.Expect(port.TargetPort.IntVal).To(Equal(int32(80)))
+					},
+				}},
+				{"object owner refs are set", defaultInput(), &expectedOutput{
+					validationFunc: func(g Gomega, objs clientObjects, inp *input) {
+						g.Expect(objs).NotTo(BeEmpty())
 
-					gw := defaultGateway()
+						gw := defaultGateway()
 
-					for _, obj := range objs {
-						ownerRefs := obj.GetOwnerReferences()
-						Expect(ownerRefs).To(HaveLen(1))
-						Expect(ownerRefs[0].Name).To(Equal(gw.Name))
-						Expect(ownerRefs[0].UID).To(Equal(gw.UID))
-						Expect(ownerRefs[0].Kind).To(Equal(gw.Kind))
-						Expect(ownerRefs[0].APIVersion).To(Equal(gw.APIVersion))
-						Expect(*ownerRefs[0].Controller).To(BeTrue())
-					}
-				},
-			}),
-			Entry("envoy yaml is valid", defaultInput(), &expectedOutput{
-				validationFunc: func(objs clientObjects, inp *input) {
-					gw := defaultGateway()
-					Expect(objs).NotTo(BeEmpty())
-
-					cm := objs.findConfigMap(defaultNamespace, defaultConfigMapName)
-					Expect(cm).NotTo(BeNil())
-
-					envoyYaml := cm.Data[envoyDataKey]
-					Expect(envoyYaml).NotTo(BeEmpty())
-
-					// make sure it's valid yaml
-					var envoyConfig map[string]any
-					err := yaml.Unmarshal([]byte(envoyYaml), &envoyConfig)
-					Expect(err).NotTo(HaveOccurred(), "envoy config is not valid yaml: %s", envoyYaml)
-
-					// make sure the envoy node metadata looks right
-					node := envoyConfig["node"].(map[string]any)
-					Expect(node).To(HaveKeyWithValue("metadata", map[string]any{
-						xds.RoleKey: fmt.Sprintf("%s~%s~%s", wellknown.GatewayApiProxyValue, gw.Namespace, gw.Name),
-					}))
-
-					// make sure the stats listener is enabled
-					staticResources := envoyConfig["static_resources"].(map[string]any)
-					listeners := staticResources["listeners"].([]any)
-					var prometheusListener map[string]any
-					for _, lis := range listeners {
-						lis := lis.(map[string]any)
-						lisName := lis["name"]
-						if lisName == "prometheus_listener" {
-							prometheusListener = lis
-							break
+						for _, obj := range objs {
+							ownerRefs := obj.GetOwnerReferences()
+							g.Expect(ownerRefs).To(HaveLen(1))
+							g.Expect(ownerRefs[0].Name).To(Equal(gw.Name))
+							g.Expect(ownerRefs[0].UID).To(Equal(gw.UID))
+							g.Expect(ownerRefs[0].Kind).To(Equal(gw.Kind))
+							g.Expect(ownerRefs[0].APIVersion).To(Equal(gw.APIVersion))
+							g.Expect(*ownerRefs[0].Controller).To(BeTrue())
 						}
-					}
-					Expect(prometheusListener).NotTo(BeNil())
-				},
-			}),
-			Entry("envoy yaml is valid with stats disabled", &input{
-				dInputs:     defaultDeployerInputs(),
-				gw:          defaultGatewayWithGatewayParams(gwpOverrideName),
-				defaultGwp:  defaultGatewayParams(),
-				overrideGwp: gatewayParamsOverrideWithoutStats(),
-				gwc:         defaultGatewayClassWithParamsRef(),
-			}, &expectedOutput{
-				validationFunc: func(objs clientObjects, inp *input) {
-					gw := defaultGatewayWithGatewayParams(gwpOverrideName)
-					Expect(objs).NotTo(BeEmpty())
+					},
+				}},
+				{"envoy yaml is valid", defaultInput(), &expectedOutput{
+					validationFunc: func(g Gomega, objs clientObjects, inp *input) {
+						gw := defaultGateway()
+						g.Expect(objs).NotTo(BeEmpty())
 
-					cm := objs.findConfigMap(defaultNamespace, defaultConfigMapName)
-					Expect(cm).NotTo(BeNil())
+						cm := objs.findConfigMap(defaultNamespace, defaultConfigMapName)
+						g.Expect(cm).NotTo(BeNil())
 
-					envoyYaml := cm.Data[envoyDataKey]
-					Expect(envoyYaml).NotTo(BeEmpty())
+						envoyYaml := cm.Data[envoyDataKey]
+						g.Expect(envoyYaml).NotTo(BeEmpty())
 
-					// make sure it's valid yaml
-					var envoyConfig map[string]any
-					err := yaml.Unmarshal([]byte(envoyYaml), &envoyConfig)
-					Expect(err).NotTo(HaveOccurred(), "envoy config is not valid yaml: %s", envoyYaml)
+						// make sure it's valid yaml
+						var envoyConfig map[string]any
+						err := yaml.Unmarshal([]byte(envoyYaml), &envoyConfig)
+						g.Expect(err).NotTo(HaveOccurred(), "envoy config is not valid yaml: %s", envoyYaml)
 
-					// make sure the envoy node metadata looks right
-					node := envoyConfig["node"].(map[string]any)
-					Expect(node).To(HaveKeyWithValue("metadata", map[string]any{
-						xds.RoleKey: fmt.Sprintf("%s~%s~%s", wellknown.GatewayApiProxyValue, gw.Namespace, gw.Name),
-					}))
+						// make sure the envoy node metadata looks right
+						node := envoyConfig["node"].(map[string]any)
+						g.Expect(node).To(HaveKeyWithValue("metadata", map[string]any{
+							xds.RoleKey: fmt.Sprintf("%s~%s~%s", wellknown.GatewayApiProxyValue, gw.Namespace, gw.Name),
+						}))
 
-					// make sure the stats listener is enabled
-					staticResources := envoyConfig["static_resources"].(map[string]any)
-					listeners := staticResources["listeners"].([]any)
-					var prometheusListener map[string]any
-					for _, lis := range listeners {
-						lis := lis.(map[string]any)
-						lisName := lis["name"]
-						if lisName == "prometheus_listener" {
-							prometheusListener = lis
-							break
+						// make sure the stats listener is enabled
+						staticResources := envoyConfig["static_resources"].(map[string]any)
+						listeners := staticResources["listeners"].([]any)
+						var prometheusListener map[string]any
+						for _, lis := range listeners {
+							lis := lis.(map[string]any)
+							lisName := lis["name"]
+							if lisName == "prometheus_listener" {
+								prometheusListener = lis
+								break
+							}
 						}
-					}
-					Expect(prometheusListener).To(BeNil())
-				},
-			}),
-			Entry("failed to get GatewayParameters", &input{
-				dInputs:    defaultDeployerInputs(),
-				gw:         defaultGatewayWithGatewayParams("bad-gwp"),
-				defaultGwp: defaultGatewayParams(),
-			}, &expectedOutput{
-				getObjsErr: deployer.GatewayParametersError,
-			}),
-			Entry("No GatewayParameters override but default is self-managed; should not deploy gateway", &input{
-				dInputs:    defaultDeployerInputs(),
-				gw:         defaultGateway(),
-				defaultGwp: selfManagedGatewayParam(wellknown.DefaultGatewayParametersName),
-			}, &expectedOutput{
-				validationFunc: func(objs clientObjects, inp *input) {
-					Expect(objs).To(BeEmpty())
-				},
-			}),
-			Entry("Self-managed GatewayParameters override; should not deploy gateway", &input{
-				dInputs:     defaultDeployerInputs(),
-				gw:          defaultGatewayWithGatewayParams("self-managed"),
-				defaultGwp:  defaultGatewayParams(),
-				overrideGwp: selfManagedGatewayParam("self-managed"),
-			}, &expectedOutput{
-				validationFunc: func(objs clientObjects, inp *input) {
-					Expect(objs).To(BeEmpty())
-				},
-			}),
-			Entry("Replicas is not set (default)", &input{
-				dInputs: defaultDeployerInputs(),
-				gw:      defaultGateway(),
-				defaultGwp: &kgateway.GatewayParameters{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      wellknown.DefaultGatewayParametersName,
-						Namespace: defaultNamespace,
-						UID:       "1237",
+						g.Expect(prometheusListener).NotTo(BeNil())
 					},
-					Spec: kgateway.GatewayParametersSpec{
-						Kube: &kgateway.KubernetesProxyConfig{
-							Deployment: &kgateway.ProxyDeployment{},
+				}},
+				{"envoy yaml is valid with stats disabled", &input{
+					dInputs:     defaultDeployerInputs(),
+					gw:          defaultGatewayWithGatewayParams(gwpOverrideName),
+					defaultGwp:  defaultGatewayParams(),
+					overrideGwp: gatewayParamsOverrideWithoutStats(),
+					gwc:         defaultGatewayClassWithParamsRef(),
+				}, &expectedOutput{
+					validationFunc: func(g Gomega, objs clientObjects, inp *input) {
+						gw := defaultGatewayWithGatewayParams(gwpOverrideName)
+						g.Expect(objs).NotTo(BeEmpty())
+
+						cm := objs.findConfigMap(defaultNamespace, defaultConfigMapName)
+						g.Expect(cm).NotTo(BeNil())
+
+						envoyYaml := cm.Data[envoyDataKey]
+						g.Expect(envoyYaml).NotTo(BeEmpty())
+
+						// make sure it's valid yaml
+						var envoyConfig map[string]any
+						err := yaml.Unmarshal([]byte(envoyYaml), &envoyConfig)
+						g.Expect(err).NotTo(HaveOccurred(), "envoy config is not valid yaml: %s", envoyYaml)
+
+						// make sure the envoy node metadata looks right
+						node := envoyConfig["node"].(map[string]any)
+						g.Expect(node).To(HaveKeyWithValue("metadata", map[string]any{
+							xds.RoleKey: fmt.Sprintf("%s~%s~%s", wellknown.GatewayApiProxyValue, gw.Namespace, gw.Name),
+						}))
+
+						// make sure the stats listener is enabled
+						staticResources := envoyConfig["static_resources"].(map[string]any)
+						listeners := staticResources["listeners"].([]any)
+						var prometheusListener map[string]any
+						for _, lis := range listeners {
+							lis := lis.(map[string]any)
+							lisName := lis["name"]
+							if lisName == "prometheus_listener" {
+								prometheusListener = lis
+								break
+							}
+						}
+						g.Expect(prometheusListener).To(BeNil())
+					},
+				}},
+				{"failed to get GatewayParameters", &input{
+					dInputs:    defaultDeployerInputs(),
+					gw:         defaultGatewayWithGatewayParams("bad-gwp"),
+					defaultGwp: defaultGatewayParams(),
+				}, &expectedOutput{
+					getObjsErr: deployer.GatewayParametersError,
+				}},
+				{"No GatewayParameters override but default is self-managed; should not deploy gateway", &input{
+					dInputs:    defaultDeployerInputs(),
+					gw:         defaultGateway(),
+					defaultGwp: selfManagedGatewayParam(wellknown.DefaultGatewayParametersName),
+				}, &expectedOutput{
+					validationFunc: func(g Gomega, objs clientObjects, inp *input) {
+						g.Expect(objs).To(BeEmpty())
+					},
+				}},
+				{"Self-managed GatewayParameters override; should not deploy gateway", &input{
+					dInputs:     defaultDeployerInputs(),
+					gw:          defaultGatewayWithGatewayParams("self-managed"),
+					defaultGwp:  defaultGatewayParams(),
+					overrideGwp: selfManagedGatewayParam("self-managed"),
+				}, &expectedOutput{
+					validationFunc: func(g Gomega, objs clientObjects, inp *input) {
+						g.Expect(objs).To(BeEmpty())
+					},
+				}},
+				{"Replicas is not set (default)", &input{
+					dInputs: defaultDeployerInputs(),
+					gw:      defaultGateway(),
+					defaultGwp: &kgateway.GatewayParameters{
+						ObjectMeta: metav1.ObjectMeta{
+							Name:      wellknown.DefaultGatewayParametersName,
+							Namespace: defaultNamespace,
+							UID:       "1237",
 						},
-					},
-				},
-				overrideGwp: &kgateway.GatewayParameters{},
-			}, &expectedOutput{
-				validationFunc: func(objs clientObjects, inp *input) {
-					deployment := objs.findDeployment(defaultServiceName)
-					Expect(deployment).NotTo(BeNil())
-					Expect(deployment.Spec.Replicas).To(BeNil())
-				},
-			}),
-			Entry("have replicas set", &input{
-				dInputs: defaultDeployerInputs(),
-				gw:      defaultGateway(),
-				defaultGwp: &kgateway.GatewayParameters{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      wellknown.DefaultGatewayParametersName,
-						Namespace: defaultNamespace,
-						UID:       "1237",
-					},
-					Spec: kgateway.GatewayParametersSpec{
-						Kube: &kgateway.KubernetesProxyConfig{
-							Deployment: &kgateway.ProxyDeployment{
-								Replicas: new(int32(3)),
+						Spec: kgateway.GatewayParametersSpec{
+							Kube: &kgateway.KubernetesProxyConfig{
+								Deployment: &kgateway.ProxyDeployment{},
 							},
 						},
 					},
-				},
-				overrideGwp: &kgateway.GatewayParameters{},
-			}, &expectedOutput{
-				validationFunc: func(objs clientObjects, inp *input) {
-					deployment := objs.findDeployment(defaultServiceName)
-					Expect(deployment).NotTo(BeNil())
-					Expect(*deployment.Spec.Replicas).To(Equal(int32(3)))
-				},
-			}),
-		)
+					overrideGwp: &kgateway.GatewayParameters{},
+				}, &expectedOutput{
+					validationFunc: func(g Gomega, objs clientObjects, inp *input) {
+						deployment := objs.findDeployment(defaultServiceName)
+						g.Expect(deployment).NotTo(BeNil())
+						g.Expect(deployment.Spec.Replicas).To(BeNil())
+					},
+				}},
+				{"have replicas set", &input{
+					dInputs: defaultDeployerInputs(),
+					gw:      defaultGateway(),
+					defaultGwp: &kgateway.GatewayParameters{
+						ObjectMeta: metav1.ObjectMeta{
+							Name:      wellknown.DefaultGatewayParametersName,
+							Namespace: defaultNamespace,
+							UID:       "1237",
+						},
+						Spec: kgateway.GatewayParametersSpec{
+							Kube: &kgateway.KubernetesProxyConfig{
+								Deployment: &kgateway.ProxyDeployment{
+									Replicas: new(int32(3)),
+								},
+							},
+						},
+					},
+					overrideGwp: &kgateway.GatewayParameters{},
+				}, &expectedOutput{
+					validationFunc: func(g Gomega, objs clientObjects, inp *input) {
+						deployment := objs.findDeployment(defaultServiceName)
+						g.Expect(deployment).NotTo(BeNil())
+						g.Expect(*deployment.Spec.Replicas).To(Equal(int32(3)))
+					},
+				}},
+			}
+			for _, tt := range tests {
+				t.Run(tt.name, func(t *testing.T) {
+					g := NewWithT(t)
+					createAndValidateObjs(t, g, tt.inp, tt.expected)
+				})
+			}
+		})
 	})
 
-	Context("with listener sets", func() {
+	t.Run("with listener sets", func(t *testing.T) {
 		var (
 			listenerSetPort int32 = 4567
 			listenerPort    int32 = 1234
 		)
 
-		render := func(gw *gwv1.Gateway, extra ...client.Object) clientObjects {
-			fakeClient := fake.NewClient(GinkgoT(), defaultGatewayClass(), defaultGatewayParams())
+		render := func(t *testing.T, g Gomega, gw *gwv1.Gateway, extra ...client.Object) clientObjects {
+			fakeClient := fake.NewClient(t, defaultGatewayClass(), defaultGatewayParams())
 			gwParams := deployerinternal.NewGatewayParameters(
 				fakeClient, &deployer.Inputs{
-					CommonCollections: deployertest.NewCommonCols(GinkgoT(), append([]client.Object{defaultGatewayClass(), gw}, extra...)...),
+					CommonCollections: deployertest.NewCommonCols(t, append([]client.Object{defaultGatewayClass(), gw}, extra...)...),
 					Dev:               false,
 					ControlPlane: deployer.ControlPlaneInfo{
 						XdsHost: "something.cluster.local", XdsPort: 1234,
@@ -2284,16 +2321,17 @@ var _ = Describe("Deployer", func() {
 				fakeClient,
 				gwParams,
 			)
-			Expect(err).NotTo(HaveOccurred())
+			g.Expect(err).NotTo(HaveOccurred())
 			fakeClient.RunAndWait(context.Background().Done())
 
 			objs, err := d.GetObjsToDeploy(context.Background(), gw)
-			Expect(err).NotTo(HaveOccurred())
+			g.Expect(err).NotTo(HaveOccurred())
 			objs = d.SetNamespaceAndOwner(gw, objs)
 			return objs
 		}
 
-		It("exposes all necessary ports", func() {
+		t.Run("exposes all necessary ports", func(t *testing.T) {
+			g := NewWithT(t)
 			allNamespaces := gwv1.NamespacesFromAll
 			gw := &gwv1.Gateway{
 				ObjectMeta: metav1.ObjectMeta{
@@ -2338,24 +2376,25 @@ var _ = Describe("Deployer", func() {
 				},
 			}
 
-			objs := render(gw, ls)
+			objs := render(t, g, gw, ls)
 
-			Expect(objs).To(HaveLen(4))
-			Expect(objs.findConfigMap(defaultNamespace, gw.Name)).ToNot(BeNil())
-			Expect(objs.findServiceAccount(gw.Name)).ToNot(BeNil())
+			g.Expect(objs).To(HaveLen(4))
+			g.Expect(objs.findConfigMap(defaultNamespace, gw.Name)).ToNot(BeNil())
+			g.Expect(objs.findServiceAccount(gw.Name)).ToNot(BeNil())
 
 			servicePorts := objs.findService(gw.Name).Spec.Ports
-			Expect(servicePorts[0].Name).To(Equal(fmt.Sprintf("listener-%d", listenerPort)))
-			Expect(servicePorts[0].Port).To(Equal(listenerPort))
-			Expect(servicePorts[1].Name).To(Equal(fmt.Sprintf("listener-%d", listenerSetPort)))
-			Expect(servicePorts[1].Port).To(Equal(listenerSetPort))
+			g.Expect(servicePorts[0].Name).To(Equal(fmt.Sprintf("listener-%d", listenerPort)))
+			g.Expect(servicePorts[0].Port).To(Equal(listenerPort))
+			g.Expect(servicePorts[1].Name).To(Equal(fmt.Sprintf("listener-%d", listenerSetPort)))
+			g.Expect(servicePorts[1].Port).To(Equal(listenerSetPort))
 
 			deploymentPorts := objs.findDeployment(gw.Name).Spec.Template.Spec.Containers[0].Ports
-			Expect(deploymentPorts).To(ConsistOf(HaveField("Name", "http-monitoring")),
+			g.Expect(deploymentPorts).To(ConsistOf(HaveField("Name", "http-monitoring")),
 				"listener ports should not be rendered as container ports")
 		})
 
-		It("does not change the pod template when listener ports change", func() {
+		t.Run("does not change the pod template when listener ports change", func(t *testing.T) {
+			g := NewWithT(t)
 			gw := &gwv1.Gateway{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "foo",
@@ -2370,7 +2409,7 @@ var _ = Describe("Deployer", func() {
 					}},
 				},
 			}
-			before := render(gw)
+			before := render(t, g, gw)
 
 			changed := gw.DeepCopy()
 			changed.Spec.Listeners[0].Port = gwv1.PortNumber(listenerSetPort)
@@ -2378,15 +2417,15 @@ var _ = Describe("Deployer", func() {
 				Name: "another-listener",
 				Port: gwv1.PortNumber(listenerSetPort + 1),
 			})
-			after := render(changed)
+			after := render(t, g, changed)
 
-			Expect(after.findService(gw.Name).Spec.Ports).NotTo(Equal(before.findService(gw.Name).Spec.Ports),
+			g.Expect(after.findService(gw.Name).Spec.Ports).NotTo(Equal(before.findService(gw.Name).Spec.Ports),
 				"the Service should follow the listener ports")
-			Expect(after.findDeployment(gw.Name).Spec.Template).To(Equal(before.findDeployment(gw.Name).Spec.Template),
+			g.Expect(after.findDeployment(gw.Name).Spec.Template).To(Equal(before.findDeployment(gw.Name).Spec.Template),
 				"a listener port change should not roll the proxy pods")
 		})
 	})
-})
+}
 
 func fullyDefinedGatewayParameters() *kgateway.GatewayParameters {
 	return &kgateway.GatewayParameters{
@@ -2585,14 +2624,14 @@ func generateReadinessProbe() *corev1.Probe {
 // deployObjsCtxKey is an unexported key used to verify context propagation in patcher tests.
 type deployObjsCtxKey struct{}
 
-var _ = Describe("DeployObjs", func() {
+func TestDeployObjs(t *testing.T) {
 	var (
 		ns   = "test-ns"
 		name = "test-obj"
 		ctx  = context.Background()
 	)
 
-	getDeployer := func(fc apiclient.Client, patcher deployer.Patcher) *deployer.Deployer {
+	getDeployer := func(g Gomega, fc apiclient.Client, patcher deployer.Patcher) *deployer.Deployer {
 		d, err := deployerinternal.NewGatewayDeployer(
 			wellknown.DefaultGatewayControllerName,
 			scheme,
@@ -2601,7 +2640,7 @@ var _ = Describe("DeployObjs", func() {
 			deployer.WithPatcher(patcher),
 			deployer.WithManagedBy(wellknown.DefaultManagedByValue),
 		)
-		Expect(err).ToNot(HaveOccurred())
+		g.Expect(err).ToNot(HaveOccurred())
 		return d
 	}
 
@@ -2645,24 +2684,26 @@ var _ = Describe("DeployObjs", func() {
 		}
 	}
 
-	It("skips patch if object is unchanged", func() {
+	t.Run("skips patch if object is unchanged", func(t *testing.T) {
+		g := NewWithT(t)
 		cm := &corev1.ConfigMap{
 			TypeMeta:   metav1.TypeMeta{Kind: gvk.ConfigMap.Kind, APIVersion: gvk.ConfigMap.GroupVersion()},
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
 			Data:       map[string]string{"foo": "bar"},
 		}
-		fc := fake.NewClient(GinkgoT(), cm.DeepCopy())
-		d := getDeployer(fc, func(_ context.Context, client apiclient.Client, fieldManager string, gvr schema.GroupVersionResource, name string, namespace string, data []byte, subresources ...string) error {
-			Fail("Patch should not be called")
+		fc := fake.NewClient(t, cm.DeepCopy())
+		d := getDeployer(g, fc, func(_ context.Context, client apiclient.Client, fieldManager string, gvr schema.GroupVersionResource, name string, namespace string, data []byte, subresources ...string) error {
+			t.Error("Patch should not be called")
 			return errors.New("unexpected Patch call")
 		})
 		fc.RunAndWait(context.Background().Done())
 
 		err := d.DeployObjs(ctx, []client.Object{cm})
-		Expect(err).ToNot(HaveOccurred())
+		g.Expect(err).ToNot(HaveOccurred())
 	})
 
-	It("skips patch when only change is object status", func() {
+	t.Run("skips patch when only change is object status", func(t *testing.T) {
+		g := NewWithT(t)
 		pod1 := &corev1.Pod{
 			TypeMeta:   metav1.TypeMeta{Kind: gvk.Pod.Kind, APIVersion: gvk.Pod.GroupVersion()},
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
@@ -2673,18 +2714,19 @@ var _ = Describe("DeployObjs", func() {
 
 		// obj to deploy won't have a status set.
 		pod2.Status = corev1.PodStatus{}
-		fc := fake.NewClient(GinkgoT(), pod1.DeepCopy())
-		d := getDeployer(fc, func(_ context.Context, client apiclient.Client, fieldManager string, gvr schema.GroupVersionResource, name string, namespace string, data []byte, subresources ...string) error {
-			Fail("Patch should not be called")
+		fc := fake.NewClient(t, pod1.DeepCopy())
+		d := getDeployer(g, fc, func(_ context.Context, client apiclient.Client, fieldManager string, gvr schema.GroupVersionResource, name string, namespace string, data []byte, subresources ...string) error {
+			t.Error("Patch should not be called")
 			return errors.New("unexpected Patch call")
 		})
 		fc.RunAndWait(context.Background().Done())
 
 		err := d.DeployObjs(ctx, []client.Object{pod2})
-		Expect(err).ToNot(HaveOccurred())
+		g.Expect(err).ToNot(HaveOccurred())
 	})
 
-	It("patches if object is different", func() {
+	t.Run("patches if object is different", func(t *testing.T) {
+		g := NewWithT(t)
 		testCtx := context.WithValue(ctx, deployObjsCtxKey{}, true)
 		cm := &corev1.ConfigMap{
 			TypeMeta: metav1.TypeMeta{Kind: gvk.ConfigMap.Kind, APIVersion: gvk.ConfigMap.GroupVersion()},
@@ -2692,60 +2734,63 @@ var _ = Describe("DeployObjs", func() {
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
 			Data:       map[string]string{"foo": "bar"},
 		}
-		fc := fake.NewClient(GinkgoT(), cm.DeepCopy())
+		fc := fake.NewClient(t, cm.DeepCopy())
 		cm.Data = map[string]string{"foo": "bar", "bar": "baz"}
 		patched := false
-		d := getDeployer(fc, func(gotCtx context.Context, client apiclient.Client, fieldManager string, gvr schema.GroupVersionResource, name string, namespace string, data []byte, subresources ...string) error {
-			Expect(gotCtx.Value(deployObjsCtxKey{})).To(BeTrue(), "patcher must receive the caller's context, not context.Background()")
+		d := getDeployer(g, fc, func(gotCtx context.Context, client apiclient.Client, fieldManager string, gvr schema.GroupVersionResource, name string, namespace string, data []byte, subresources ...string) error {
+			g.Expect(gotCtx.Value(deployObjsCtxKey{})).To(BeTrue(), "patcher must receive the caller's context, not context.Background()")
 			patched = true
 			return nil
 		})
 		fc.RunAndWait(context.Background().Done())
 
 		err := d.DeployObjs(testCtx, []client.Object{cm})
-		Expect(err).ToNot(HaveOccurred())
-		Expect(patched).To(BeTrue())
+		g.Expect(err).ToNot(HaveOccurred())
+		g.Expect(patched).To(BeTrue())
 	})
 
-	It("refuses to patch an existing Service not owned by the source Gateway", func() {
+	t.Run("refuses to patch an existing Service not owned by the source Gateway", func(t *testing.T) {
+		g := NewWithT(t)
 		gw := newGatewaySource()
 		existingSvc := newGatewayService()
 		existingSvc.Labels = nil
 		existingSvc.Annotations = nil
 		existingSvc.OwnerReferences = nil
 
-		fc := fake.NewClient(GinkgoT(), existingSvc)
-		d := getDeployer(fc, func(_ context.Context, client apiclient.Client, fieldManager string, gvr schema.GroupVersionResource, name string, namespace string, data []byte, subresources ...string) error {
-			Fail("Patch should not be called")
+		fc := fake.NewClient(t, existingSvc)
+		d := getDeployer(g, fc, func(_ context.Context, client apiclient.Client, fieldManager string, gvr schema.GroupVersionResource, name string, namespace string, data []byte, subresources ...string) error {
+			t.Error("Patch should not be called")
 			return errors.New("unexpected Patch call")
 		})
 		fc.RunAndWait(context.Background().Done())
 
 		err := d.DeployObjsWithSource(ctx, []client.Object{newGatewayService()}, gw)
-		Expect(err).To(MatchError(ContainSubstring("existing Service is not owned by kgateway")))
+		g.Expect(err).To(MatchError(ContainSubstring("existing Service is not owned by kgateway")))
 	})
 
-	It("patches an existing Service with matching Gateway labels", func() {
+	t.Run("patches an existing Service with matching Gateway labels", func(t *testing.T) {
+		g := NewWithT(t)
 		gw := newGatewaySource()
 		existingSvc := newGatewayService()
 		existingSvc.Annotations = nil
 		existingSvc.OwnerReferences = nil
 		existingSvc.Spec.Type = corev1.ServiceTypeClusterIP
 
-		fc := fake.NewClient(GinkgoT(), existingSvc)
+		fc := fake.NewClient(t, existingSvc)
 		patched := false
-		d := getDeployer(fc, func(_ context.Context, client apiclient.Client, fieldManager string, gvr schema.GroupVersionResource, name string, namespace string, data []byte, subresources ...string) error {
+		d := getDeployer(g, fc, func(_ context.Context, client apiclient.Client, fieldManager string, gvr schema.GroupVersionResource, name string, namespace string, data []byte, subresources ...string) error {
 			patched = true
 			return nil
 		})
 		fc.RunAndWait(context.Background().Done())
 
 		err := d.DeployObjsWithSource(ctx, []client.Object{newGatewayService()}, gw)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(patched).To(BeTrue())
+		g.Expect(err).ToNot(HaveOccurred())
+		g.Expect(patched).To(BeTrue())
 	})
 
-	It("patches an existing Service with a controller owner reference for the source Gateway", func() {
+	t.Run("patches an existing Service with a controller owner reference for the source Gateway", func(t *testing.T) {
+		g := NewWithT(t)
 		gw := newGatewaySource()
 		existingSvc := newGatewayService()
 		existingSvc.Labels = nil
@@ -2759,40 +2804,42 @@ var _ = Describe("DeployObjs", func() {
 		}}
 		existingSvc.Spec.Type = corev1.ServiceTypeClusterIP
 
-		fc := fake.NewClient(GinkgoT(), existingSvc)
+		fc := fake.NewClient(t, existingSvc)
 		patched := false
-		d := getDeployer(fc, func(_ context.Context, client apiclient.Client, fieldManager string, gvr schema.GroupVersionResource, name string, namespace string, data []byte, subresources ...string) error {
+		d := getDeployer(g, fc, func(_ context.Context, client apiclient.Client, fieldManager string, gvr schema.GroupVersionResource, name string, namespace string, data []byte, subresources ...string) error {
 			patched = true
 			return nil
 		})
 		fc.RunAndWait(context.Background().Done())
 
 		err := d.DeployObjsWithSource(ctx, []client.Object{newGatewayService()}, gw)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(patched).To(BeTrue())
+		g.Expect(err).ToNot(HaveOccurred())
+		g.Expect(patched).To(BeTrue())
 	})
 
-	It("patches if object does not exist (IsNotFound error)", func() {
+	t.Run("patches if object does not exist (IsNotFound error)", func(t *testing.T) {
+		g := NewWithT(t)
 		testCtx := context.WithValue(ctx, deployObjsCtxKey{}, true)
 		cm := &corev1.ConfigMap{
 			TypeMeta:   metav1.TypeMeta{Kind: gvk.ConfigMap.Kind, APIVersion: gvk.ConfigMap.GroupVersion()},
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
 		}
-		fc := fake.NewClient(GinkgoT())
+		fc := fake.NewClient(t)
 		patched := false
-		d := getDeployer(fc, func(gotCtx context.Context, client apiclient.Client, fieldManager string, gvr schema.GroupVersionResource, name string, namespace string, data []byte, subresources ...string) error {
-			Expect(gotCtx.Value(deployObjsCtxKey{})).To(BeTrue(), "patcher must receive the caller's context, not context.Background()")
+		d := getDeployer(g, fc, func(gotCtx context.Context, client apiclient.Client, fieldManager string, gvr schema.GroupVersionResource, name string, namespace string, data []byte, subresources ...string) error {
+			g.Expect(gotCtx.Value(deployObjsCtxKey{})).To(BeTrue(), "patcher must receive the caller's context, not context.Background()")
 			patched = true
 			return nil
 		})
 		fc.RunAndWait(context.Background().Done())
 
 		err := d.DeployObjs(testCtx, []client.Object{cm})
-		Expect(err).ToNot(HaveOccurred())
-		Expect(patched).To(BeTrue())
+		g.Expect(err).ToNot(HaveOccurred())
+		g.Expect(patched).To(BeTrue())
 	})
 
-	It("cancels an in-flight patch when the caller context is canceled", func() {
+	t.Run("cancels an in-flight patch when the caller context is canceled", func(t *testing.T) {
+		g := NewWithT(t)
 		testCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
 
@@ -2800,9 +2847,9 @@ var _ = Describe("DeployObjs", func() {
 			TypeMeta:   metav1.TypeMeta{Kind: gvk.ConfigMap.Kind, APIVersion: gvk.ConfigMap.GroupVersion()},
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
 		}
-		fc := fake.NewClient(GinkgoT())
+		fc := fake.NewClient(t)
 		patchStarted := make(chan struct{})
-		d := getDeployer(fc, func(gotCtx context.Context, client apiclient.Client, fieldManager string, gvr schema.GroupVersionResource, name string, namespace string, data []byte, subresources ...string) error {
+		d := getDeployer(g, fc, func(gotCtx context.Context, client apiclient.Client, fieldManager string, gvr schema.GroupVersionResource, name string, namespace string, data []byte, subresources ...string) error {
 			close(patchStarted)
 			<-gotCtx.Done()
 			return gotCtx.Err()
@@ -2814,23 +2861,24 @@ var _ = Describe("DeployObjs", func() {
 			errCh <- d.DeployObjs(testCtx, []client.Object{cm})
 		}()
 
-		Eventually(patchStarted).Should(BeClosed(), "patch should start before canceling the caller context")
+		g.Eventually(patchStarted).Should(BeClosed(), "patch should start before canceling the caller context")
 		cancel()
 
 		var err error
-		Eventually(errCh).Should(Receive(&err), "DeployObjs should return when the caller context is canceled")
-		Expect(errors.Is(err, context.Canceled)).To(BeTrue(), "DeployObjs should return the patcher context cancellation")
+		g.Eventually(errCh).Should(Receive(&err), "DeployObjs should return when the caller context is canceled")
+		g.Expect(errors.Is(err, context.Canceled)).To(BeTrue(), "DeployObjs should return the patcher context cancellation")
 	})
-})
+}
 
-var _ = Describe("SortByKindPriority", func() {
+func TestSortByKindPriority(t *testing.T) {
 	makeObj := func(kind string) *unstructured.Unstructured {
 		obj := &unstructured.Unstructured{}
 		obj.SetGroupVersionKind(schema.GroupVersionKind{Kind: kind})
 		return obj
 	}
 
-	It("sorts infrastructure resources before workload resources", func() {
+	t.Run("sorts infrastructure resources before workload resources", func(t *testing.T) {
+		g := NewWithT(t)
 		objs := []client.Object{
 			makeObj("Deployment"),
 			makeObj("ClusterRole"),
@@ -2850,7 +2898,7 @@ var _ = Describe("SortByKindPriority", func() {
 			kinds = append(kinds, obj.GetObjectKind().GroupVersionKind().Kind)
 		}
 
-		Expect(kinds).To(Equal([]string{
+		g.Expect(kinds).To(Equal([]string{
 			"ServiceAccount",
 			"ConfigMap",
 			"Secret",
@@ -2863,7 +2911,8 @@ var _ = Describe("SortByKindPriority", func() {
 		}))
 	})
 
-	It("sorts typed objects from ConvertYAMLToObjects correctly", func() {
+	t.Run("sorts typed objects from ConvertYAMLToObjects correctly", func(t *testing.T) {
+		g := NewWithT(t)
 		// ConvertYAMLToObjects converts unstructured objects to typed objects via
 		// runtime.DefaultUnstructuredConverter.FromUnstructured, which does not preserve
 		// TypeMeta. Without explicitly setting the GVK after conversion, typed objects
@@ -2915,12 +2964,12 @@ metadata:
 rules: []
 `)
 		objs, err := deployer.ConvertYAMLToObjects(scheme, yamlData)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(objs).To(HaveLen(5))
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(objs).To(HaveLen(5))
 
 		// Verify all objects have their GVK set (this is the core bug being tested)
 		for _, obj := range objs {
-			Expect(obj.GetObjectKind().GroupVersionKind().Kind).NotTo(BeEmpty(),
+			g.Expect(obj.GetObjectKind().GroupVersionKind().Kind).NotTo(BeEmpty(),
 				"object %T should have GVK set after ConvertYAMLToObjects", obj)
 		}
 
@@ -2931,7 +2980,7 @@ rules: []
 			kinds = append(kinds, obj.GetObjectKind().GroupVersionKind().Kind)
 		}
 
-		Expect(kinds).To(Equal([]string{
+		g.Expect(kinds).To(Equal([]string{
 			"ServiceAccount",
 			"ConfigMap",
 			"ClusterRole",
@@ -2940,7 +2989,8 @@ rules: []
 		}))
 	})
 
-	It("preserves relative order of objects with the same priority", func() {
+	t.Run("preserves relative order of objects with the same priority", func(t *testing.T) {
+		g := NewWithT(t)
 		objs := []client.Object{
 			makeObj("ConfigMap"),
 			makeObj("Secret"),
@@ -2955,10 +3005,10 @@ rules: []
 		}
 
 		// ConfigMap and Secret have the same priority, so their relative order is preserved
-		Expect(kinds).To(Equal([]string{
+		g.Expect(kinds).To(Equal([]string{
 			"ConfigMap",
 			"Secret",
 			"Deployment",
 		}))
 	})
-})
+}
