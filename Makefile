@@ -161,13 +161,22 @@ get_sources = $(shell find $(1) -name "*.go" | grep -v test | grep -v generated.
 init-git-hooks:  ## Use the tracked version of Git hooks from this repo
 	git config core.hooksPath .githooks
 
+# go fix applies the modernize rewrites `make analyze` would otherwise reject, e.g. ptr.To(x) -> new(x).
+GO_FIX ?= go fix -tags e2e -newexpr
+
 .PHONY: fmt-go
 fmt-go:
+	$(GO_FIX) ./...
 	$(CUSTOM_GOLANGCI_LINT_FMT) ./...
 
+# Formats changed and new (untracked) Go files.
 .PHONY: fmt-go-changed
 fmt-go-changed:
-	git status -s -uno | awk '{print $$2}' | grep '.*.go$$' | xargs -r -I{} bash -lc '[ -f "{}" ] && $(CUSTOM_GOLANGCI_LINT_FMT) "{}" || true'
+	@files=$$(git status -s --untracked-files=all | awk '{print $$NF}' | grep '\.go$$' | while read -r f; do [ -f "$$f" ] && echo "$$f"; done); \
+	if [ -n "$$files" ]; then \
+		$(GO_FIX) $$(for f in $$files; do echo "./$$(dirname "$$f")"; done | sort -u) || echo "go fix failed; fix the build and rerun"; \
+		$(CUSTOM_GOLANGCI_LINT_FMT) $$files; \
+	fi
 
 YAMLFMT ?= go tool -modfile tools/go.mod yamlfmt
 YAML_PATHSPEC = '*.[Yy][Mm][Ll]' '*.[Yy][Aa][Mm][Ll]'
