@@ -265,3 +265,19 @@ spec:
                 port: 4317
         spawnUpstreamSpan: true
         operation: "%REQ(:METHOD)% %REQ(:AUTHORITY)%"
+---
+# ListenerPolicy: tcpKeepalive durations must be whole seconds
+_err: 'spec.default.tcpKeepalive.keepAliveTime: Invalid value: "1999ms": invalid duration value: only whole seconds are supported'
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: listener-policy-tcp-keepalive-subsecond
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: test-gateway
+  default:
+    tcpKeepalive:
+      keepAliveTime: 1999ms
+      keepAliveInterval: 60s
