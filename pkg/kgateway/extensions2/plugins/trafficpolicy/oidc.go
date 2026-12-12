@@ -236,6 +236,10 @@ type discoveryTarget struct {
 	namespace    string
 	key          discoveryKey
 	discoveryURL string
+	// Only endpoints not configured explicitly must be supplied by discovery.
+	needsTokenEndpoint         bool
+	needsAuthorizationEndpoint bool
+	needsJWKSURI               bool
 	// +noKrtEquals covered by key.tlsDigest
 	tls *ir.UpstreamTLSValidation
 }
@@ -254,11 +258,15 @@ func resolveDiscoveryTarget(ext ir.GatewayExtension, backend *ir.BackendObjectIR
 		return discoveryTarget{}, err
 	}
 	return discoveryTarget{
-		ext:          ext.ResourceName(),
-		namespace:    ext.Namespace,
-		key:          discoveryKey{issuerURI: issuerURI, tlsDigest: tlsDigest(tlsValidation)},
-		discoveryURL: discoveryURL,
-		tls:          tlsValidation,
+		ext:                        ext.ResourceName(),
+		namespace:                  ext.Namespace,
+		key:                        discoveryKey{issuerURI: issuerURI, tlsDigest: tlsDigest(tlsValidation)},
+		discoveryURL:               discoveryURL,
+		needsTokenEndpoint:         ext.OAuth2.TokenEndpoint == nil,
+		needsAuthorizationEndpoint: ext.OAuth2.AuthorizationEndpoint == nil,
+		needsJWKSURI: ext.OAuth2.JWT != nil && ext.OAuth2.JWT.JWKSURI == nil &&
+			(ext.OAuth2.JWT.AccessToken != nil || ext.OAuth2.JWT.IDToken != nil),
+		tls: tlsValidation,
 	}, nil
 }
 
@@ -270,7 +278,23 @@ func (t discoveryTarget) Equals(other discoveryTarget) bool {
 	return t.ext == other.ext &&
 		t.namespace == other.namespace &&
 		t.key == other.key &&
-		t.discoveryURL == other.discoveryURL
+		t.discoveryURL == other.discoveryURL &&
+		t.needsTokenEndpoint == other.needsTokenEndpoint &&
+		t.needsAuthorizationEndpoint == other.needsAuthorizationEndpoint &&
+		t.needsJWKSURI == other.needsJWKSURI
+}
+
+func (t discoveryTarget) missingEndpoint(cfg *oidcProviderConfig) string {
+	switch {
+	case t.needsTokenEndpoint && cfg.TokenEndpoint == "":
+		return "token_endpoint"
+	case t.needsAuthorizationEndpoint && cfg.AuthorizationEndpoint == "":
+		return "authorization_endpoint"
+	case t.needsJWKSURI && cfg.JWKSURI == "":
+		return "jwks_uri"
+	default:
+		return ""
+	}
 }
 
 // oidcDiscoveryState is what the discoverer publishes for an extension: the outcome of the entry
@@ -748,6 +772,16 @@ func (o *oidcProviderConfigDiscoverer) runFlight(
 
 // recordLocked stores a discovery outcome for e and publishes it to every extension reading it.
 func (o *oidcProviderConfigDiscoverer) recordLocked(key discoveryKey, e *discoveryEntry, cfg *oidcProviderConfig, err error) {
+	// Valid JSON can still omit endpoints a working extension needs. Treat that as a
+	// failed refresh, but do not let an extension that never worked prevent updates.
+	if err == nil && e.cfg != nil {
+		for _, t := range e.exts {
+			if missing := t.missingEndpoint(cfg); missing != "" && t.missingEndpoint(e.cfg) == "" {
+				err = fmt.Errorf("incomplete OpenID provider config at %s: missing %s", redactURL(e.discoveryURL), missing)
+				break
+			}
+		}
+	}
 	next := o.newResult(cfg, err, e.failures)
 	// A refresh failure must not withdraw a configuration that was already discovered
 	// successfully. The provider document rarely changes, the proxies are running with the one
