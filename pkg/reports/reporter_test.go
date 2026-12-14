@@ -1,7 +1,7 @@
 package reports_test
 
 import (
-	"fmt"
+	"testing"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -9,7 +9,6 @@ import (
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 	gwv1a2 "sigs.k8s.io/gateway-api/apis/v1alpha2"
 
-	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/wellknown"
@@ -19,330 +18,393 @@ import (
 
 const fake_condition = "kgateway.dev/SomeCondition"
 
-var _ = Describe("Reporting Infrastructure", func() {
-	BeforeEach(func() {
+func TestBuildingGatewayStatus(t *testing.T) {
+	t.Run("should build all positive conditions with an empty report", func(t *testing.T) {
+		g := NewWithT(t)
+		gw := gw()
+		rm := reports.NewReportMap()
+
+		reporter := reports.NewReporter(&rm)
+		// initialize GatewayReporter to mimic translation loop (i.e. report gets initialized for all GWs)
+		reporter.Gateway(gw)
+
+		status := rm.BuildGWStatus(*gw, nil)
+
+		g.Expect(status).NotTo(BeNil())
+		g.Expect(status.Conditions).To(HaveLen(3))
+		g.Expect(status.Listeners).To(HaveLen(1))
+		g.Expect(status.Listeners[0].Conditions).To(HaveLen(4))
+		resolvedRefs := meta.FindStatusCondition(status.Conditions, string(gwv1.GatewayConditionResolvedRefs))
+		g.Expect(resolvedRefs).NotTo(BeNil())
+		g.Expect(resolvedRefs.Status).To(Equal(metav1.ConditionTrue))
+		g.Expect(resolvedRefs.Reason).To(Equal(string(gwv1.GatewayReasonResolvedRefs)))
 	})
 
-	Describe("building gateway status", func() {
-		It("should build all positive conditions with an empty report", func() {
-			gw := gw()
-			rm := reports.NewReportMap()
-
-			reporter := reports.NewReporter(&rm)
-			// initialize GatewayReporter to mimic translation loop (i.e. report gets initialized for all GWs)
-			reporter.Gateway(gw)
-
-			status := rm.BuildGWStatus(*gw, nil)
-
-			Expect(status).NotTo(BeNil())
-			Expect(status.Conditions).To(HaveLen(3))
-			Expect(status.Listeners).To(HaveLen(1))
-			Expect(status.Listeners[0].Conditions).To(HaveLen(4))
-			resolvedRefs := meta.FindStatusCondition(status.Conditions, string(gwv1.GatewayConditionResolvedRefs))
-			Expect(resolvedRefs).NotTo(BeNil())
-			Expect(resolvedRefs.Status).To(Equal(metav1.ConditionTrue))
-			Expect(resolvedRefs.Reason).To(Equal(string(gwv1.GatewayReasonResolvedRefs)))
+	t.Run("should preserve conditions set externally", func(t *testing.T) {
+		g := NewWithT(t)
+		gw := gw()
+		gw.Status.Conditions = append(gw.Status.Conditions, metav1.Condition{
+			Type:   "gateway.kgateway.dev/SomeCondition",
+			Status: metav1.ConditionFalse,
 		})
+		rm := reports.NewReportMap()
 
-		It("should preserve conditions set externally", func() {
-			gw := gw()
-			gw.Status.Conditions = append(gw.Status.Conditions, metav1.Condition{
-				Type:   "gateway.kgateway.dev/SomeCondition",
-				Status: metav1.ConditionFalse,
-			})
-			rm := reports.NewReportMap()
+		reporter := reports.NewReporter(&rm)
+		// initialize GatewayReporter to mimic translation loop (i.e. report gets initialized for all GWs)
+		reporter.Gateway(gw)
 
-			reporter := reports.NewReporter(&rm)
-			// initialize GatewayReporter to mimic translation loop (i.e. report gets initialized for all GWs)
-			reporter.Gateway(gw)
+		status := rm.BuildGWStatus(*gw, nil)
 
-			status := rm.BuildGWStatus(*gw, nil)
+		g.Expect(status).NotTo(BeNil())
+		g.Expect(status.Conditions).To(HaveLen(4)) // 3 from the report, 1 from the original status
+		g.Expect(status.Listeners).To(HaveLen(1))
+		g.Expect(status.Listeners[0].Conditions).To(HaveLen(4))
+	})
 
-			Expect(status).NotTo(BeNil())
-			Expect(status.Conditions).To(HaveLen(4)) // 3 from the report, 1 from the original status
-			Expect(status.Listeners).To(HaveLen(1))
-			Expect(status.Listeners[0].Conditions).To(HaveLen(4))
-		})
+	t.Run("should preserve listener conditions set externally", func(t *testing.T) {
+		g := NewWithT(t)
+		gw := gw()
+		foreign := metav1.Condition{
+			Type:   "gateway.kgateway.dev/SomeCondition",
+			Status: metav1.ConditionFalse,
+			Reason: "Seeded",
+		}
+		gw.Status.Listeners = []gwv1.ListenerStatus{{
+			Name: "http",
+			Conditions: []metav1.Condition{
+				foreign,
+				// owned by our reporter, so it must be replaced rather than preserved
+				{Type: string(gwv1.ListenerConditionAccepted), Status: metav1.ConditionFalse, Reason: "Stale"},
+			},
+		}}
+		rm := reports.NewReportMap()
 
-		It("should preserve listener conditions set externally", func() {
-			gw := gw()
-			foreign := metav1.Condition{
-				Type:   "gateway.kgateway.dev/SomeCondition",
-				Status: metav1.ConditionFalse,
-				Reason: "Seeded",
-			}
-			gw.Status.Listeners = []gwv1.ListenerStatus{{
-				Name: "http",
-				Conditions: []metav1.Condition{
-					foreign,
-					// owned by our reporter, so it must be replaced rather than preserved
-					{Type: string(gwv1.ListenerConditionAccepted), Status: metav1.ConditionFalse, Reason: "Stale"},
+		reporter := reports.NewReporter(&rm)
+		// initialize GatewayReporter to mimic translation loop (i.e. report gets initialized for all GWs)
+		reporter.Gateway(gw)
+
+		status := rm.BuildGWStatus(*gw, nil)
+
+		g.Expect(status).NotTo(BeNil())
+		g.Expect(status.Listeners).To(HaveLen(1))
+		g.Expect(status.Listeners[0].Conditions).To(HaveLen(5), "4 from the report, 1 from the original status")
+		g.Expect(meta.FindStatusCondition(status.Listeners[0].Conditions, foreign.Type)).To(HaveValue(Equal(foreign)))
+		accepted := meta.FindStatusCondition(status.Listeners[0].Conditions, string(gwv1.ListenerConditionAccepted))
+		g.Expect(accepted).NotTo(BeNil())
+		g.Expect(accepted.Status).To(Equal(metav1.ConditionTrue))
+	})
+
+	t.Run("should set insecure frontend validation mode when configured on the default frontend TLS config", func(t *testing.T) {
+		g := NewWithT(t)
+		gw := gw()
+		gw.Spec.TLS = &gwv1.GatewayTLSConfig{
+			Frontend: &gwv1.FrontendTLSConfig{
+				Default: gwv1.TLSConfig{
+					Validation: &gwv1.FrontendTLSValidation{
+						Mode: gwv1.AllowInsecureFallback,
+						CACertificateRefs: []gwv1.ObjectReference{
+							{Name: "ca-cert"},
+						},
+					},
 				},
-			}}
-			rm := reports.NewReportMap()
+			},
+		}
 
-			reporter := reports.NewReporter(&rm)
-			// initialize GatewayReporter to mimic translation loop (i.e. report gets initialized for all GWs)
-			reporter.Gateway(gw)
+		rm := reports.NewReportMap()
+		reporter := reports.NewReporter(&rm)
+		reporter.Gateway(gw)
 
-			status := rm.BuildGWStatus(*gw, nil)
+		status := rm.BuildGWStatus(*gw, nil)
 
-			Expect(status).NotTo(BeNil())
-			Expect(status.Listeners).To(HaveLen(1))
-			Expect(status.Listeners[0].Conditions).To(HaveLen(5), "4 from the report, 1 from the original status")
-			Expect(meta.FindStatusCondition(status.Listeners[0].Conditions, foreign.Type)).To(HaveValue(Equal(foreign)))
-			accepted := meta.FindStatusCondition(status.Listeners[0].Conditions, string(gwv1.ListenerConditionAccepted))
-			Expect(accepted).NotTo(BeNil())
-			Expect(accepted.Status).To(Equal(metav1.ConditionTrue))
-		})
+		g.Expect(status).NotTo(BeNil())
+		condition := meta.FindStatusCondition(status.Conditions, string(gwv1.GatewayConditionInsecureFrontendValidationMode))
+		g.Expect(condition).NotTo(BeNil())
+		g.Expect(condition.Status).To(Equal(metav1.ConditionTrue))
+		g.Expect(condition.Reason).To(Equal(string(gwv1.GatewayReasonConfigurationChanged)))
+	})
 
-		It("should set insecure frontend validation mode when configured on the default frontend TLS config", func() {
-			gw := gw()
-			gw.Spec.TLS = &gwv1.GatewayTLSConfig{
-				Frontend: &gwv1.FrontendTLSConfig{
-					Default: gwv1.TLSConfig{
-						Validation: &gwv1.FrontendTLSValidation{
-							Mode: gwv1.AllowInsecureFallback,
-							CACertificateRefs: []gwv1.ObjectReference{
-								{Name: "ca-cert"},
+	t.Run("should set insecure frontend validation mode when configured via per-port override", func(t *testing.T) {
+		g := NewWithT(t)
+		gw := gw()
+		gw.Spec.TLS = &gwv1.GatewayTLSConfig{
+			Frontend: &gwv1.FrontendTLSConfig{
+				Default: gwv1.TLSConfig{},
+				PerPort: []gwv1.TLSPortConfig{
+					{
+						Port: 8443,
+						TLS: gwv1.TLSConfig{
+							Validation: &gwv1.FrontendTLSValidation{
+								Mode: gwv1.AllowInsecureFallback,
+								CACertificateRefs: []gwv1.ObjectReference{
+									{Name: "ca-cert"},
+								},
 							},
 						},
 					},
 				},
-			}
+			},
+		}
 
-			rm := reports.NewReportMap()
-			reporter := reports.NewReporter(&rm)
-			reporter.Gateway(gw)
+		rm := reports.NewReportMap()
+		reporter := reports.NewReporter(&rm)
+		reporter.Gateway(gw)
 
-			status := rm.BuildGWStatus(*gw, nil)
+		status := rm.BuildGWStatus(*gw, nil)
 
-			Expect(status).NotTo(BeNil())
-			condition := meta.FindStatusCondition(status.Conditions, string(gwv1.GatewayConditionInsecureFrontendValidationMode))
-			Expect(condition).NotTo(BeNil())
-			Expect(condition.Status).To(Equal(metav1.ConditionTrue))
-			Expect(condition.Reason).To(Equal(string(gwv1.GatewayReasonConfigurationChanged)))
+		g.Expect(status).NotTo(BeNil())
+		condition := meta.FindStatusCondition(status.Conditions, string(gwv1.GatewayConditionInsecureFrontendValidationMode))
+		g.Expect(condition).NotTo(BeNil())
+		g.Expect(condition.Status).To(Equal(metav1.ConditionTrue))
+		g.Expect(condition.Reason).To(Equal(string(gwv1.GatewayReasonConfigurationChanged)))
+	})
+
+	t.Run("should remove stale insecure frontend validation mode conditions when insecure fallback is no longer configured", func(t *testing.T) {
+		g := NewWithT(t)
+		gw := gw()
+		gw.Status.Conditions = append(gw.Status.Conditions, metav1.Condition{
+			Type:   string(gwv1.GatewayConditionInsecureFrontendValidationMode),
+			Status: metav1.ConditionTrue,
+			Reason: string(gwv1.GatewayReasonConfigurationChanged),
 		})
 
-		It("should set insecure frontend validation mode when configured via per-port override", func() {
-			gw := gw()
-			gw.Spec.TLS = &gwv1.GatewayTLSConfig{
-				Frontend: &gwv1.FrontendTLSConfig{
-					Default: gwv1.TLSConfig{},
-					PerPort: []gwv1.TLSPortConfig{
-						{
-							Port: 8443,
-							TLS: gwv1.TLSConfig{
-								Validation: &gwv1.FrontendTLSValidation{
-									Mode: gwv1.AllowInsecureFallback,
-									CACertificateRefs: []gwv1.ObjectReference{
-										{Name: "ca-cert"},
+		rm := reports.NewReportMap()
+		reporter := reports.NewReporter(&rm)
+		reporter.Gateway(gw)
+
+		status := rm.BuildGWStatus(*gw, nil)
+
+		g.Expect(status).NotTo(BeNil())
+		g.Expect(meta.FindStatusCondition(status.Conditions, string(gwv1.GatewayConditionInsecureFrontendValidationMode))).To(BeNil())
+	})
+
+	t.Run("should correctly set negative gateway conditions from report and not add extra conditions", func(t *testing.T) {
+		g := NewWithT(t)
+		gw := gw()
+		rm := reports.NewReportMap()
+		r := reports.NewReporter(&rm)
+		r.Gateway(gw).SetCondition(reporter.GatewayCondition{
+			Type:   gwv1.GatewayConditionProgrammed,
+			Status: metav1.ConditionFalse,
+			Reason: gwv1.GatewayReasonAddressNotUsable,
+		})
+		status := rm.BuildGWStatus(*gw, nil)
+
+		g.Expect(status).NotTo(BeNil())
+		g.Expect(status.Conditions).To(HaveLen(3))
+		g.Expect(status.Listeners).To(HaveLen(1))
+		g.Expect(status.Listeners[0].Conditions).To(HaveLen(4))
+
+		programmed := meta.FindStatusCondition(status.Conditions, string(gwv1.GatewayConditionProgrammed))
+		g.Expect(programmed.Status).To(Equal(metav1.ConditionFalse))
+	})
+
+	t.Run("should correctly set negative listener conditions from report and not add extra conditions", func(t *testing.T) {
+		g := NewWithT(t)
+		gw := gw()
+		rm := reports.NewReportMap()
+		r := reports.NewReporter(&rm)
+		r.Gateway(gw).Listener(listener()).SetCondition(reporter.ListenerCondition{
+			Type:   gwv1.ListenerConditionResolvedRefs,
+			Status: metav1.ConditionFalse,
+			Reason: gwv1.ListenerReasonInvalidRouteKinds,
+		})
+		status := rm.BuildGWStatus(*gw, nil)
+
+		g.Expect(status).NotTo(BeNil())
+		g.Expect(status.Conditions).To(HaveLen(3))
+		g.Expect(status.Listeners).To(HaveLen(1))
+		g.Expect(status.Listeners[0].Conditions).To(HaveLen(4))
+
+		gatewayResolvedRefs := meta.FindStatusCondition(status.Conditions, string(gwv1.GatewayConditionResolvedRefs))
+		g.Expect(gatewayResolvedRefs).NotTo(BeNil())
+		g.Expect(gatewayResolvedRefs.Status).To(Equal(metav1.ConditionFalse))
+		g.Expect(gatewayResolvedRefs.Reason).To(Equal(string(gwv1.GatewayReasonListenersNotResolved)))
+
+		resolvedRefs := meta.FindStatusCondition(status.Listeners[0].Conditions, string(gwv1.ListenerConditionResolvedRefs))
+		g.Expect(resolvedRefs.Status).To(Equal(metav1.ConditionFalse))
+	})
+
+	t.Run("should preserve an explicit Gateway resolved refs failure", func(t *testing.T) {
+		g := NewWithT(t)
+		gw := gw()
+		rm := reports.NewReportMap()
+		r := reports.NewReporter(&rm)
+		r.Gateway(gw).SetCondition(reporter.GatewayCondition{
+			Type:   gwv1.GatewayConditionResolvedRefs,
+			Status: metav1.ConditionFalse,
+			Reason: gwv1.GatewayReasonInvalidClientCertificateRef,
+		})
+
+		status := rm.BuildGWStatus(*gw, nil)
+
+		g.Expect(status).NotTo(BeNil())
+		g.Expect(status.Conditions).To(HaveLen(3))
+		resolvedRefs := meta.FindStatusCondition(status.Conditions, string(gwv1.GatewayConditionResolvedRefs))
+		g.Expect(resolvedRefs).NotTo(BeNil())
+		g.Expect(resolvedRefs.Status).To(Equal(metav1.ConditionFalse))
+		g.Expect(resolvedRefs.Reason).To(Equal(string(gwv1.GatewayReasonInvalidClientCertificateRef)))
+	})
+
+	t.Run("should not modify LastTransitionTime for existing conditions that have not changed", func(t *testing.T) {
+		g := NewWithT(t)
+		gw := gw()
+		rm := reports.NewReportMap()
+
+		reporter := reports.NewReporter(&rm)
+		// initialize GatewayReporter to mimic translation loop (i.e. report gets initialized for all GWs)
+		reporter.Gateway(gw)
+
+		status := rm.BuildGWStatus(*gw, nil)
+
+		g.Expect(status).NotTo(BeNil())
+		g.Expect(status.Conditions).To(HaveLen(3))
+		g.Expect(status.Listeners).To(HaveLen(1))
+		g.Expect(status.Listeners[0].Conditions).To(HaveLen(4))
+
+		acceptedCond := meta.FindStatusCondition(status.Listeners[0].Conditions, string(gwv1.ListenerConditionAccepted))
+		oldTransitionTime := acceptedCond.LastTransitionTime
+
+		gw.Status = *status
+		status = rm.BuildGWStatus(*gw, nil)
+
+		g.Expect(status).NotTo(BeNil())
+		g.Expect(status.Conditions).To(HaveLen(3))
+		g.Expect(status.Listeners).To(HaveLen(1))
+		g.Expect(status.Listeners[0].Conditions).To(HaveLen(4))
+
+		acceptedCond = meta.FindStatusCondition(status.Listeners[0].Conditions, string(gwv1.ListenerConditionAccepted))
+		newTransitionTime := acceptedCond.LastTransitionTime
+		g.Expect(newTransitionTime).To(Equal(oldTransitionTime))
+	})
+
+	// TODO(Law): add multiple gws/listener tests
+	// TODO(Law): add test confirming transitionTime change when status change
+}
+
+func TestBuildingRouteStatus(t *testing.T) {
+	t.Run("should build all positive route conditions with an empty report", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			obj  client.Object
+		}{
+			{"regular httproute", httpRoute()},
+			{"regular tcproute", tcpRoute()},
+			{"regular promoted tlsroute", tlsRouteV1()},
+			{"regular tlsroute", tlsRoute()},
+			{"regular grpcroute", grpcRoute()},
+			{"delegatee route", delegateeRoute()},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				g := NewWithT(t)
+				obj := tc.obj
+
+				rm := reports.NewReportMap()
+
+				reporter := reports.NewReporter(&rm)
+				fakeTranslate(reporter, obj)
+				status := rm.BuildRouteStatus(obj, wellknown.DefaultGatewayControllerName)
+
+				g.Expect(status).NotTo(BeNil())
+				g.Expect(status.Parents).To(HaveLen(1))
+				g.Expect(status.Parents[0].Conditions).To(HaveLen(3))
+			})
+		}
+	})
+
+	t.Run("should preserve conditions set externally", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			obj  client.Object
+		}{
+			{"regular httproute", httpRoute(
+				metav1.Condition{
+					Type: fake_condition,
+				},
+			)},
+			{"regular tcproute", tcpRoute(
+				metav1.Condition{
+					Type: fake_condition,
+				},
+			)},
+			{"regular promoted tlsroute", tlsRouteV1(
+				metav1.Condition{
+					Type: fake_condition,
+				},
+			)},
+			{"regular tlsroute", tlsRoute(
+				metav1.Condition{
+					Type: fake_condition,
+				},
+			)},
+			{"regular grpcroute", grpcRoute(
+				metav1.Condition{
+					Type: fake_condition,
+				},
+			)},
+			{"delegatee route", delegateeRoute(
+				metav1.Condition{
+					Type: fake_condition,
+				},
+			)},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				g := NewWithT(t)
+				obj := tc.obj
+
+				rm := reports.NewReportMap()
+
+				reporter := reports.NewReporter(&rm)
+				fakeTranslate(reporter, obj)
+				status := rm.BuildRouteStatus(obj, wellknown.DefaultGatewayControllerName)
+
+				g.Expect(status).NotTo(BeNil())
+				g.Expect(status.Parents).To(HaveLen(1))
+				g.Expect(status.Parents[0].Conditions).To(HaveLen(4)) // 3 from the report, 1 from the original status
+			})
+		}
+	})
+
+	t.Run("should not report for parentRefs that belong to other controllers", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			obj  client.Object
+		}{
+			{"httproute", &gwv1.HTTPRoute{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "route",
+					Namespace: "default",
+				},
+				Spec: gwv1.HTTPRouteSpec{
+					CommonRouteSpec: gwv1.CommonRouteSpec{
+						ParentRefs: []gwv1.ParentReference{
+							*parentRef(),
+							*otherParentRef(),
+						},
+					},
+				},
+				Status: gwv1.HTTPRouteStatus{
+					RouteStatus: gwv1.RouteStatus{
+						Parents: []gwv1.RouteParentStatus{
+							{
+								ControllerName: "other.io/controller",
+								ParentRef:      *otherParentRef(),
+								Conditions: []metav1.Condition{
+									{
+										Type:   string(gwv1.RouteConditionAccepted),
+										Status: metav1.ConditionTrue,
+										Reason: string(gwv1.RouteConditionAccepted),
 									},
 								},
 							},
 						},
 					},
 				},
-			}
+			}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				g := NewWithT(t)
+				obj := tc.obj
 
-			rm := reports.NewReportMap()
-			reporter := reports.NewReporter(&rm)
-			reporter.Gateway(gw)
-
-			status := rm.BuildGWStatus(*gw, nil)
-
-			Expect(status).NotTo(BeNil())
-			condition := meta.FindStatusCondition(status.Conditions, string(gwv1.GatewayConditionInsecureFrontendValidationMode))
-			Expect(condition).NotTo(BeNil())
-			Expect(condition.Status).To(Equal(metav1.ConditionTrue))
-			Expect(condition.Reason).To(Equal(string(gwv1.GatewayReasonConfigurationChanged)))
-		})
-
-		It("should remove stale insecure frontend validation mode conditions when insecure fallback is no longer configured", func() {
-			gw := gw()
-			gw.Status.Conditions = append(gw.Status.Conditions, metav1.Condition{
-				Type:   string(gwv1.GatewayConditionInsecureFrontendValidationMode),
-				Status: metav1.ConditionTrue,
-				Reason: string(gwv1.GatewayReasonConfigurationChanged),
-			})
-
-			rm := reports.NewReportMap()
-			reporter := reports.NewReporter(&rm)
-			reporter.Gateway(gw)
-
-			status := rm.BuildGWStatus(*gw, nil)
-
-			Expect(status).NotTo(BeNil())
-			Expect(meta.FindStatusCondition(status.Conditions, string(gwv1.GatewayConditionInsecureFrontendValidationMode))).To(BeNil())
-		})
-
-		It("should correctly set negative gateway conditions from report and not add extra conditions", func() {
-			gw := gw()
-			rm := reports.NewReportMap()
-			r := reports.NewReporter(&rm)
-			r.Gateway(gw).SetCondition(reporter.GatewayCondition{
-				Type:   gwv1.GatewayConditionProgrammed,
-				Status: metav1.ConditionFalse,
-				Reason: gwv1.GatewayReasonAddressNotUsable,
-			})
-			status := rm.BuildGWStatus(*gw, nil)
-
-			Expect(status).NotTo(BeNil())
-			Expect(status.Conditions).To(HaveLen(3))
-			Expect(status.Listeners).To(HaveLen(1))
-			Expect(status.Listeners[0].Conditions).To(HaveLen(4))
-
-			programmed := meta.FindStatusCondition(status.Conditions, string(gwv1.GatewayConditionProgrammed))
-			Expect(programmed.Status).To(Equal(metav1.ConditionFalse))
-		})
-
-		It("should correctly set negative listener conditions from report and not add extra conditions", func() {
-			gw := gw()
-			rm := reports.NewReportMap()
-			r := reports.NewReporter(&rm)
-			r.Gateway(gw).Listener(listener()).SetCondition(reporter.ListenerCondition{
-				Type:   gwv1.ListenerConditionResolvedRefs,
-				Status: metav1.ConditionFalse,
-				Reason: gwv1.ListenerReasonInvalidRouteKinds,
-			})
-			status := rm.BuildGWStatus(*gw, nil)
-
-			Expect(status).NotTo(BeNil())
-			Expect(status.Conditions).To(HaveLen(3))
-			Expect(status.Listeners).To(HaveLen(1))
-			Expect(status.Listeners[0].Conditions).To(HaveLen(4))
-
-			gatewayResolvedRefs := meta.FindStatusCondition(status.Conditions, string(gwv1.GatewayConditionResolvedRefs))
-			Expect(gatewayResolvedRefs).NotTo(BeNil())
-			Expect(gatewayResolvedRefs.Status).To(Equal(metav1.ConditionFalse))
-			Expect(gatewayResolvedRefs.Reason).To(Equal(string(gwv1.GatewayReasonListenersNotResolved)))
-
-			resolvedRefs := meta.FindStatusCondition(status.Listeners[0].Conditions, string(gwv1.ListenerConditionResolvedRefs))
-			Expect(resolvedRefs.Status).To(Equal(metav1.ConditionFalse))
-		})
-
-		It("should preserve an explicit Gateway resolved refs failure", func() {
-			gw := gw()
-			rm := reports.NewReportMap()
-			r := reports.NewReporter(&rm)
-			r.Gateway(gw).SetCondition(reporter.GatewayCondition{
-				Type:   gwv1.GatewayConditionResolvedRefs,
-				Status: metav1.ConditionFalse,
-				Reason: gwv1.GatewayReasonInvalidClientCertificateRef,
-			})
-
-			status := rm.BuildGWStatus(*gw, nil)
-
-			Expect(status).NotTo(BeNil())
-			Expect(status.Conditions).To(HaveLen(3))
-			resolvedRefs := meta.FindStatusCondition(status.Conditions, string(gwv1.GatewayConditionResolvedRefs))
-			Expect(resolvedRefs).NotTo(BeNil())
-			Expect(resolvedRefs.Status).To(Equal(metav1.ConditionFalse))
-			Expect(resolvedRefs.Reason).To(Equal(string(gwv1.GatewayReasonInvalidClientCertificateRef)))
-		})
-
-		It("should not modify LastTransitionTime for existing conditions that have not changed", func() {
-			gw := gw()
-			rm := reports.NewReportMap()
-
-			reporter := reports.NewReporter(&rm)
-			// initialize GatewayReporter to mimic translation loop (i.e. report gets initialized for all GWs)
-			reporter.Gateway(gw)
-
-			status := rm.BuildGWStatus(*gw, nil)
-
-			Expect(status).NotTo(BeNil())
-			Expect(status.Conditions).To(HaveLen(3))
-			Expect(status.Listeners).To(HaveLen(1))
-			Expect(status.Listeners[0].Conditions).To(HaveLen(4))
-
-			acceptedCond := meta.FindStatusCondition(status.Listeners[0].Conditions, string(gwv1.ListenerConditionAccepted))
-			oldTransitionTime := acceptedCond.LastTransitionTime
-
-			gw.Status = *status
-			status = rm.BuildGWStatus(*gw, nil)
-
-			Expect(status).NotTo(BeNil())
-			Expect(status.Conditions).To(HaveLen(3))
-			Expect(status.Listeners).To(HaveLen(1))
-			Expect(status.Listeners[0].Conditions).To(HaveLen(4))
-
-			acceptedCond = meta.FindStatusCondition(status.Listeners[0].Conditions, string(gwv1.ListenerConditionAccepted))
-			newTransitionTime := acceptedCond.LastTransitionTime
-			Expect(newTransitionTime).To(Equal(oldTransitionTime))
-		})
-
-		// TODO(Law): add multiple gws/listener tests
-		// TODO(Law): add test confirming transitionTime change when status change
-	})
-
-	Describe("building route status", func() {
-		DescribeTable("should build all positive route conditions with an empty report",
-			func(obj client.Object) {
-				rm := reports.NewReportMap()
-
-				reporter := reports.NewReporter(&rm)
-				fakeTranslate(reporter, obj)
-				status := rm.BuildRouteStatus(obj, wellknown.DefaultGatewayControllerName)
-
-				Expect(status).NotTo(BeNil())
-				Expect(status.Parents).To(HaveLen(1))
-				Expect(status.Parents[0].Conditions).To(HaveLen(3))
-			},
-			Entry("regular httproute", httpRoute()),
-			Entry("regular tcproute", tcpRoute()),
-			Entry("regular promoted tlsroute", tlsRouteV1()),
-			Entry("regular tlsroute", tlsRoute()),
-			Entry("regular grpcroute", grpcRoute()),
-			Entry("delegatee route", delegateeRoute()),
-		)
-
-		DescribeTable("should preserve conditions set externally",
-			func(obj client.Object) {
-				rm := reports.NewReportMap()
-
-				reporter := reports.NewReporter(&rm)
-				fakeTranslate(reporter, obj)
-				status := rm.BuildRouteStatus(obj, wellknown.DefaultGatewayControllerName)
-
-				Expect(status).NotTo(BeNil())
-				Expect(status.Parents).To(HaveLen(1))
-				Expect(status.Parents[0].Conditions).To(HaveLen(4)) // 3 from the report, 1 from the original status
-			},
-			Entry("regular httproute", httpRoute(
-				metav1.Condition{
-					Type: fake_condition,
-				},
-			)),
-			Entry("regular tcproute", tcpRoute(
-				metav1.Condition{
-					Type: fake_condition,
-				},
-			)),
-			Entry("regular promoted tlsroute", tlsRouteV1(
-				metav1.Condition{
-					Type: fake_condition,
-				},
-			)),
-			Entry("regular tlsroute", tlsRoute(
-				metav1.Condition{
-					Type: fake_condition,
-				},
-			)),
-			Entry("regular grpcroute", grpcRoute(
-				metav1.Condition{
-					Type: fake_condition,
-				},
-			)),
-			Entry("delegatee route", delegateeRoute(
-				metav1.Condition{
-					Type: fake_condition,
-				},
-			)),
-		)
-
-		DescribeTable("should not report for parentRefs that belong to other controllers",
-			func(obj client.Object) {
 				rm := reports.NewReportMap()
 
 				reporter := reports.NewReporter(&rm)
@@ -384,51 +446,35 @@ var _ = Describe("Reporting Infrastructure", func() {
 
 				status := rm.BuildRouteStatus(route, wellknown.DefaultGatewayControllerName)
 
-				Expect(status).NotTo(BeNil())
+				g.Expect(status).NotTo(BeNil())
 				// Only the parentRef we translated. The other controller's parent is not
 				// dropped from the object: statussync.MergeRouteParentStatuses re-adds it
 				// from its own read of the live status at write time, which is the only
 				// place that read is authoritative.
-				Expect(status.Parents).To(HaveLen(1), "the builder publishes only the parents we own")
-				Expect(status.Parents[0].ControllerName).To(Equal(gwv1.GatewayController(wellknown.DefaultGatewayControllerName)))
+				g.Expect(status.Parents).To(HaveLen(1), "the builder publishes only the parents we own")
+				g.Expect(status.Parents[0].ControllerName).To(Equal(gwv1.GatewayController(wellknown.DefaultGatewayControllerName)))
 				// 3 default positive conditions for the single parentRef we "translated"
-				Expect(status.Parents[0].Conditions).To(HaveLen(3))
-			},
-			Entry("httproute", &gwv1.HTTPRoute{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "route",
-					Namespace: "default",
-				},
-				Spec: gwv1.HTTPRouteSpec{
-					CommonRouteSpec: gwv1.CommonRouteSpec{
-						ParentRefs: []gwv1.ParentReference{
-							*parentRef(),
-							*otherParentRef(),
-						},
-					},
-				},
-				Status: gwv1.HTTPRouteStatus{
-					RouteStatus: gwv1.RouteStatus{
-						Parents: []gwv1.RouteParentStatus{
-							{
-								ControllerName: "other.io/controller",
-								ParentRef:      *otherParentRef(),
-								Conditions: []metav1.Condition{
-									{
-										Type:   string(gwv1.RouteConditionAccepted),
-										Status: metav1.ConditionTrue,
-										Reason: string(gwv1.RouteConditionAccepted),
-									},
-								},
-							},
-						},
-					},
-				},
-			}),
-		)
+				g.Expect(status.Parents[0].Conditions).To(HaveLen(3))
+			})
+		}
+	})
 
-		DescribeTable("should correctly set negative route conditions from report and not add extra conditions",
-			func(obj client.Object, parentRef *gwv1.ParentReference) {
+	t.Run("should correctly set negative route conditions from report and not add extra conditions", func(t *testing.T) {
+		for _, tc := range []struct {
+			name      string
+			obj       client.Object
+			parentRef *gwv1.ParentReference
+		}{
+			{"regular httproute", httpRoute(), parentRef()},
+			{"regular tcproute", tcpRoute(), parentRef()},
+			{"regular tlsroute", tlsRoute(), parentRef()},
+			{"regular grpcroute", grpcRoute(), parentRef()},
+			{"delegatee route", delegateeRoute(), parentRouteRef()},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				g := NewWithT(t)
+				obj, parentRef := tc.obj, tc.parentRef
+
 				rm := reports.NewReportMap()
 				r := reports.NewReporter(&rm)
 				r.Route(obj).ParentRef(parentRef).SetCondition(reporter.RouteCondition{
@@ -439,22 +485,32 @@ var _ = Describe("Reporting Infrastructure", func() {
 
 				status := rm.BuildRouteStatus(obj, wellknown.DefaultGatewayControllerName)
 
-				Expect(status).NotTo(BeNil())
-				Expect(status.Parents).To(HaveLen(1))
-				Expect(status.Parents[0].Conditions).To(HaveLen(3))
+				g.Expect(status).NotTo(BeNil())
+				g.Expect(status.Parents).To(HaveLen(1))
+				g.Expect(status.Parents[0].Conditions).To(HaveLen(3))
 
 				resolvedRefs := meta.FindStatusCondition(status.Parents[0].Conditions, string(gwv1.RouteConditionResolvedRefs))
-				Expect(resolvedRefs.Status).To(Equal(metav1.ConditionFalse))
-			},
-			Entry("regular httproute", httpRoute(), parentRef()),
-			Entry("regular tcproute", tcpRoute(), parentRef()),
-			Entry("regular tlsroute", tlsRoute(), parentRef()),
-			Entry("regular grpcroute", grpcRoute(), parentRef()),
-			Entry("delegatee route", delegateeRoute(), parentRouteRef()),
-		)
+				g.Expect(resolvedRefs.Status).To(Equal(metav1.ConditionFalse))
+			})
+		}
+	})
 
-		DescribeTable("should filter out multiple negative route conditions of the same type from report",
-			func(obj client.Object, parentRef *gwv1.ParentReference) {
+	t.Run("should filter out multiple negative route conditions of the same type from report", func(t *testing.T) {
+		for _, tc := range []struct {
+			name      string
+			obj       client.Object
+			parentRef *gwv1.ParentReference
+		}{
+			{"regular httproute", httpRoute(), parentRef()},
+			{"regular tcproute", tcpRoute(), parentRef()},
+			{"regular tlsroute", tlsRoute(), parentRef()},
+			{"regular grpcroute", grpcRoute(), parentRef()},
+			{"delegatee route", delegateeRoute(), parentRouteRef()},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				g := NewWithT(t)
+				obj, parentRef := tc.obj, tc.parentRef
+
 				rm := reports.NewReportMap()
 				r := reports.NewReporter(&rm)
 				r.Route(obj).ParentRef(parentRef).SetCondition(reporter.RouteCondition{
@@ -470,31 +526,41 @@ var _ = Describe("Reporting Infrastructure", func() {
 
 				status := rm.BuildRouteStatus(obj, wellknown.DefaultGatewayControllerName)
 
-				Expect(status).NotTo(BeNil())
-				Expect(status.Parents).To(HaveLen(1))
-				Expect(status.Parents[0].Conditions).To(HaveLen(3))
+				g.Expect(status).NotTo(BeNil())
+				g.Expect(status.Parents).To(HaveLen(1))
+				g.Expect(status.Parents[0].Conditions).To(HaveLen(3))
 
 				resolvedRefs := meta.FindStatusCondition(status.Parents[0].Conditions, string(gwv1.RouteConditionResolvedRefs))
-				Expect(resolvedRefs.Status).To(Equal(metav1.ConditionFalse))
-			},
-			Entry("regular httproute", httpRoute(), parentRef()),
-			Entry("regular tcproute", tcpRoute(), parentRef()),
-			Entry("regular tlsroute", tlsRoute(), parentRef()),
-			Entry("regular grpcroute", grpcRoute(), parentRef()),
-			Entry("delegatee route", delegateeRoute(), parentRouteRef()),
-		)
+				g.Expect(resolvedRefs.Status).To(Equal(metav1.ConditionFalse))
+			})
+		}
+	})
 
-		DescribeTable("should not modify LastTransitionTime for existing conditions that have not changed",
-			func(obj client.Object) {
+	t.Run("should not modify LastTransitionTime for existing conditions that have not changed", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			obj  client.Object
+		}{
+			{"regular httproute", httpRoute()},
+			{"regular tcproute", tcpRoute()},
+			{"regular promoted tlsroute", tlsRouteV1()},
+			{"regular tlsroute", tlsRoute()},
+			{"regular grpcroute", grpcRoute()},
+			{"delegatee route", delegateeRoute()},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				g := NewWithT(t)
+				obj := tc.obj
+
 				rm := reports.NewReportMap()
 
 				reporter := reports.NewReporter(&rm)
 				fakeTranslate(reporter, obj)
 				status := rm.BuildRouteStatus(obj, wellknown.DefaultGatewayControllerName)
 
-				Expect(status).NotTo(BeNil())
-				Expect(status.Parents).To(HaveLen(1))
-				Expect(status.Parents[0].Conditions).To(HaveLen(3))
+				g.Expect(status).NotTo(BeNil())
+				g.Expect(status.Parents).To(HaveLen(1))
+				g.Expect(status.Parents[0].Conditions).To(HaveLen(3))
 
 				resolvedRefs := meta.FindStatusCondition(status.Parents[0].Conditions, string(gwv1.RouteConditionResolvedRefs))
 				oldTransitionTime := resolvedRefs.LastTransitionTime
@@ -512,29 +578,37 @@ var _ = Describe("Reporting Infrastructure", func() {
 				case *gwv1.GRPCRoute:
 					route.Status.RouteStatus = *status
 				default:
-					Fail(fmt.Sprintf("unsupported route type: %T", obj))
+					t.Fatalf("unsupported route type: %T", obj)
 				}
 
 				status = rm.BuildRouteStatus(obj, wellknown.DefaultGatewayControllerName)
 
-				Expect(status).NotTo(BeNil())
-				Expect(status.Parents).To(HaveLen(1))
-				Expect(status.Parents[0].Conditions).To(HaveLen(3))
+				g.Expect(status).NotTo(BeNil())
+				g.Expect(status.Parents).To(HaveLen(1))
+				g.Expect(status.Parents[0].Conditions).To(HaveLen(3))
 
 				resolvedRefs = meta.FindStatusCondition(status.Parents[0].Conditions, string(gwv1.RouteConditionResolvedRefs))
 				newTransitionTime := resolvedRefs.LastTransitionTime
-				Expect(newTransitionTime).To(Equal(oldTransitionTime))
-			},
-			Entry("regular httproute", httpRoute()),
-			Entry("regular tcproute", tcpRoute()),
-			Entry("regular promoted tlsroute", tlsRouteV1()),
-			Entry("regular tlsroute", tlsRoute()),
-			Entry("regular grpcroute", grpcRoute()),
-			Entry("delegatee route", delegateeRoute()),
-		)
+				g.Expect(newTransitionTime).To(Equal(oldTransitionTime))
+			})
+		}
+	})
 
-		DescribeTable("should correctly handle multiple ParentRefs on a route",
-			func(obj client.Object) {
+	t.Run("should correctly handle multiple ParentRefs on a route", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			obj  client.Object
+		}{
+			{"regular HTTPRoute", httpRoute()},
+			{"regular TCPRoute", tcpRoute()},
+			{"regular promoted tlsroute", tlsRouteV1()},
+			{"regular tlsroute", tlsRoute()},
+			{"regular grpcroute", grpcRoute()},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				g := NewWithT(t)
+				obj := tc.obj
+
 				// Add an additional ParentRef to test multiple parent references handling
 				switch route := obj.(type) {
 				case *gwv1.HTTPRoute:
@@ -558,7 +632,7 @@ var _ = Describe("Reporting Infrastructure", func() {
 						Name: "additional-gateway",
 					})
 				default:
-					Fail(fmt.Sprintf("unsupported route type: %T", obj))
+					t.Fatalf("unsupported route type: %T", obj)
 				}
 
 				rm := reports.NewReportMap()
@@ -568,23 +642,60 @@ var _ = Describe("Reporting Infrastructure", func() {
 
 				status := rm.BuildRouteStatus(obj, wellknown.DefaultGatewayControllerName)
 
-				Expect(status).NotTo(BeNil())
-				Expect(status.Parents).To(HaveLen(2))
+				g.Expect(status).NotTo(BeNil())
+				g.Expect(status.Parents).To(HaveLen(2))
 
 				// Check that each parent has the correct number of conditions
 				for _, parent := range status.Parents {
-					Expect(parent.Conditions).To(HaveLen(3))
+					g.Expect(parent.Conditions).To(HaveLen(3))
 				}
-			},
-			Entry("regular HTTPRoute", httpRoute()),
-			Entry("regular TCPRoute", tcpRoute()),
-			Entry("regular promoted tlsroute", tlsRouteV1()),
-			Entry("regular tlsroute", tlsRoute()),
-			Entry("regular grpcroute", grpcRoute()),
-		)
+			})
+		}
+	})
 
-		DescribeTable("should correctly associate multiple routes with shared and separate listeners",
-			func(route1, route2 client.Object, listener1, listener2 gwv1.Listener) {
+	t.Run("should correctly associate multiple routes with shared and separate listeners", func(t *testing.T) {
+		for _, tc := range []struct {
+			name      string
+			route1    client.Object
+			route2    client.Object
+			listener1 gwv1.Listener
+			listener2 gwv1.Listener
+		}{
+			{
+				"HTTPRoutes with shared and separate listeners",
+				httpRoute(), httpRoute(),
+				gwv1.Listener{Name: "foo-http", Protocol: gwv1.HTTPProtocolType},
+				gwv1.Listener{Name: "bar-http", Protocol: gwv1.HTTPProtocolType},
+			},
+			{
+				"TCPRoutes with shared and separate listeners",
+				tcpRoute(), tcpRoute(),
+				gwv1.Listener{Name: "foo-tcp", Protocol: gwv1.TCPProtocolType},
+				gwv1.Listener{Name: "bar-tcp", Protocol: gwv1.TCPProtocolType},
+			},
+			{
+				"promoted TLSRoutes with shared and separate listeners",
+				tlsRouteV1(), tlsRouteV1(),
+				gwv1.Listener{Name: "foo-tls", Protocol: gwv1.TLSProtocolType},
+				gwv1.Listener{Name: "bar-tls", Protocol: gwv1.TLSProtocolType},
+			},
+			{
+				"TLSRoutes with shared and separate listeners",
+				tlsRoute(), tlsRoute(),
+				gwv1.Listener{Name: "foo-tls", Protocol: gwv1.TLSProtocolType},
+				gwv1.Listener{Name: "bar-tls", Protocol: gwv1.TLSProtocolType},
+			},
+			{
+				"GRPCRoutes with shared and separate listeners",
+				grpcRoute(), grpcRoute(),
+				gwv1.Listener{Name: "foo-grpc", Protocol: gwv1.HTTPProtocolType},
+				gwv1.Listener{Name: "bar-grpc", Protocol: gwv1.HTTPProtocolType},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				g := NewWithT(t)
+				route1, route2, listener1, listener2 := tc.route1, tc.route2, tc.listener1, tc.listener2
+
 				gw := gw()
 				gw.Spec.Listeners = []gwv1.Listener{listener1, listener2}
 
@@ -625,260 +736,264 @@ var _ = Describe("Reporting Infrastructure", func() {
 				status1 := rm.BuildRouteStatus(route1, wellknown.DefaultGatewayControllerName)
 				status2 := rm.BuildRouteStatus(route2, wellknown.DefaultGatewayControllerName)
 
-				Expect(status1).NotTo(BeNil())
-				Expect(status1.Parents[0].Conditions).To(HaveLen(3))
+				g.Expect(status1).NotTo(BeNil())
+				g.Expect(status1.Parents[0].Conditions).To(HaveLen(3))
 
-				Expect(status2).NotTo(BeNil())
-				Expect(status2.Parents[0].Conditions).To(HaveLen(3))
-			},
-			Entry("HTTPRoutes with shared and separate listeners",
-				httpRoute(), httpRoute(),
-				gwv1.Listener{Name: "foo-http", Protocol: gwv1.HTTPProtocolType},
-				gwv1.Listener{Name: "bar-http", Protocol: gwv1.HTTPProtocolType},
-			),
-			Entry("TCPRoutes with shared and separate listeners",
-				tcpRoute(), tcpRoute(),
-				gwv1.Listener{Name: "foo-tcp", Protocol: gwv1.TCPProtocolType},
-				gwv1.Listener{Name: "bar-tcp", Protocol: gwv1.TCPProtocolType},
-			),
-			Entry("promoted TLSRoutes with shared and separate listeners",
-				tlsRouteV1(), tlsRouteV1(),
-				gwv1.Listener{Name: "foo-tls", Protocol: gwv1.TLSProtocolType},
-				gwv1.Listener{Name: "bar-tls", Protocol: gwv1.TLSProtocolType},
-			),
-			Entry("TLSRoutes with shared and separate listeners",
-				tlsRoute(), tlsRoute(),
-				gwv1.Listener{Name: "foo-tls", Protocol: gwv1.TLSProtocolType},
-				gwv1.Listener{Name: "bar-tls", Protocol: gwv1.TLSProtocolType},
-			),
-			Entry("GRPCRoutes with shared and separate listeners",
-				grpcRoute(), grpcRoute(),
-				gwv1.Listener{Name: "foo-grpc", Protocol: gwv1.HTTPProtocolType},
-				gwv1.Listener{Name: "bar-grpc", Protocol: gwv1.HTTPProtocolType},
-			),
-		)
+				g.Expect(status2).NotTo(BeNil())
+				g.Expect(status2.Parents[0].Conditions).To(HaveLen(3))
+			})
+		}
+	})
+}
+
+func TestHandleRoutesWithMissingParentReferences(t *testing.T) {
+	t.Run("should handle routes with missing parent references gracefully", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			route client.Object
+		}{
+			{"HTTPRoute with missing parent reference", httpRoute()},
+			{"TCPRoute with missing parent reference", tcpRoute()},
+			{"promoted TLSRoute with missing parent reference", tlsRouteV1()},
+			{"TLSRoute with missing parent reference", tlsRoute()},
+			{"GRPCRoute with missing parent reference", grpcRoute()},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				g := NewWithT(t)
+				route := tc.route
+
+				// Remove ParentRefs from the route.
+				switch r := route.(type) {
+				case *gwv1.HTTPRoute:
+					r.Spec.ParentRefs = nil
+				case *gwv1a2.TCPRoute:
+					r.Spec.ParentRefs = nil
+				case *gwv1.TLSRoute:
+					r.Spec.ParentRefs = nil
+				case *gwv1a2.TLSRoute:
+					r.Spec.ParentRefs = nil
+				case *gwv1.GRPCRoute:
+					r.Spec.ParentRefs = nil
+				}
+
+				rm := reports.NewReportMap()
+				reporter := reports.NewReporter(&rm)
+
+				fakeTranslate(reporter, route)
+				status := rm.BuildRouteStatus(route, wellknown.DefaultGatewayControllerName)
+
+				g.Expect(status).NotTo(BeNil())
+				g.Expect(status.Parents).To(BeEmpty())
+			})
+		}
+	})
+}
+
+func TestClearStaleStatusOnEmptyRouteReportEntry(t *testing.T) {
+	t.Run("should clear any stale status on empty route report entry", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			route client.Object
+		}{
+			{"HTTPRoute with stale status", httpRoute(
+				metav1.Condition{Type: fake_condition},
+			)},
+			{"TCPRoute with stale status", tcpRoute(
+				metav1.Condition{Type: fake_condition},
+			)},
+			{"promoted TLSRoute with stale status", tlsRouteV1(
+				metav1.Condition{Type: fake_condition},
+			)},
+			{"TLSRoute with stale status", tlsRoute(
+				metav1.Condition{Type: fake_condition},
+			)},
+			{"GRPCRoute with stale status", grpcRoute(
+				metav1.Condition{Type: fake_condition},
+			)},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				g := NewWithT(t)
+				route := tc.route
+
+				rm := reports.NewReportMap()
+				reporter := reports.NewReporter(&rm)
+
+				// create empty route entry in report map
+				reporter.Route(route)
+
+				status := rm.BuildRouteStatus(route, wellknown.DefaultGatewayControllerName)
+
+				g.Expect(status).NotTo(BeNil())
+				g.Expect(status.Parents).To(BeEmpty())
+			})
+		}
+	})
+}
+
+func TestBuildingListenerSetStatus(t *testing.T) {
+	t.Run("should build all positive conditions with an empty report", func(t *testing.T) {
+		g := NewWithT(t)
+		ls := ls()
+		rm := reports.NewReportMap()
+
+		reporter := reports.NewReporter(&rm)
+		// initialize ListenerSetReporter to mimic translation loop (i.e. report gets initialized for all GWs)
+		reporter.ListenerSet(ls)
+
+		status := rm.BuildListenerSetStatus(*ls)
+
+		g.Expect(status).NotTo(BeNil())
+		g.Expect(status.Conditions).To(HaveLen(2))
+		g.Expect(status.Listeners).To(HaveLen(1))
+		g.Expect(status.Listeners[0].Conditions).To(HaveLen(4))
 	})
 
-	DescribeTable("should handle routes with missing parent references gracefully",
-		func(route client.Object) {
-			// Remove ParentRefs from the route.
-			switch r := route.(type) {
-			case *gwv1.HTTPRoute:
-				r.Spec.ParentRefs = nil
-			case *gwv1a2.TCPRoute:
-				r.Spec.ParentRefs = nil
-			case *gwv1.TLSRoute:
-				r.Spec.ParentRefs = nil
-			case *gwv1a2.TLSRoute:
-				r.Spec.ParentRefs = nil
-			case *gwv1.GRPCRoute:
-				r.Spec.ParentRefs = nil
-			}
-
-			rm := reports.NewReportMap()
-			reporter := reports.NewReporter(&rm)
-
-			fakeTranslate(reporter, route)
-			status := rm.BuildRouteStatus(route, wellknown.DefaultGatewayControllerName)
-
-			Expect(status).NotTo(BeNil())
-			Expect(status.Parents).To(BeEmpty())
-		},
-		Entry("HTTPRoute with missing parent reference", httpRoute()),
-		Entry("TCPRoute with missing parent reference", tcpRoute()),
-		Entry("promoted TLSRoute with missing parent reference", tlsRouteV1()),
-		Entry("TLSRoute with missing parent reference", tlsRoute()),
-		Entry("GRPCRoute with missing parent reference", grpcRoute()),
-	)
-
-	DescribeTable("should clear any stale status on empty route report entry",
-		func(route client.Object) {
-			rm := reports.NewReportMap()
-			reporter := reports.NewReporter(&rm)
-
-			// create empty route entry in report map
-			reporter.Route(route)
-
-			status := rm.BuildRouteStatus(route, wellknown.DefaultGatewayControllerName)
-
-			Expect(status).NotTo(BeNil())
-			Expect(status.Parents).To(BeEmpty())
-		},
-		Entry("HTTPRoute with stale status", httpRoute(
-			metav1.Condition{Type: fake_condition},
-		)),
-		Entry("TCPRoute with stale status", tcpRoute(
-			metav1.Condition{Type: fake_condition},
-		)),
-		Entry("promoted TLSRoute with stale status", tlsRouteV1(
-			metav1.Condition{Type: fake_condition},
-		)),
-		Entry("TLSRoute with stale status", tlsRoute(
-			metav1.Condition{Type: fake_condition},
-		)),
-		Entry("GRPCRoute with stale status", grpcRoute(
-			metav1.Condition{Type: fake_condition},
-		)),
-	)
-
-	Describe("building listener set status", func() {
-		It("should build all positive conditions with an empty report", func() {
-			ls := ls()
-			rm := reports.NewReportMap()
-
-			reporter := reports.NewReporter(&rm)
-			// initialize ListenerSetReporter to mimic translation loop (i.e. report gets initialized for all GWs)
-			reporter.ListenerSet(ls)
-
-			status := rm.BuildListenerSetStatus(*ls)
-
-			Expect(status).NotTo(BeNil())
-			Expect(status.Conditions).To(HaveLen(2))
-			Expect(status.Listeners).To(HaveLen(1))
-			Expect(status.Listeners[0].Conditions).To(HaveLen(4))
+	t.Run("should preserve conditions set externally", func(t *testing.T) {
+		g := NewWithT(t)
+		ls := ls()
+		meta.SetStatusCondition(&ls.Status.Conditions, metav1.Condition{
+			Type:   "gateway.kgateway.dev/SomeCondition",
+			Status: metav1.ConditionFalse,
 		})
+		rm := reports.NewReportMap()
 
-		It("should preserve conditions set externally", func() {
-			ls := ls()
-			meta.SetStatusCondition(&ls.Status.Conditions, metav1.Condition{
-				Type:   "gateway.kgateway.dev/SomeCondition",
-				Status: metav1.ConditionFalse,
-			})
-			rm := reports.NewReportMap()
+		reporter := reports.NewReporter(&rm)
+		// initialize ListenerSetReporter to mimic translation loop (i.e. report gets initialized for all GWs)
+		reporter.ListenerSet(ls)
 
-			reporter := reports.NewReporter(&rm)
-			// initialize ListenerSetReporter to mimic translation loop (i.e. report gets initialized for all GWs)
-			reporter.ListenerSet(ls)
+		status := rm.BuildListenerSetStatus(*ls)
 
-			status := rm.BuildListenerSetStatus(*ls)
-
-			Expect(status).NotTo(BeNil())
-			Expect(status.Conditions).To(HaveLen(3)) // 2 from the report, 1 from the original status
-			Expect(status.Listeners).To(HaveLen(1))
-			Expect(status.Listeners[0].Conditions).To(HaveLen(4))
-		})
-
-		It("should preserve listener conditions set externally", func() {
-			ls := ls()
-			foreign := metav1.Condition{
-				Type:   "gateway.kgateway.dev/SomeCondition",
-				Status: metav1.ConditionFalse,
-				Reason: "Seeded",
-			}
-			ls.Status.Listeners = []gwv1.ListenerEntryStatus{{
-				Name:       "http",
-				Conditions: []metav1.Condition{foreign},
-			}}
-			rm := reports.NewReportMap()
-
-			reporter := reports.NewReporter(&rm)
-			// initialize ListenerSetReporter to mimic translation loop
-			reporter.ListenerSet(ls)
-
-			status := rm.BuildListenerSetStatus(*ls)
-
-			Expect(status).NotTo(BeNil())
-			Expect(status.Listeners).To(HaveLen(1))
-			Expect(status.Listeners[0].Conditions).To(HaveLen(5), "4 from the report, 1 from the original status")
-			Expect(meta.FindStatusCondition(status.Listeners[0].Conditions, foreign.Type)).To(HaveValue(Equal(foreign)))
-		})
-
-		It("should correctly set negative gateway conditions from report and not add extra conditions", func() {
-			ls := ls()
-			rm := reports.NewReportMap()
-			r := reports.NewReporter(&rm)
-			r.ListenerSet(ls).SetCondition(reporter.GatewayCondition{
-				Type:   gwv1.GatewayConditionProgrammed,
-				Status: metav1.ConditionFalse,
-				Reason: gwv1.GatewayReasonAddressNotUsable,
-			})
-			status := rm.BuildListenerSetStatus(*ls)
-
-			Expect(status).NotTo(BeNil())
-			Expect(status.Conditions).To(HaveLen(2))
-			Expect(status.Listeners).To(HaveLen(1))
-			Expect(status.Listeners[0].Conditions).To(HaveLen(4))
-
-			programmed := meta.FindStatusCondition(status.Conditions, string(gwv1.GatewayConditionProgrammed))
-			Expect(programmed.Status).To(Equal(metav1.ConditionFalse))
-		})
-
-		It("should correctly set negative listener conditions from report and not add extra conditions", func() {
-			ls := ls()
-			rm := reports.NewReportMap()
-			r := reports.NewReporter(&rm)
-			r.ListenerSet(ls).Listener(listener()).SetCondition(reporter.ListenerCondition{
-				Type:   gwv1.ListenerConditionResolvedRefs,
-				Status: metav1.ConditionFalse,
-				Reason: gwv1.ListenerReasonInvalidRouteKinds,
-			})
-			status := rm.BuildListenerSetStatus(*ls)
-
-			Expect(status).NotTo(BeNil())
-			Expect(status.Conditions).To(HaveLen(2))
-			Expect(status.Listeners).To(HaveLen(1))
-			Expect(status.Listeners[0].Conditions).To(HaveLen(4))
-
-			resolvedRefs := meta.FindStatusCondition(status.Listeners[0].Conditions, string(gwv1.ListenerConditionResolvedRefs))
-			Expect(resolvedRefs.Status).To(Equal(metav1.ConditionFalse))
-		})
-
-		It("should not modify LastTransitionTime for existing conditions that have not changed", func() {
-			ls := ls()
-			rm := reports.NewReportMap()
-
-			reporter := reports.NewReporter(&rm)
-			// initialize ListenerSetReporter to mimic translation loop (i.e. report gets initialized for all GWs)
-			reporter.ListenerSet(ls)
-
-			status := rm.BuildListenerSetStatus(*ls)
-
-			Expect(status).NotTo(BeNil())
-			Expect(status.Conditions).To(HaveLen(2))
-			Expect(status.Listeners).To(HaveLen(1))
-			Expect(status.Listeners[0].Conditions).To(HaveLen(4))
-
-			acceptedCond := meta.FindStatusCondition(status.Listeners[0].Conditions, string(gwv1.ListenerConditionAccepted))
-			oldTransitionTime := acceptedCond.LastTransitionTime
-
-			ls.Status = *status
-			status = rm.BuildListenerSetStatus(*ls)
-
-			Expect(status).NotTo(BeNil())
-			Expect(status.Conditions).To(HaveLen(2))
-			Expect(status.Listeners).To(HaveLen(1))
-			Expect(status.Listeners[0].Conditions).To(HaveLen(4))
-
-			acceptedCond = meta.FindStatusCondition(status.Listeners[0].Conditions, string(gwv1.ListenerConditionAccepted))
-			newTransitionTime := acceptedCond.LastTransitionTime
-			Expect(newTransitionTime).To(Equal(oldTransitionTime))
-		})
-
-		It("should not add status for listeners on a rejected listener set", func() {
-			ls := ls()
-			rm := reports.NewReportMap()
-
-			r := reports.NewReporter(&rm)
-			// initialize ListenerSetReporter to mimic translation loop (i.e. report gets initialized for all GWs)
-			r.ListenerSet(ls).SetCondition(reporter.GatewayCondition{
-				Type:   gwv1.GatewayConditionAccepted,
-				Status: metav1.ConditionFalse,
-				Reason: gwv1.GatewayConditionReason(gwv1.ListenerSetReasonNotAllowed),
-			})
-			r.ListenerSet(ls).SetCondition(reporter.GatewayCondition{
-				Type:   gwv1.GatewayConditionProgrammed,
-				Status: metav1.ConditionFalse,
-				Reason: gwv1.GatewayConditionReason(gwv1.ListenerSetReasonNotAllowed),
-			})
-
-			status := rm.BuildListenerSetStatus(*ls)
-
-			Expect(status).NotTo(BeNil())
-			Expect(status.Conditions).To(HaveLen(2))
-			Expect(status.Listeners).To(BeEmpty())
-		})
+		g.Expect(status).NotTo(BeNil())
+		g.Expect(status.Conditions).To(HaveLen(3)) // 2 from the report, 1 from the original status
+		g.Expect(status.Listeners).To(HaveLen(1))
+		g.Expect(status.Listeners[0].Conditions).To(HaveLen(4))
 	})
-})
+
+	t.Run("should preserve listener conditions set externally", func(t *testing.T) {
+		g := NewWithT(t)
+		ls := ls()
+		foreign := metav1.Condition{
+			Type:   "gateway.kgateway.dev/SomeCondition",
+			Status: metav1.ConditionFalse,
+			Reason: "Seeded",
+		}
+		ls.Status.Listeners = []gwv1.ListenerEntryStatus{{
+			Name:       "http",
+			Conditions: []metav1.Condition{foreign},
+		}}
+		rm := reports.NewReportMap()
+
+		reporter := reports.NewReporter(&rm)
+		// initialize ListenerSetReporter to mimic translation loop
+		reporter.ListenerSet(ls)
+
+		status := rm.BuildListenerSetStatus(*ls)
+
+		g.Expect(status).NotTo(BeNil())
+		g.Expect(status.Listeners).To(HaveLen(1))
+		g.Expect(status.Listeners[0].Conditions).To(HaveLen(5), "4 from the report, 1 from the original status")
+		g.Expect(meta.FindStatusCondition(status.Listeners[0].Conditions, foreign.Type)).To(HaveValue(Equal(foreign)))
+	})
+
+	t.Run("should correctly set negative gateway conditions from report and not add extra conditions", func(t *testing.T) {
+		g := NewWithT(t)
+		ls := ls()
+		rm := reports.NewReportMap()
+		r := reports.NewReporter(&rm)
+		r.ListenerSet(ls).SetCondition(reporter.GatewayCondition{
+			Type:   gwv1.GatewayConditionProgrammed,
+			Status: metav1.ConditionFalse,
+			Reason: gwv1.GatewayReasonAddressNotUsable,
+		})
+		status := rm.BuildListenerSetStatus(*ls)
+
+		g.Expect(status).NotTo(BeNil())
+		g.Expect(status.Conditions).To(HaveLen(2))
+		g.Expect(status.Listeners).To(HaveLen(1))
+		g.Expect(status.Listeners[0].Conditions).To(HaveLen(4))
+
+		programmed := meta.FindStatusCondition(status.Conditions, string(gwv1.GatewayConditionProgrammed))
+		g.Expect(programmed.Status).To(Equal(metav1.ConditionFalse))
+	})
+
+	t.Run("should correctly set negative listener conditions from report and not add extra conditions", func(t *testing.T) {
+		g := NewWithT(t)
+		ls := ls()
+		rm := reports.NewReportMap()
+		r := reports.NewReporter(&rm)
+		r.ListenerSet(ls).Listener(listener()).SetCondition(reporter.ListenerCondition{
+			Type:   gwv1.ListenerConditionResolvedRefs,
+			Status: metav1.ConditionFalse,
+			Reason: gwv1.ListenerReasonInvalidRouteKinds,
+		})
+		status := rm.BuildListenerSetStatus(*ls)
+
+		g.Expect(status).NotTo(BeNil())
+		g.Expect(status.Conditions).To(HaveLen(2))
+		g.Expect(status.Listeners).To(HaveLen(1))
+		g.Expect(status.Listeners[0].Conditions).To(HaveLen(4))
+
+		resolvedRefs := meta.FindStatusCondition(status.Listeners[0].Conditions, string(gwv1.ListenerConditionResolvedRefs))
+		g.Expect(resolvedRefs.Status).To(Equal(metav1.ConditionFalse))
+	})
+
+	t.Run("should not modify LastTransitionTime for existing conditions that have not changed", func(t *testing.T) {
+		g := NewWithT(t)
+		ls := ls()
+		rm := reports.NewReportMap()
+
+		reporter := reports.NewReporter(&rm)
+		// initialize ListenerSetReporter to mimic translation loop (i.e. report gets initialized for all GWs)
+		reporter.ListenerSet(ls)
+
+		status := rm.BuildListenerSetStatus(*ls)
+
+		g.Expect(status).NotTo(BeNil())
+		g.Expect(status.Conditions).To(HaveLen(2))
+		g.Expect(status.Listeners).To(HaveLen(1))
+		g.Expect(status.Listeners[0].Conditions).To(HaveLen(4))
+
+		acceptedCond := meta.FindStatusCondition(status.Listeners[0].Conditions, string(gwv1.ListenerConditionAccepted))
+		oldTransitionTime := acceptedCond.LastTransitionTime
+
+		ls.Status = *status
+		status = rm.BuildListenerSetStatus(*ls)
+
+		g.Expect(status).NotTo(BeNil())
+		g.Expect(status.Conditions).To(HaveLen(2))
+		g.Expect(status.Listeners).To(HaveLen(1))
+		g.Expect(status.Listeners[0].Conditions).To(HaveLen(4))
+
+		acceptedCond = meta.FindStatusCondition(status.Listeners[0].Conditions, string(gwv1.ListenerConditionAccepted))
+		newTransitionTime := acceptedCond.LastTransitionTime
+		g.Expect(newTransitionTime).To(Equal(oldTransitionTime))
+	})
+
+	t.Run("should not add status for listeners on a rejected listener set", func(t *testing.T) {
+		g := NewWithT(t)
+		ls := ls()
+		rm := reports.NewReportMap()
+
+		r := reports.NewReporter(&rm)
+		// initialize ListenerSetReporter to mimic translation loop (i.e. report gets initialized for all GWs)
+		r.ListenerSet(ls).SetCondition(reporter.GatewayCondition{
+			Type:   gwv1.GatewayConditionAccepted,
+			Status: metav1.ConditionFalse,
+			Reason: gwv1.GatewayConditionReason(gwv1.ListenerSetReasonNotAllowed),
+		})
+		r.ListenerSet(ls).SetCondition(reporter.GatewayCondition{
+			Type:   gwv1.GatewayConditionProgrammed,
+			Status: metav1.ConditionFalse,
+			Reason: gwv1.GatewayConditionReason(gwv1.ListenerSetReasonNotAllowed),
+		})
+
+		status := rm.BuildListenerSetStatus(*ls)
+
+		g.Expect(status).NotTo(BeNil())
+		g.Expect(status.Conditions).To(HaveLen(2))
+		g.Expect(status.Listeners).To(BeEmpty())
+	})
+}
 
 // fakeTranslate mimics the translation loop and reports for the provided route
 // along with all parentRefs defined in the route
