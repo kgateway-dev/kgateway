@@ -93,6 +93,7 @@ type ExtAuthRouteBufferSettings struct {
 
 // ExtAuthProvider defines the configuration for an ExtAuth provider.
 // +kubebuilder:validation:ExactlyOneOf=grpcService;httpService
+// +kubebuilder:validation:XValidation:rule="!has(self.metadataContextNamespaces) || has(self.grpcService)",message="metadataContextNamespaces can only be set when grpcService is set"
 type ExtAuthProvider struct {
 	// GrpcService is the GRPC service that will handle the auth.
 	// Mutually exclusive with HttpService.
@@ -116,6 +117,23 @@ type ExtAuthProvider struct {
 	// More info is available on the [Envoy docs](https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/filters/http/ext_authz/v3/ext_authz.proto#envoy-v3-api-field-extensions-filters-http-ext-authz-v3-extauthz-allowed-headers)
 	// +optional
 	HeadersToForward []string `json:"headersToForward,omitempty"`
+
+	// MetadataContextNamespaces specifies dynamic metadata namespaces to include in
+	// gRPC authorization requests. Implementations may additionally include namespaces
+	// required by enabled features. Omitting this field or specifying an empty list
+	// does not suppress implementation-required namespaces.
+	//
+	// Only metadata that earlier filters have already written when the ext auth
+	// filter runs is included.
+	//
+	// Envoy only sends the metadata context to gRPC services, so this field can only
+	// be set together with grpcService.
+	// More info is available on the [Envoy docs](https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/filters/http/ext_authz/v3/ext_authz.proto#envoy-v3-api-field-extensions-filters-http-ext-authz-v3-extauthz-metadata-context-namespaces)
+	// +optional
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:MinLength=1
+	MetadataContextNamespaces []string `json:"metadataContextNamespaces,omitempty"`
 
 	// FailOpen determines if requests are allowed when the ext auth service is unavailable.
 	// Defaults to false, meaning requests will be denied if the ext auth service is unavailable.

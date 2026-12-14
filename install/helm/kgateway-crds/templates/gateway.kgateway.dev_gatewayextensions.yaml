@@ -450,6 +450,25 @@ spec:
                     required:
                     - backendRef
                     type: object
+                  metadataContextNamespaces:
+                    description: |-
+                      MetadataContextNamespaces specifies dynamic metadata namespaces to include in
+                      gRPC authorization requests. Implementations may additionally include namespaces
+                      required by enabled features. Omitting this field or specifying an empty list
+                      does not suppress implementation-required namespaces.
+
+                      Only metadata that earlier filters have already written when the ext auth
+                      filter runs is included.
+
+                      Envoy only sends the metadata context to gRPC services, so this field can only
+                      be set together with grpcService.
+                      More info is available on the [Envoy docs](https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/filters/http/ext_authz/v3/ext_authz.proto#envoy-v3-api-field-extensions-filters-http-ext-authz-v3-extauthz-metadata-context-namespaces)
+                    items:
+                      minLength: 1
+                      type: string
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-type: set
                   statPrefix:
                     description: |-
                       StatPrefix is an optional prefix to include when emitting stats from the extauthz filter,
@@ -556,6 +575,9 @@ spec:
                     type: object
                 type: object
                 x-kubernetes-validations:
+                - message: metadataContextNamespaces can only be set when grpcService
+                    is set
+                  rule: '!has(self.metadataContextNamespaces) || has(self.grpcService)'
                 - message: exactly one of the fields in [grpcService httpService]
                     must be set
                   rule: '[has(self.grpcService),has(self.httpService)].filter(x,x==true).size()

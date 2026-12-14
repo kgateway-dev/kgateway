@@ -169,6 +169,12 @@ func gatewayExtensionBuilder(
 					FailureModeAllow:      gExt.ExtAuth.FailOpen,
 					ClearRouteCache:       gExt.ExtAuth.ClearRouteCache,
 					StatusOnError:         &envoytypev3.HttpStatus{Code: envoytypev3.StatusCode(gExt.ExtAuth.StatusOnError)}, //nolint:gosec // G115: StatusOnError is HTTP status code, valid range fits in int32
+					// Envoy sends the metadata context only to gRPC services, so this is
+					// set here and not for httpService (which CEL validation rejects).
+					// No namespace is added by default: the ext auth filter runs before
+					// the JWT filter in the AuthN stage, so the JWT payload would not be
+					// available yet.
+					MetadataContextNamespaces: slices.Clone(gExt.ExtAuth.MetadataContextNamespaces),
 				}
 			} else if gExt.ExtAuth.HttpService != nil {
 				envoyHttpService, err := ResolveExtHttpService(krtctx, commoncol.BackendIndex, gExt.ObjectSource, gExt.ExtAuth.HttpService)

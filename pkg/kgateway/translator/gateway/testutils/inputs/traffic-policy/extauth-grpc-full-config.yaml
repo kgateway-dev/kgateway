@@ -103,6 +103,9 @@ spec:
     clearRouteCache: true
     statusOnError: 400
     statPrefix: my_prefix
+    metadataContextNamespaces:
+    - envoy.filters.http.jwt_authn
+    - example.com/custom
     withRequestBody:
       maxRequestBytes: 420000
       allowPartialMessage: true

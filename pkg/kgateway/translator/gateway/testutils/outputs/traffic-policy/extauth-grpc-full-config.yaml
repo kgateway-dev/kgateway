@@ -84,6 +84,9 @@ Listeners:
                   baseInterval: 0.050s
                   maxInterval: 0.200s
               timeout: 0.200s
+            metadataContextNamespaces:
+            - envoy.filters.http.jwt_authn
+            - example.com/custom
             statPrefix: my_prefix
             statusOnError:
               code: BadRequest

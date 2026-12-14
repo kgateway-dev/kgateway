@@ -226,3 +226,64 @@ spec:
         name: ext-proc
         port: 80
     messageTimeout: 2h
+---
+# GatewayExtension: extAuth accepts metadataContextNamespaces with grpcService
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: gwext-extauth-metadata-context-namespaces-grpc
+spec:
+  extAuth:
+    grpcService:
+      backendRef:
+        name: ext-authz
+        port: 80
+    metadataContextNamespaces:
+    - envoy.filters.http.jwt_authn
+    - example.com/custom
+---
+# GatewayExtension: extAuth rejects metadataContextNamespaces with httpService
+_err: metadataContextNamespaces can only be set when grpcService is set
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: gwext-extauth-metadata-context-namespaces-http
+spec:
+  extAuth:
+    httpService:
+      backendRef:
+        name: ext-authz
+        port: 80
+    metadataContextNamespaces:
+    - envoy.filters.http.jwt_authn
+---
+# GatewayExtension: extAuth rejects an empty metadataContextNamespaces entry
+_err: 'spec.extAuth.metadataContextNamespaces[0]: Invalid value: "": spec.extAuth.metadataContextNamespaces[0] in body should be at least 1 chars long'
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: gwext-extauth-metadata-context-namespaces-empty-entry
+spec:
+  extAuth:
+    grpcService:
+      backendRef:
+        name: ext-authz
+        port: 80
+    metadataContextNamespaces:
+    - ""
+---
+# GatewayExtension: extAuth rejects duplicate metadataContextNamespaces entries
+_err: 'spec.extAuth.metadataContextNamespaces[1]: Duplicate value: "envoy.filters.http.jwt_authn"'
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: gwext-extauth-metadata-context-namespaces-duplicate
+spec:
+  extAuth:
+    grpcService:
+      backendRef:
+        name: ext-authz
+        port: 80
+    metadataContextNamespaces:
+    - envoy.filters.http.jwt_authn
+    - envoy.filters.http.jwt_authn

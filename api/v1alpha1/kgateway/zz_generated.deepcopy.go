@@ -1771,6 +1771,11 @@ func (in *ExtAuthProvider) DeepCopyInto(out *ExtAuthProvider) {
 		*out = make([]string, len(*in))
 		copy(*out, *in)
 	}
+	if in.MetadataContextNamespaces != nil {
+		in, out := &in.MetadataContextNamespaces, &out.MetadataContextNamespaces
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 	if in.WithRequestBody != nil {
 		in, out := &in.WithRequestBody, &out.WithRequestBody
 		*out = new(ExtAuthBufferSettings)
