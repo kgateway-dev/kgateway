@@ -6,84 +6,93 @@
 # Format reference: https://google.github.io/osv-scanner/configuration/
 
 # The following five CVEs are flagged against istio.io/istio, which we pin
-# to the Go pseudo-version `v0.0.0-20251218162427-600ea84d2996`.
+# to istio 1.29.10, the Go pseudo-version `v0.0.0-20261021234738-cca610c61900`.
 #
 # OSV-Scanner compares the literal "0.0.0" prefix against the CVE's fixed
 # version (all of which are Istio 1.x releases from 2019-2022) and concludes
 # "0.0.0 < 1.x", firing a false positive. In reality the pseudo-version's
-# embedded timestamp (20251218162427 = 2025-12-18 16:24:27 UTC) is years
+# embedded timestamp (20261021234738 = 2026-10-21 23:47:38 UTC) is years
 # after every fix below, so the pinned commit includes all of these fixes.
 
 [[IgnoredVulns]]
 id = "CVE-2019-14993"
-reason = "False positive: istio.io/istio pseudo-version v0.0.0-20251218162427-600ea84d2996 is a 2025-12-18 commit, ~6 years after the fix in Istio 1.1.13 / 1.2.4 (2019-08)."
+reason = "False positive: istio.io/istio pseudo-version v0.0.0-20261021234738-cca610c61900 is istio 1.29.10 (2026-10-21), ~7 years after the fix in Istio 1.1.13 / 1.2.4 (2019-08)."
 
 [[IgnoredVulns]]
 id = "CVE-2021-39155"
-reason = "False positive: istio.io/istio pseudo-version v0.0.0-20251218162427-600ea84d2996 is a 2025-12-18 commit, ~4 years after the fix in Istio 1.11.1 / 1.10.4 / 1.9.8 (2021-08)."
+reason = "False positive: istio.io/istio pseudo-version v0.0.0-20261021234738-cca610c61900 is istio 1.29.10 (2026-10-21), ~5 years after the fix in Istio 1.11.1 / 1.10.4 / 1.9.8 (2021-08)."
 
 [[IgnoredVulns]]
 id = "CVE-2021-39156"
-reason = "False positive: istio.io/istio pseudo-version v0.0.0-20251218162427-600ea84d2996 is a 2025-12-18 commit, ~4 years after the fix in Istio 1.11.1 / 1.10.4 / 1.9.8 (2021-08)."
+reason = "False positive: istio.io/istio pseudo-version v0.0.0-20261021234738-cca610c61900 is istio 1.29.10 (2026-10-21), ~5 years after the fix in Istio 1.11.1 / 1.10.4 / 1.9.8 (2021-08)."
 
 [[IgnoredVulns]]
 id = "CVE-2022-23635"
-reason = "False positive: istio.io/istio pseudo-version v0.0.0-20251218162427-600ea84d2996 is a 2025-12-18 commit, ~3 years after the fix in Istio 1.13.1 / 1.12.4 / 1.11.7 (2022-02)."
+reason = "False positive: istio.io/istio pseudo-version v0.0.0-20261021234738-cca610c61900 is istio 1.29.10 (2026-10-21), ~4 years after the fix in Istio 1.13.1 / 1.12.4 / 1.11.7 (2022-02)."
 
 [[IgnoredVulns]]
 id = "CVE-2022-31045"
-reason = "False positive: istio.io/istio pseudo-version v0.0.0-20251218162427-600ea84d2996 is a 2025-12-18 commit, ~3 years after the fix in Istio 1.12.18 / 1.13.5 / 1.14.1 (2022-06)."
+reason = "False positive: istio.io/istio pseudo-version v0.0.0-20261021234738-cca610c61900 is istio 1.29.10 (2026-10-21), ~4 years after the fix in Istio 1.12.18 / 1.13.5 / 1.14.1 (2022-06)."
 
-# helm.sh/helm/v3 is pinned to 3.19.5. The fix in 3.20.2 cascades a forced
-# upgrade to k8s.io/client-go v0.35+, which adds bookmark-event requirements
-# that the istio fake client (pinned for backport stability) cannot satisfy,
-# causing unit test hangs. The CVE only affects `helm pull --untar` with
-# attacker-controlled chart names; kgateway uses helm as a Go library to
-# render its own bundled charts and never pulls or extracts external charts
-# from untrusted sources.
-[[IgnoredVulns]]
-id = "CVE-2026-35206"
-reason = "Not exploitable: kgateway uses helm as a library to render its own bundled charts; it never invokes `helm pull --untar` or extracts attacker-controlled chart archives. Cannot bump to 3.20.2 because that forces k8s.io/client-go v0.35+, which is incompatible with the pinned istio fake client used in unit tests."
-
-# The following three advisories are flagged against github.com/containerd/containerd
-# v1.7.33, pulled in only transitively via helm's OCI registry client
-# (helm.sh/helm/v3/pkg/registry -> containerd/remotes -> containerd/content).
+# The following istio.io/istio advisories have no fix on the istio 1.29 line.
+# istio 1.29 reached end of life before they were published, and 1.29.10 is its
+# last release. Their fixes are in 1.30.8+, 1.31.4+ and 1.32.1, which need a
+# newer Gateway API than this branch uses.
 #
-# All three live in containerd's CRI (Container Runtime Interface) checkpoint/restore
-# subsystem (github.com/containerd/containerd/.../cri). kgateway compiles in only
-# containerd's OCI content/registry packages (content, remotes, images,
-# archive/compression, labels, filters, errdefs, pkg/randutil) -- verified via
-# `go list -deps` over ./cmd/kgateway and ./cmd/sds; no CRI package is present in any
-# kgateway binary. The vulnerable checkpoint/restore code is therefore never built or
-# reachable.
+# Each fix changes istio code that kgateway does not compile or does not call:
+# istiod, ztunnel, ambient, sidecar and multicluster code. To re-verify one, list
+# the Go packages its fix commit changes and compare them with
+# `go list -deps ./...`. Where a package is imported, check that kgateway does
+# not call the changed functions.
 #
-# There is also no upstream fix on the containerd v1.x line -- the CVEs are only
-# resolved by dropping containerd, which for kgateway requires bumping helm. That bump
-# triggers a coordinated dependency chain that is out of scope for this LTS branch:
-#
-#   1. helm.sh/helm/v3 3.19.5 -> 3.21.x drops the containerd dependency entirely, but
-#      helm 3.21.x requires k8s.io 0.36, so MVS raises k8s.io 0.34 -> 0.36.
-#   2. k8s.io 0.36 adds a HasSyncedChecker method to client-go's
-#      cache.ResourceEventHandlerRegistration interface. The istio (1.28-alpha) and
-#      sigs.k8s.io/controller-runtime (0.22.x) versions pinned on this branch do not
-#      implement it, so the build fails until istio and controller-runtime are bumped.
-#   3. The istio versions that support k8s.io 0.36 in turn require
-#      sigs.k8s.io/gateway-api 1.5.1 -- i.e. the k8s bump forces an istio bump, and the
-#      istio bump forces a Gateway API conformance-contract bump (1.4 -> 1.5).
-#
-# So clearing these unreachable CVEs would drag k8s.io, istio, controller-runtime, and
-# gateway-api forward together -- the coordinated uplift that shipped as v2.3.x, not a
-# security patch. This branch stays on gateway-api 1.4, so they are ignored here as not
-# exploitable instead.
+# GHSA-7m6f-j3gp-2r53 is not listed here. It reaches kgateway's waypoint plugin:
+# `:authority` conditions are matched case-sensitively in istio's authz/model
+# code, which the waypoint calls.
 
 [[IgnoredVulns]]
-id = "GO-2026-5622"
-reason = "Not exploitable (CVE-2026-53489 / GHSA-rgh6-rfwx-v388): arbitrary host CRI log file read via symlink following in containerd's CRI checkpoint restore. containerd is pulled only via helm's OCI registry client; kgateway builds none of containerd's CRI packages (verified via `go list -deps`), so the checkpoint-restore path is unreachable. No fix on the containerd v1.x line."
+id = "GHSA-2crx-44xc-8wq7"
+reason = "Not reachable (CVE-2026-145367): the fix changes ztunnel policy conversion in pilot/pkg/serviceregistry/ambient, which kgateway does not import, and ValidateAuthorizationPolicy, which kgateway does not call. No fix on istio 1.29."
 
 [[IgnoredVulns]]
-id = "GO-2026-5338"
-reason = "Not exploitable (CVE-2026-50195 / GHSA-cvxm-645q-p574): local image tag poisoning via containerd's CRI checkpoint import. containerd is pulled only via helm's OCI registry client; kgateway builds none of containerd's CRI packages (verified via `go list -deps`), so the checkpoint-import path is unreachable. No fix on the containerd v1.x line."
+id = "GHSA-635j-qv98-9275"
+reason = "Not reachable (CVE-2026-145238): the fix changes istiod's debug xDS generator (pilot/pkg/xds/debuggen.go). kgateway uses only the DeltaDiscoveryStream type and ResourceSize from that package. No fix on istio 1.29."
 
 [[IgnoredVulns]]
-id = "GO-2026-5064"
-reason = "Not exploitable (CVE-2026-53492 / GHSA-33vj-92qq-66hc): CDI annotation smuggling via containerd's CRI checkpoint restore. containerd is pulled only via helm's OCI registry client; kgateway builds none of containerd's CRI packages (verified via `go list -deps`), so the checkpoint-restore path is unreachable. No fix on the containerd v1.x line."
+id = "GHSA-7vw6-2xxx-fch6"
+reason = "Not reachable (CVE-2026-145370): the fix changes istiod's JwksResolver, which kgateway does not call. No fix on istio 1.29."
+
+[[IgnoredVulns]]
+id = "GHSA-8jw7-82jp-wr2c"
+reason = "Not reachable (CVE-2026-144421): the crash is in ztunnel policy conversion (pilot/pkg/serviceregistry/ambient), which kgateway does not import. In authz/model, which the waypoint calls, the fix only adds checks for null from, to and when entries. The AuthorizationPolicy CRD schema rejects null entries. The advisory states that the waypoint path is not affected. No fix on istio 1.29."
+
+[[IgnoredVulns]]
+id = "GHSA-94hp-7c48-x2x3"
+reason = "Not reachable (CVE-2026-145369): the fix changes istiod's gateway merging and crdclient CRD setup. kgateway calls only crdclient.TranslateObject, which the fix does not change. No fix on istio 1.29."
+
+[[IgnoredVulns]]
+id = "GHSA-9gqj-583v-mpqp"
+reason = "Does not apply (CVE-2026-145239): istio's source IP rules fail on Envoy internal listeners. kgateway's waypoint listener is not an internal listener. It receives PROXY protocol from ztunnel. No fix on istio 1.29."
+
+[[IgnoredVulns]]
+id = "GHSA-cxwg-46mx-q8hf"
+reason = "Not reachable (CVE-2026-145240): the fix changes sidecar iptables and nftables capture, which kgateway does not import. No fix on istio 1.29."
+
+[[IgnoredVulns]]
+id = "GHSA-g435-phf9-7g5m"
+reason = "Not reachable (CVE-2026-145371): the fix changes istiod's waypoint cluster builder, which kgateway does not call. No fix on istio 1.29."
+
+[[IgnoredVulns]]
+id = "GHSA-gf6w-6mxv-5fj4"
+reason = "Not reachable (CVE-2026-145237): the fix changes istiod's multicluster token authentication and xDS server. kgateway authenticates xDS clients with its own KubeJWTAuthenticator and does not use istio's xDS server. No fix on istio 1.29."
+
+[[IgnoredVulns]]
+id = "GHSA-jjv7-h974-mjch"
+reason = "Not reachable (CVE-2026-145366): the fix changes ExtractIDsFromSAN and istio's ClientCertAuthenticator, which kgateway does not call. No fix on istio 1.29."
+
+[[IgnoredVulns]]
+id = "GHSA-rr2c-p22p-6r9r"
+reason = "Not reachable (CVE-2026-145364): the fix changes ambient PeerAuthentication conversion in pilot/pkg/serviceregistry/ambient, which kgateway does not import. No fix on istio 1.29."
+
+[[IgnoredVulns]]
+id = "GHSA-vwc3-94w5-r373"
+reason = "Not reachable (CVE-2026-145372): the fix changes istiod's push context and listener builder, which kgateway does not call. No fix on istio 1.29."

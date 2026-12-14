@@ -494,9 +494,13 @@ func (s *Syncer) buildAddressCollections(krtopts krtutil.KrtOptions) krt.Collect
 		cols.Pods,
 		nodeLocality, // NodeLocality,
 		meshConfig,
-		// Authz/Authn are not use for agentgateway, ignore
-		krt.NewStaticCollection[model.WorkloadAuthorization](nil, nil),
-		krt.NewStaticCollection[*securityclient.PeerAuthentication](nil, nil),
+		// Authz/Authn are not used for agentgateway, so these index empty collections
+		krt.NewIndex(
+			krt.NewStaticCollection[model.WorkloadAuthorization](nil, nil),
+			"WorkloadAuthorizationsByNamespace",
+			func(model.WorkloadAuthorization) []string { return nil },
+		),
+		krt.NewNamespaceIndex(krt.NewStaticCollection[*securityclient.PeerAuthentication](nil, nil)),
 		waypoints,
 		services,
 		cols.WorkloadEntries,
