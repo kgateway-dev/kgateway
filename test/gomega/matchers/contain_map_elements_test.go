@@ -1,152 +1,163 @@
 package matchers_test
 
 import (
-	. "github.com/onsi/ginkgo/v2"
+	"testing"
+
 	. "github.com/onsi/gomega"
 
 	"github.com/kgateway-dev/kgateway/v2/test/gomega/matchers"
 )
 
-var _ = Describe("ContainMapElements", func() {
-	DescribeTable("Map contains all Key/Value pairs",
-		func(expectedMap map[string]string) {
-			actualMap := map[string]string{
-				"key1": "value1",
-				"key2": "value2",
-			}
-
-			Expect(actualMap).To(matchers.ContainMapElements(expectedMap))
-		},
-		Entry("empty map", map[string]string{}),
-		Entry("nil map", nil),
-		Entry("all values in actual in expected", map[string]string{
+func TestContainMapElements(t *testing.T) {
+	newActual := func() map[string]string {
+		return map[string]string{
 			"key1": "value1",
 			"key2": "value2",
-		}),
-		Entry("some values in actual in expected", map[string]string{
-			"key1": "value1",
-		}),
-	)
+		}
+	}
 
-	DescribeTable("Map does not contain all Key/Value pairs",
-		func(expectedMap map[string]string) {
-			actualMap := map[string]string{
+	t.Run("Map contains all Key/Value pairs", func(t *testing.T) {
+		tests := []struct {
+			name        string
+			expectedMap map[string]string
+		}{
+			{"empty map", map[string]string{}},
+			{"nil map", nil},
+			{"all values in actual in expected", map[string]string{
 				"key1": "value1",
 				"key2": "value2",
-			}
-
-			Expect(actualMap).ToNot(matchers.ContainMapElements(expectedMap))
-		},
-		Entry("all values in actual in expected plus non-matching values", map[string]string{
-			"key1": "value1",
-			"key2": "value2",
-			"key3": "value3",
-		}),
-		Entry("some values not in actual in expected", map[string]string{
-			"key3": "value3",
-		}),
-		Entry("key in actual with non-matching value", map[string]string{
-			"key1": "value3",
-		}),
-	)
-
-	When("actual is nil", func() {
-		var actual map[string]any = nil
-		It("never matches when expected is nil", func() {
-			var expected map[string]string = nil
-			Expect(actual).ToNot(matchers.ContainMapElements(expected))
-		})
-		It("never matches when expected is empty", func() {
-			expected := map[string]string{}
-			Expect(actual).ToNot(matchers.ContainMapElements(expected))
-		})
-		It("never matches when expected is non-empty", func() {
-			expected := map[string]string{"foo": "bar"}
-			Expect(actual).ToNot(matchers.ContainMapElements(expected))
-		})
+			}},
+			{"some values in actual in expected", map[string]string{
+				"key1": "value1",
+			}},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				g := NewWithT(t)
+				g.Expect(newActual()).To(matchers.ContainMapElements(tt.expectedMap))
+			})
+		}
 	})
-	When("actual is empty", func() {
-		var actual map[string]any = map[string]any{}
-		It("never matches when expected is nil", func() {
-			var expected map[string]string = nil
-			Expect(actual).ToNot(matchers.ContainMapElements(expected))
-		})
-		It("never matches when expected is empty", func() {
-			expected := map[string]string{}
-			Expect(actual).ToNot(matchers.ContainMapElements(expected))
-		})
-		It("never matches when expected is non-empty", func() {
-			expected := map[string]string{"foo": "bar"}
-			Expect(actual).ToNot(matchers.ContainMapElements(expected))
-		})
-	})
-})
 
-var _ = Describe("ContainsDeepMapElements", func() {
-	DescribeTable("Map contains all Key/Value pairs",
-		func(expectedMap map[string]any) {
-			actualMap := map[string]any{
+	t.Run("Map does not contain all Key/Value pairs", func(t *testing.T) {
+		tests := []struct {
+			name        string
+			expectedMap map[string]string
+		}{
+			{"all values in actual in expected plus non-matching values", map[string]string{
 				"key1": "value1",
 				"key2": "value2",
+				"key3": "value3",
+			}},
+			{"some values not in actual in expected", map[string]string{
+				"key3": "value3",
+			}},
+			{"key in actual with non-matching value", map[string]string{
+				"key1": "value3",
+			}},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				g := NewWithT(t)
+				g.Expect(newActual()).ToNot(matchers.ContainMapElements(tt.expectedMap))
+			})
+		}
+	})
+
+	for _, c := range []struct {
+		name   string
+		actual map[string]any
+	}{
+		{"actual is nil", nil},
+		{"actual is empty", map[string]any{}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Run("never matches when expected is nil", func(t *testing.T) {
+				g := NewWithT(t)
+				var expected map[string]string = nil
+				g.Expect(c.actual).ToNot(matchers.ContainMapElements(expected))
+			})
+			t.Run("never matches when expected is empty", func(t *testing.T) {
+				g := NewWithT(t)
+				expected := map[string]string{}
+				g.Expect(c.actual).ToNot(matchers.ContainMapElements(expected))
+			})
+			t.Run("never matches when expected is non-empty", func(t *testing.T) {
+				g := NewWithT(t)
+				expected := map[string]string{"foo": "bar"}
+				g.Expect(c.actual).ToNot(matchers.ContainMapElements(expected))
+			})
+		})
+	}
+}
+
+func TestContainsDeepMapElements(t *testing.T) {
+	t.Run("Map contains all Key/Value pairs", func(t *testing.T) {
+		tests := []struct {
+			name        string
+			expectedMap map[string]any
+		}{
+			{"empty map", map[string]any{}},
+			{"nil map", nil},
+			{"all values in actual in expected", map[string]any{
+				"key1": "value1",
+				"key2": "value2",
+			}},
+			{"some values in actual in expected", map[string]any{
+				"key1": "value1",
+			}},
+			{"nested map", map[string]any{
 				"key3": map[string]any{
 					"key4": "value4",
 					"key5": "value5",
 				},
-			}
+			}},
+			{"nested map with some of the nested values", map[string]any{
+				"key3": map[string]any{
+					"key5": "value5",
+				},
+			}},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				g := NewWithT(t)
+				actualMap := map[string]any{
+					"key1": "value1",
+					"key2": "value2",
+					"key3": map[string]any{
+						"key4": "value4",
+						"key5": "value5",
+					},
+				}
 
-			Expect(actualMap).To(matchers.ContainsDeepMapElements(expectedMap))
-		},
-		Entry("empty map", map[string]any{}),
-		Entry("nil map", nil),
-		Entry("all values in actual in expected", map[string]any{
-			"key1": "value1",
-			"key2": "value2",
-		}),
-		Entry("some values in actual in expected", map[string]any{
-			"key1": "value1",
-		}),
-		Entry("nested map", map[string]any{
-			"key3": map[string]any{
-				"key4": "value4",
-				"key5": "value5",
-			},
-		}),
-		Entry("nested map with some of the nested values", map[string]any{
-			"key3": map[string]any{
-				"key5": "value5",
-			},
-		}),
-	)
-
-	When("actual is nil", func() {
-		var actual map[string]any = nil
-		It("never matches when expected is nil", func() {
-			var expected map[string]any = nil
-			Expect(actual).ToNot(matchers.ContainsDeepMapElements(expected))
-		})
-		It("never matches when expected is empty", func() {
-			expected := map[string]any{}
-			Expect(actual).ToNot(matchers.ContainsDeepMapElements(expected))
-		})
-		It("never matches when expected is non-empty", func() {
-			expected := map[string]any{"foo": "bar"}
-			Expect(actual).ToNot(matchers.ContainsDeepMapElements(expected))
-		})
+				g.Expect(actualMap).To(matchers.ContainsDeepMapElements(tt.expectedMap))
+			})
+		}
 	})
 
-	When("actual is empty", func() {
-		var actual map[string]any = map[string]any{}
-		It("never matches when expected is nil", func() {
-			var expected map[string]any = nil
-			Expect(actual).ToNot(matchers.ContainsDeepMapElements(expected))
+	for _, c := range []struct {
+		name   string
+		actual map[string]any
+	}{
+		{"actual is nil", nil},
+		{"actual is empty", map[string]any{}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Run("never matches when expected is nil", func(t *testing.T) {
+				g := NewWithT(t)
+				var expected map[string]any = nil
+				g.Expect(c.actual).ToNot(matchers.ContainsDeepMapElements(expected))
+			})
+			t.Run("never matches when expected is empty", func(t *testing.T) {
+				g := NewWithT(t)
+				expected := map[string]any{}
+				g.Expect(c.actual).ToNot(matchers.ContainsDeepMapElements(expected))
+			})
+			t.Run("never matches when expected is non-empty", func(t *testing.T) {
+				g := NewWithT(t)
+				expected := map[string]any{"foo": "bar"}
+				g.Expect(c.actual).ToNot(matchers.ContainsDeepMapElements(expected))
+			})
 		})
-		It("never matches when expected is empty", func() {
-			expected := map[string]any{}
-			Expect(actual).ToNot(matchers.ContainsDeepMapElements(expected))
-		})
-		It("never matches when expected is non-empty", func() {
-			expected := map[string]any{"foo": "bar"}
-			Expect(actual).ToNot(matchers.ContainsDeepMapElements(expected))
-		})
-	})
-})
+	}
+}
