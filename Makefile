@@ -380,28 +380,13 @@ osv-scan-local-images: ## Build images from the current branch and run OSV-Scann
 		OSV_SCAN_IMAGES="$(IMAGE_REGISTRY)/$(CONTROLLER_IMAGE_REPO):$(VERSION) $(IMAGE_REGISTRY)/$(SDS_IMAGE_REPO):$(VERSION) $(IMAGE_REGISTRY)/$(ENVOYINIT_IMAGE_REPO):$(VERSION)"
 
 #----------------------------------------------------------------------------------
-# Ginkgo Tests
+# Tests
 #----------------------------------------------------------------------------------
 
-FLAKE_ATTEMPTS ?= 3
-GINKGO_VERSION ?= $(shell echo $(shell go list -m github.com/onsi/ginkgo/v2) | cut -d' ' -f2)
-GINKGO_ENV ?= ACK_GINKGO_RC=true ACK_GINKGO_DEPRECATIONS=$(GINKGO_VERSION)
-
-GINKGO_FLAGS ?= -tags=purego --trace -progress -race --fail-fast -fail-on-pending --randomize-all --compilers=5 --flake-attempts=$(FLAKE_ATTEMPTS)
-GINKGO_REPORT_FLAGS ?= --json-report=test-report.json --junit-report=junit.xml -output-dir=$(OUTPUT_DIR)
-GINKGO_COVERAGE_FLAGS ?= --cover --covermode=atomic --coverprofile=coverage.cov
 TEST_PKG ?= ./... # Default to run all tests except e2e tests
 
-# This is a way for a user executing `make test` to be able to provide flags which we do not include by default
-# For example, you may want to run tests multiple times, or with various timeouts
-GINKGO_USER_FLAGS ?=
-GINKGO ?= go tool ginkgo
-
 .PHONY: test
-test: ## Run all tests with ginkgo, or only run the test package at {TEST_PKG} if it is specified
-	$(GO_TEST_ENV) $(GINKGO_ENV) $(GINKGO) -ldflags='$(LDFLAGS)' \
-		$(GINKGO_FLAGS) $(GINKGO_REPORT_FLAGS) $(GINKGO_USER_FLAGS) \
-		$(TEST_PKG)
+test: go-test ## Run all tests, or only run the test package at {TEST_PKG} if it is specified (alias for go-test)
 
 # To run only e2e tests, we restrict to ./test/e2e/tests. We say
 # '-tags=e2e' because untagged files contain unit tests cases, not e2e test
@@ -466,9 +451,8 @@ endif
 
 # https://go.dev/blog/cover#heat-maps
 .PHONY: test-with-coverage
-test-with-coverage: GINKGO_FLAGS += $(GINKGO_COVERAGE_FLAGS)
-test-with-coverage: test
-	go tool cover -html $(OUTPUT_DIR)/coverage.cov
+test-with-coverage: go-test-with-coverage
+	go tool cover -html $(OUTPUT_DIR)/cover.out
 
 .PHONY: golden-deployer
 golden-deployer:  ## Refreshes golden files for ./test/deployer snapshot testing
@@ -487,7 +471,6 @@ golden-helm:  ## Refreshes golden files for ./test/helm snapshot testing
 ## Refreshes golden files for translation testing
 golden-translator-%:
 	REFRESH_GOLDEN=true \
-	GINKGO_USER_FLAGS="--fail-on-pending=false" \
 	TEST_PKG=./pkg/kgateway/translator/$* \
 	$(MAKE) test
 

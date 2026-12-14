@@ -64,7 +64,7 @@ After API changes: Run `make go-generate-apis` then `make fmt-changed`. The Make
 If not sure, just run `make generate-all`.
 
 ### Testing Conventions
-- **Unit tests**: For new code, avoid Ginkgo. You may use Gomega matchers if appropriate.
+- **Unit tests**: Standard Go tests (`t.Run` subtests, table-driven). Do not use Ginkgo. You may use Gomega matchers (`gomega.NewWithT(t)`) if appropriate.
 - **E2E tests**: Use framework in `/test/e2e/` - DO NOT directly kubectl apply in tests
 - **Custom matchers**: `/test/gomega/matchers/` (e.g., `HaveHttpResponse`)
 - **Transforms**: Compose matchers with `WithTransform()` (see `/devel/testing/writing-tests.md`)

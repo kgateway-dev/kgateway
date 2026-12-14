@@ -1,6 +1,6 @@
 module github.com/kgateway-dev/kgateway/v2/tools
 
-go 1.26.11
+go 1.26.12
 
 tool (
 	github.com/google/yamlfmt/cmd/yamlfmt

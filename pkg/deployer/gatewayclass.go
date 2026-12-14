@@ -33,8 +33,9 @@ func GetSupportedFeaturesForStandardGateway(enableExperimentalGatewayAPIFeatures
 	exemptFeatures := GetCommonExemptFeatures()
 	// backfill individual features that we don't support yet.
 	exemptFeatures.Insert(
-		// We do not yet implement the 421 misdirected-request behavior across HTTPS listeners
-		// sharing the same port.
+		// HTTPS listeners sharing a port answer 421 Misdirected Request only for the hostnames of
+		// more specific listeners. A listener does not yet answer 421 for authorities outside its
+		// own hostname that a sibling listener serves; it answers 404.
 		features.GatewayHTTPSListenerDetectMisdirectedRequestsFeature,
 	)
 	if !enableExperimentalGatewayAPIFeatures {

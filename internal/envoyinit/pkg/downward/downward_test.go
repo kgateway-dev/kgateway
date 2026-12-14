@@ -1,13 +1,14 @@
 package downward_test
 
 import (
-	. "github.com/onsi/ginkgo/v2"
+	"testing"
+
 	. "github.com/onsi/gomega"
 
 	. "github.com/kgateway-dev/kgateway/v2/internal/envoyinit/pkg/downward"
 )
 
-var _ = Describe("Downward", func() {
+func TestDownward(t *testing.T) {
 	var data map[string][]byte
 	var errors map[string]error
 	var env map[string]string
@@ -20,43 +21,51 @@ var _ = Describe("Downward", func() {
 	}
 	envreader := func(what string) string { return env[what] }
 
-	BeforeEach(func() {
+	beforeEach := func() {
 		data = map[string][]byte{}
 		errors = map[string]error{}
 		env = map[string]string{}
-	})
+	}
 
-	It("should retrieve labels", func() {
+	t.Run("should retrieve labels", func(t *testing.T) {
+		g := NewWithT(t)
+		beforeEach()
 		data["labels"] = []byte(`
 		kgateway="kgateway.dev"
 
 		`)
 
 		res := RetrieveDownwardAPIFrom(reader, envreader)
-		Expect(res.PodLabels()).To(HaveKeyWithValue("kgateway", "kgateway.dev"))
+		g.Expect(res.PodLabels()).To(HaveKeyWithValue("kgateway", "kgateway.dev"))
 	})
 
-	It("should ignore bad labels", func() {
+	t.Run("should ignore bad labels", func(t *testing.T) {
+		g := NewWithT(t)
+		beforeEach()
 		data["labels"] = []byte(`
 		 bad label...
 		not=quoted
 		`)
 
 		res := RetrieveDownwardAPIFrom(reader, envreader)
-		Expect(res.PodLabels()).To(BeEmpty())
+		g.Expect(res.PodLabels()).To(BeEmpty())
 	})
 
-	It("should retrieve annotations", func() {
+	t.Run("should retrieve annotations", func(t *testing.T) {
+		g := NewWithT(t)
+		beforeEach()
 		data["annotations"] = []byte(`
 		kgateway="kgateway.dev"
 
 		`)
 
 		res := RetrieveDownwardAPIFrom(reader, envreader)
-		Expect(res.PodAnnotations()).To(HaveKeyWithValue("kgateway", "kgateway.dev"))
+		g.Expect(res.PodAnnotations()).To(HaveKeyWithValue("kgateway", "kgateway.dev"))
 	})
 
-	It("should env vars", func() {
+	t.Run("should env vars", func(t *testing.T) {
+		g := NewWithT(t)
+		beforeEach()
 		env["POD_IP"] = "1.2.3.4"
 		env["POD_NAME"] = "greatname"
 		env["POD_NAMESPACE"] = "namespace"
@@ -76,7 +85,7 @@ var _ = Describe("Downward", func() {
 				"NODE_IP":       d.NodeIp,
 			}
 			for k, v := range m {
-				Expect(env[k]).To(Equal(v()))
+				g.Expect(env[k]).To(Equal(v()))
 			}
 		}
 
@@ -84,30 +93,32 @@ var _ = Describe("Downward", func() {
 		test(res)
 	})
 
-	It("should detect when var is needed", func() {
+	t.Run("should detect when var is needed", func(t *testing.T) {
+		g := NewWithT(t)
+		beforeEach()
 		var downward TestWhichIsNeedDownwardAPI
 
-		ExpectSet(&downward.IsNodeIp, downward.NodeIp)
-		ExpectSet(&downward.IsNodeName, downward.NodeName)
+		expectSet(g, &downward.IsNodeIp, downward.NodeIp)
+		expectSet(g, &downward.IsNodeName, downward.NodeName)
 
-		ExpectSet(&downward.IsPodIp, downward.PodIp)
-		ExpectSet(&downward.IsPodName, downward.PodName)
-		ExpectSet(&downward.IsPodNamespace, downward.PodNamespace)
-		ExpectSet(&downward.IsPodSvcAccount, downward.PodSvcAccount)
-		ExpectSet(&downward.IsPodUID, downward.PodUID)
-		ExpectSetMap(&downward.IsPodLabels, downward.PodLabels)
-		ExpectSetMap(&downward.IsPodAnnotations, downward.PodAnnotations)
+		expectSet(g, &downward.IsPodIp, downward.PodIp)
+		expectSet(g, &downward.IsPodName, downward.PodName)
+		expectSet(g, &downward.IsPodNamespace, downward.PodNamespace)
+		expectSet(g, &downward.IsPodSvcAccount, downward.PodSvcAccount)
+		expectSet(g, &downward.IsPodUID, downward.PodUID)
+		expectSetMap(g, &downward.IsPodLabels, downward.PodLabels)
+		expectSetMap(g, &downward.IsPodAnnotations, downward.PodAnnotations)
 	})
-})
-
-func ExpectSet(b *bool, getfunc func() string) {
-	Expect(*b).To(BeFalse())
-	getfunc()
-	Expect(*b).To(BeTrue())
 }
 
-func ExpectSetMap(b *bool, getfunc func() map[string]string) {
-	Expect(*b).To(BeFalse())
+func expectSet(g Gomega, b *bool, getfunc func() string) {
+	g.Expect(*b).To(BeFalse())
 	getfunc()
-	Expect(*b).To(BeTrue())
+	g.Expect(*b).To(BeTrue())
+}
+
+func expectSetMap(g Gomega, b *bool, getfunc func() map[string]string) {
+	g.Expect(*b).To(BeFalse())
+	getfunc()
+	g.Expect(*b).To(BeTrue())
 }
