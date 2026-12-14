@@ -629,17 +629,24 @@ func (o *oidcProviderConfigDiscoverer) detachLocked(ext string, key discoveryKey
 }
 
 // publishLocked publishes the state of the extension whose target is t, which reads e: its
-// outcome, or until there is one, a pending error saying what it waits for.
-func (o *oidcProviderConfigDiscoverer) publishLocked(t discoveryTarget, e *discoveryEntry) {
+// outcome, or until there is one, a pending error saying what it waits for. It returns
+// true when an incomplete document leaves this extension on its previous document.
+func (o *oidcProviderConfigDiscoverer) publishLocked(t discoveryTarget, e *discoveryEntry) bool {
 	if e.settled() {
+		if e.err == nil && t.missingEndpoint(e.cfg) != "" {
+			if cur := o.states.GetKey(t.ext); cur != nil && t.keepsDocumentOf(cur) && t.missingEndpoint(cur.cfg) == "" {
+				return true
+			}
+		}
 		o.states.ConditionalUpdateObject(oidcDiscoveryState{ext: t.ext, key: t.key, cfg: e.cfg, err: e.err})
-		return
+		return false
 	}
 	if cur := o.states.GetKey(t.ext); cur != nil && t.keepsDocumentOf(cur) {
 		// Left in place until e has an outcome: see discoveryTarget.accepts.
-		return
+		return false
 	}
 	o.states.ConditionalUpdateObject(oidcDiscoveryState{ext: t.ext, key: t.key, err: o.pendingErrLocked(e)})
+	return false
 }
 
 func (o *oidcProviderConfigDiscoverer) pendingErrLocked(e *discoveryEntry) error {
@@ -772,16 +779,7 @@ func (o *oidcProviderConfigDiscoverer) runFlight(
 
 // recordLocked stores a discovery outcome for e and publishes it to every extension reading it.
 func (o *oidcProviderConfigDiscoverer) recordLocked(key discoveryKey, e *discoveryEntry, cfg *oidcProviderConfig, err error) {
-	// Valid JSON can still omit endpoints a working extension needs. Treat that as a
-	// failed refresh, but do not let an extension that never worked prevent updates.
-	if err == nil && e.cfg != nil {
-		for _, t := range e.exts {
-			if missing := t.missingEndpoint(cfg); missing != "" && t.missingEndpoint(e.cfg) == "" {
-				err = fmt.Errorf("incomplete OpenID provider config at %s: missing %s", redactURL(e.discoveryURL), missing)
-				break
-			}
-		}
-	}
+	priorFailures := e.failures
 	next := o.newResult(cfg, err, e.failures)
 	// A refresh failure must not withdraw a configuration that was already discovered
 	// successfully. The provider document rarely changes, the proxies are running with the one
@@ -800,8 +798,14 @@ func (o *oidcProviderConfigDiscoverer) recordLocked(key discoveryKey, e *discove
 			"error", err)
 	}
 	e.oidcDiscoveryResult = next
+	retained := false
 	for _, t := range e.exts {
-		o.publishLocked(t, e)
+		retained = o.publishLocked(t, e) || retained
+	}
+	if err == nil && retained {
+		// Retry an incomplete refresh without withholding it from extensions that can use it.
+		retry := o.newResult(nil, errors.New("incomplete OpenID provider config"), priorFailures)
+		e.expiry, e.failures = retry.expiry, retry.failures
 	}
 }
 

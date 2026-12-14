@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
 )
@@ -281,7 +282,7 @@ func TestOIDCRefreshKeepsWorkingExtension(t *testing.T) {
 			checkExtension(initial)
 
 			key := testKey(idp.URL, nil)
-			refresh := func(failures int, want *oidcProviderConfig) {
+			refresh := func(failures int, cachedConfig, want *oidcProviderConfig) {
 				t.Helper()
 				h.discoverer.mu.Lock()
 				h.discoverer.entries[key].expiry = time.Time{}
@@ -296,16 +297,16 @@ func TestOIDCRefreshKeepsWorkingExtension(t *testing.T) {
 				h.discoverer.mu.Lock()
 				cached := h.discoverer.entries[key].cfg
 				h.discoverer.mu.Unlock()
-				require.Equal(t, want, cached)
+				require.Equal(t, cachedConfig, cached)
 				checkExtension(want)
 			}
 
 			document.Store(&tt.response)
 			if tt.retain {
-				refresh(1, initial)
-				refresh(2, initial)
+				refresh(1, &tt.response, initial)
+				refresh(2, &tt.response, initial)
 			} else {
-				refresh(0, &tt.response)
+				refresh(0, &tt.response, &tt.response)
 			}
 
 			recovered := &oidcProviderConfig{
@@ -314,7 +315,110 @@ func TestOIDCRefreshKeepsWorkingExtension(t *testing.T) {
 				JWKSURI:               "https://idp.example.com/recovered-keys",
 			}
 			document.Store(recovered)
-			refresh(0, recovered)
+			refresh(0, recovered, recovered)
 		})
 	}
+}
+
+func TestOIDCRefreshDoesNotBlockOtherNamespaces(t *testing.T) {
+	initial := &oidcProviderConfig{
+		TokenEndpoint:         "https://idp.example.com/token",
+		AuthorizationEndpoint: "https://idp.example.com/auth",
+		JWKSURI:               "https://idp.example.com/keys",
+	}
+	var document atomic.Pointer[oidcProviderConfig]
+	document.Store(initial)
+	var unavailable atomic.Bool
+	idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if unavailable.Load() {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(document.Load())
+	}))
+	t.Cleanup(idp.Close)
+
+	jwtExt := oauth2Extension("tenant-a", "sso", idp.URL)
+	jwtExt.Spec.OAuth2.JWT = &kgateway.OAuth2JWTConfig{AccessToken: &kgateway.OAuth2JWTProcessingConfig{}}
+	objects := append(oauth2Namespace("tenant-a"), jwtExt)
+	objects = append(objects, oauth2Namespace("tenant-b")...)
+	objects = append(objects, oauth2Extension("tenant-b", "sso", idp.URL))
+	h := newOIDCHarness(t, nil, objects...)
+	check := func(namespace, token string) {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			out := h.get(namespace, "sso")
+			return out != nil && out.Err == nil && tokenEndpointOf(out) == token
+		}, 10*time.Second, 10*time.Millisecond, "extension in %s should use %s", namespace, token)
+	}
+	check("tenant-a", initial.TokenEndpoint)
+	check("tenant-b", initial.TokenEndpoint)
+
+	refresh := func(cfg *oidcProviderConfig) {
+		t.Helper()
+		document.Store(cfg)
+		h.discoverer.mu.Lock()
+		entryCount := len(h.discoverer.entries)
+		for _, e := range h.discoverer.entries {
+			e.expiry = time.Time{}
+		}
+		h.discoverer.mu.Unlock()
+		require.Equal(t, 1, entryCount, "both namespaces should share one discovery entry")
+		h.discoverer.refreshOnce(t.Context())
+		require.Eventually(t, func() bool {
+			h.discoverer.mu.Lock()
+			defer h.discoverer.mu.Unlock()
+			return h.discoverer.entries[testKey(idp.URL, nil)].flight == nil
+		}, 10*time.Second, 10*time.Millisecond, "refresh should complete")
+	}
+
+	updated := &oidcProviderConfig{
+		TokenEndpoint:         "https://idp.example.com/new-token",
+		AuthorizationEndpoint: "https://idp.example.com/new-auth",
+	}
+	refresh(updated)
+	check("tenant-b", updated.TokenEndpoint)
+	check("tenant-a", initial.TokenEndpoint)
+
+	updatedAgain := &oidcProviderConfig{
+		TokenEndpoint:         "https://idp.example.com/newer-token",
+		AuthorizationEndpoint: "https://idp.example.com/newer-auth",
+	}
+	refresh(updatedAgain)
+	check("tenant-b", updatedAgain.TokenEndpoint)
+	check("tenant-a", initial.TokenEndpoint)
+
+	fresh := oauth2Extension("tenant-b", "new-sso", idp.URL)
+	fresh.Spec.OAuth2.JWT = &kgateway.OAuth2JWTConfig{AccessToken: &kgateway.OAuth2JWTProcessingConfig{}}
+	_, err := h.client.Kgateway().GatewayKgateway().GatewayExtensions("tenant-b").Create(t.Context(), fresh, metav1.CreateOptions{})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		out := h.get("tenant-b", "new-sso")
+		return out != nil && out.Err != nil
+	}, 10*time.Second, 10*time.Millisecond, "a new extension must not borrow another extension's old document")
+	require.ErrorContains(t, h.get("tenant-b", "new-sso").Err, "jwksURI not specified")
+
+	unavailable.Store(true)
+	refresh(updatedAgain)
+	check("tenant-b", updatedAgain.TokenEndpoint)
+	check("tenant-a", initial.TokenEndpoint)
+	unavailable.Store(false)
+
+	refresh(&oidcProviderConfig{})
+	check("tenant-b", updatedAgain.TokenEndpoint)
+	check("tenant-a", initial.TokenEndpoint)
+
+	recovered := &oidcProviderConfig{
+		TokenEndpoint:         "https://idp.example.com/recovered-token",
+		AuthorizationEndpoint: "https://idp.example.com/recovered-auth",
+		JWKSURI:               "https://idp.example.com/recovered-keys",
+	}
+	refresh(recovered)
+	check("tenant-a", recovered.TokenEndpoint)
+	check("tenant-b", recovered.TokenEndpoint)
+	require.Eventually(t, func() bool {
+		out := h.get("tenant-b", "new-sso")
+		return out != nil && out.Err == nil && tokenEndpointOf(out) == recovered.TokenEndpoint
+	}, 10*time.Second, 10*time.Millisecond, "the new extension should recover when JWKS discovery succeeds")
 }
