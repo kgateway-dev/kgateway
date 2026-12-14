@@ -106,7 +106,9 @@ func mergeTLSConfig(p1, p2 *BackendConfigPolicyIR, p2Ref *ir.AttachedPolicyRef, 
 	if !policy.IsMergeable(p1.tlsConfig, p2.tlsConfig, opts) {
 		return
 	}
+	// Both contexts come from the same tls block, so they are merged together.
 	p1.tlsConfig = p2.tlsConfig
+	p1.tlsConfigDynamicForwardProxy = p2.tlsConfigDynamicForwardProxy
 	mergeOrigins.SetOne("tls", p2Ref, p2MergeOrigins)
 }
 

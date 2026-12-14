@@ -5,6 +5,7 @@ import (
 	"time"
 
 	envoycommondnsv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/clusters/common/dns/v3"
+	envoytlsv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/tls/v3"
 	"github.com/stretchr/testify/assert"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
@@ -62,6 +63,13 @@ func TestBackendConfigPolicyIREquals(t *testing.T) {
 		a, b = base(), base()
 		b.dnsJitter = durationpb.New(1 * time.Second)
 		assert.False(t, a.Equals(b))
+	})
+
+	t.Run("differing dynamic forward proxy tls config is not equal", func(t *testing.T) {
+		a, b := base(), base()
+		b.tlsConfigDynamicForwardProxy = &envoytlsv3.UpstreamTlsContext{Sni: "example.com"}
+		assert.False(t, a.Equals(b), "a changed dynamic forward proxy TLS context must invalidate the cached IR")
+		assert.False(t, b.Equals(a), "and the comparison must be symmetric")
 	})
 
 	t.Run("a different type is not equal", func(t *testing.T) {
