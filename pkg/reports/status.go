@@ -121,9 +121,10 @@ func BuildGWStatus(gwReport *GatewayReport, gw gwv1.Gateway, attachedRoutes map[
 
 	gwConditions = handleInvalidAddresses(gwConditions, &gw)
 	gwConditions = handleInsecureFrontendValidationMode(gwConditions, &gw)
-	// After every other Accepted the report or this builder derives, so the deployer's verdict
-	// takes precedence over all of them.
+	// After every other Accepted/Programmed the report or this builder derives, so the
+	// deployer's verdicts take precedence over all of them.
 	gwConditions = gatewayAccepted(gwConditions, &gw, gwReport.observedGeneration, gwReport.parameters)
+	gwConditions = gatewayProgrammed(gwConditions, &gw, gwReport.observedGeneration, gwReport.deploy)
 	gwConditions = gatewayConditionsWithDefaults(gwConditions, finalListeners)
 
 	finalConditions := make([]metav1.Condition, 0)
@@ -132,8 +133,8 @@ func BuildGWStatus(gwReport *GatewayReport, gw gwv1.Gateway, attachedRoutes map[
 		// skew between the translation cache and the syncer's cache cannot freeze
 		// observedGeneration.
 		//
-		// Only gatewayAccepted sets a generation of its own: the deployer's verdict is about
-		// the generation the deployer reconciled.
+		// Only gatewayAccepted and gatewayProgrammed set a generation of their own: the
+		// deployer's verdicts are about the generation the deployer reconciled.
 		if gwCondition.ObservedGeneration == 0 {
 			gwCondition.ObservedGeneration = gwReport.observedGeneration
 		}
