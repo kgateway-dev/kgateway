@@ -1,7 +1,6 @@
-# A policy that validates against the system CAs with sni set pins the
-# certificate SAN to the sni on a Service backend, but not on a dynamic
-# forward proxy Backend, where Envoy checks the certificate against each
-# request's host instead.
+# A policy that validates against the system CAs with sni set checks the
+# certificate against the SNI that is sent: the policy sni on a Service
+# backend, and each request's host on a dynamic forward proxy Backend.
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata:
