@@ -1175,6 +1175,121 @@ func TestTerminatedTLSListenerWithTCPRoute(t *testing.T) {
 	})
 }
 
+// TestTerminatedTLSListenersSharingSNIDomains covers two TLS listeners of a port whose filter chains
+// claim the same SNI domain: foo-tls-tcproute for a.example.com and wildcard-tls for *.example.com.
+func TestTerminatedTLSListenersSharingSNIDomains(t *testing.T) {
+	// newFixture returns the fixture of the a.example.com listener, the wildcard listener, and the
+	// report map both listeners report to.
+	newFixture := func(t *testing.T) (*listenerFixture, gwv1.Listener, *reports.ReportMap) {
+		t.Helper()
+		gwListener := terminatedTLSTestListener()
+		gwListener.Hostname = new(gwv1.Hostname("a.example.com"))
+		f := newListenerFixture(t, gwListener)
+		expectTLSSecret(t, f.queries).AnyTimes()
+
+		wildcardListener := *f.gwListener.DeepCopy()
+		wildcardListener.Name = "wildcard-tls"
+		wildcardListener.Hostname = new(gwv1.Hostname("*.example.com"))
+
+		rm := reports.NewReportMap()
+		f.statusReporter = reports.NewReporter(&rm)
+		return f, wildcardListener, &rm
+	}
+	haveChain := func(name string, sni ...string) types.GomegaMatcher {
+		return SatisfyAll(
+			WithTransform(func(c ir.TcpIR) string { return c.FilterChainName }, ContainSubstring(name)),
+			WithTransform(func(c ir.TcpIR) []string { return c.Matcher.SniDomains }, Equal(sni)),
+		)
+	}
+	haveConflicted := func(message string) types.GomegaMatcher {
+		return ContainElement(SatisfyAll(
+			HaveField("Type", conditions.KgatewayConditionProgrammed),
+			HaveField("Status", metav1.ConditionFalse),
+			HaveField("Reason", "Conflicted"),
+			HaveField("Message", ContainSubstring(message)),
+		))
+	}
+
+	t.Run("shared SNI domain goes to the more specific listener", func(t *testing.T) {
+		g := NewWithT(t)
+		f, wildcardListener, rm := newFixture(t)
+		parentRefs := testGatewayParentRefs()
+		backendRefs := terminatedTLSBackendRefs()
+
+		tcp := tcpRoute("tcp-route")
+		tcp.Spec = gwv1a2.TCPRouteSpec{
+			CommonRouteSpec: gwv1.CommonRouteSpec{ParentRefs: parentRefs},
+			Rules:           []gwv1a2.TCPRouteRule{{BackendRefs: backendRefs}},
+		}
+		tls := tlsRoute("tls-route")
+		tls.Spec = gwv1a2.TLSRouteSpec{
+			CommonRouteSpec: gwv1.CommonRouteSpec{ParentRefs: parentRefs},
+			Rules:           []gwv1a2.TLSRouteRule{{BackendRefs: backendRefs}},
+		}
+
+		// The wildcard listener first, to prove ordering is by listener hostname, not slice order.
+		f.ml.AppendTlsListener(lisToIr(wildcardListener), []*query.RouteInfo{
+			{Object: tlsToIr(tls), ParentRef: parentRefs[0], HostnameOverrides: []string{"a.example.com", "b.example.com"}},
+		}, f.statusReporter.Gateway(f.gateway).Listener(&wildcardListener))
+		f.ml.AppendTlsListener(lisToIr(f.gwListener), []*query.RouteInfo{
+			{Object: tcpToIr(tcp), ParentRef: parentRefs[0]},
+		}, f.statusReporter.Gateway(f.gateway).Listener(&f.gwListener))
+		g.Expect(f.ml.Listeners).To(HaveLen(1))
+
+		translatedListener := f.ml.Listeners[0].TranslateListener(krt.TestingDummyContext{}, f.ctx, f.queries, f.statusReporter)
+		g.Expect(translatedListener.TcpFilterChain).To(ConsistOf(
+			haveChain("default.tcp-route", "a.example.com"),
+			haveChain("default.tls-route", "b.example.com"),
+		), "filter chains sharing an SNI domain would make Envoy reject the listener")
+
+		tlsStatus := rm.BuildRouteStatus(tls, wellknown.DefaultGatewayControllerName)
+		g.Expect(tlsStatus).NotTo(BeNil())
+		g.Expect(tlsStatus.Parents).To(HaveLen(1))
+		g.Expect(tlsStatus.Parents[0].Conditions).To(haveConflicted(
+			"Programmed for SNI domains [b.example.com]; not programmed for SNI domains owned by other routes: a.example.com (owned by listener foo-tls-tcproute)"))
+
+		tcpStatus := rm.BuildRouteStatus(tcp, wellknown.DefaultGatewayControllerName)
+		g.Expect(tcpStatus).NotTo(BeNil())
+		g.Expect(tcpStatus.Parents).To(HaveLen(1))
+		g.Expect(tcpStatus.Parents[0].Conditions).NotTo(haveConflicted(""), "the TCPRoute owns all its SNI domains")
+	})
+
+	t.Run("route that loses all its SNI domains is dropped even if it is older", func(t *testing.T) {
+		g := NewWithT(t)
+		f, wildcardListener, rm := newFixture(t)
+		parentRefs := testGatewayParentRefs()
+		backendRefs := terminatedTLSBackendRefs()
+
+		older := tlsRoute("older-tls-route")
+		older.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Hour))
+		older.Spec = gwv1a2.TLSRouteSpec{
+			CommonRouteSpec: gwv1.CommonRouteSpec{ParentRefs: parentRefs},
+			Rules:           []gwv1a2.TLSRouteRule{{BackendRefs: backendRefs}},
+		}
+		newer := tlsRoute("newer-tls-route")
+		newer.CreationTimestamp = metav1.Now()
+		newer.Spec = *older.Spec.DeepCopy()
+
+		f.ml.AppendTlsListener(lisToIr(wildcardListener), []*query.RouteInfo{
+			{Object: tlsToIr(older), ParentRef: parentRefs[0], HostnameOverrides: []string{"a.example.com"}},
+		}, f.statusReporter.Gateway(f.gateway).Listener(&wildcardListener))
+		f.ml.AppendTlsListener(lisToIr(f.gwListener), []*query.RouteInfo{
+			{Object: tlsToIr(newer), ParentRef: parentRefs[0], HostnameOverrides: []string{"a.example.com"}},
+		}, f.statusReporter.Gateway(f.gateway).Listener(&f.gwListener))
+
+		translatedListener := f.ml.Listeners[0].TranslateListener(krt.TestingDummyContext{}, f.ctx, f.queries, f.statusReporter)
+		g.Expect(translatedListener.TcpFilterChain).To(ConsistOf(
+			haveChain("default.newer-tls-route", "a.example.com"),
+		))
+
+		olderStatus := rm.BuildRouteStatus(older, wellknown.DefaultGatewayControllerName)
+		g.Expect(olderStatus).NotTo(BeNil())
+		g.Expect(olderStatus.Parents).To(HaveLen(1))
+		g.Expect(olderStatus.Parents[0].Conditions).To(haveConflicted(
+			"Not programmed, all SNI domains are owned by other routes: a.example.com (owned by listener foo-tls-tcproute)"))
+	})
+}
+
 func tcpRoute(name string) *gwv1a2.TCPRoute {
 	return &gwv1a2.TCPRoute{
 		TypeMeta: metav1.TypeMeta{

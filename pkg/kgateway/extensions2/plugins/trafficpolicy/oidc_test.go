@@ -12,41 +12,184 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"k8s.io/apimachinery/pkg/util/sets"
+	"istio.io/istio/pkg/kube/krt"
 	"k8s.io/utils/ptr"
 
 	kgwv1a1 "github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
 )
 
-// testExtensionSource identifies the GatewayExtension the tests discover as. Cache liveness
-// is consumer-aware, so a discoverer only retains entries a live extension is bound to.
+// testExtensionSource identifies the GatewayExtension the tests discover as.
 var testExtensionSource = ir.ObjectSource{Namespace: "ns", Name: "ext"}
 
-// testExtName is that extension's identity, derived the same way get() and the live set
-// derive it so the two cannot disagree on the binding key.
-var testExtName = testExtensionSource.ResourceName()
+// testDiscoverer is a started discoverer whose targets the test sets directly, standing in for
+// the targets collection the GatewayExtensions produce.
+type testDiscoverer struct {
+	*oidcProviderConfigDiscoverer
+	targets krt.StaticCollection[discoveryTarget]
+	// ctx is the context the discoverer was started with.
+	ctx context.Context
+	// updates counts the state updates published, which is what re-translates extensions.
+	updates atomic.Int64
+}
 
-// testExtension returns a GatewayExtension named testExtName that relies on discovery from
-// issuerURI, which is what makes the refresh loop treat its cache entry as live.
-func testExtension(issuerURI string) ir.GatewayExtension {
-	return ir.GatewayExtension{
-		ObjectSource: testExtensionSource,
-		OAuth2:       &kgwv1a1.OAuth2Provider{IssuerURI: &issuerURI},
+// newTestDiscoverer returns a started discoverer with short intervals, so refresh behavior is
+// observable in tests. Nothing refreshes unless the test calls refreshSync or refreshLoop.
+func newTestDiscoverer(t *testing.T) *testDiscoverer {
+	return newTestDiscovererWithContext(t, t.Context())
+}
+
+func newTestDiscovererWithContext(t *testing.T, ctx context.Context) *testDiscoverer {
+	t.Helper()
+	targets := krt.NewMutableCollection[discoveryTarget](nil, nil)
+	d := &testDiscoverer{
+		oidcProviderConfigDiscoverer: newOIDCProviderConfigDiscoverer(targets.AsCollection()),
+		targets:                      targets,
+		ctx:                          ctx,
+	}
+	d.cacheRefreshInterval = 50 * time.Millisecond
+	d.failureRetryInterval = 20 * time.Millisecond
+	d.states.AsCollection().Register(func(ev krt.Event[oidcDiscoveryState]) {
+		if ev.New != nil {
+			d.updates.Add(1)
+		}
+	})
+	require.True(t, d.start(ctx), "discoverer should start")
+	return d
+}
+
+func testKey(issuerURI string, tlsValidation *ir.UpstreamTLSValidation) discoveryKey {
+	return discoveryKey{issuerURI: issuerURI, tlsDigest: tlsDigest(tlsValidation)}
+}
+
+// testTarget is the target of ext reading issuerURI, validated with tlsValidation, as
+// newOIDCDiscoveryTargets resolves it.
+func testTarget(ext ir.ObjectSource, issuerURI string, tlsValidation *ir.UpstreamTLSValidation) discoveryTarget {
+	discoveryURL, err := oidcDiscoveryURL(issuerURI)
+	if err != nil {
+		panic(err)
+	}
+	return discoveryTarget{
+		ext:          ext.ResourceName(),
+		namespace:    ext.Namespace,
+		key:          testKey(issuerURI, tlsValidation),
+		discoveryURL: discoveryURL,
+		tls:          tlsValidation,
 	}
 }
 
-// newTestDiscoverer returns a discoverer whose refresh loop considers an extension per given
-// issuer URI live, with short intervals so refresh behavior is observable in tests.
-func newTestDiscoverer(issuerURIs ...string) *oidcProviderConfigDiscoverer {
-	exts := make([]ir.GatewayExtension, 0, len(issuerURIs))
-	for _, issuerURI := range issuerURIs {
-		exts = append(exts, testExtension(issuerURI))
+// setTarget points ext at issuerURI, validated with tlsValidation, as a translation of it would.
+func (d *testDiscoverer) setTarget(ext ir.ObjectSource, issuerURI string, tlsValidation *ir.UpstreamTLSValidation) {
+	d.targets.UpdateObject(testTarget(ext, issuerURI, tlsValidation))
+}
+
+// refreshOnce runs a refresh pass under the discoverer's context.
+func (d *testDiscoverer) refreshOnce() {
+	d.oidcProviderConfigDiscoverer.refreshOnce(d.ctx)
+}
+
+// dropTarget records that ext no longer relies on discovery, or is gone.
+func (d *testDiscoverer) dropTarget(ext ir.ObjectSource) {
+	d.targets.DeleteObject(ext.ResourceName())
+}
+
+func (d *testDiscoverer) stateOf(ext ir.ObjectSource) *oidcDiscoveryState {
+	return d.states.GetKey(ext.ResourceName())
+}
+
+// load returns a copy of the cached entry at key.
+func (d *testDiscoverer) load(key discoveryKey) (discoveryEntry, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	e, ok := d.entries[key]
+	if !ok {
+		return discoveryEntry{}, false
 	}
-	o := newOIDCProviderConfigDiscoverer(func() []ir.GatewayExtension { return exts })
-	o.cacheRefreshInterval = 50 * time.Millisecond
-	o.failureRetryInterval = 20 * time.Millisecond
-	return o
+	return *e, true
+}
+
+// expire makes the entries at keys due for a refresh.
+func (d *testDiscoverer) expire(keys ...discoveryKey) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, key := range keys {
+		d.entries[key].expiry = time.Time{}
+	}
+}
+
+// hasClient reports whether an http client for the trust configuration digest is kept.
+func (d *testDiscoverer) hasClient(digest string) bool {
+	d.clients.mu.Lock()
+	defer d.clients.mu.Unlock()
+	_, ok := d.clients.clients[digest]
+	return ok
+}
+
+// discoverSync points ext at issuerURI and waits for the state it builds from to settle on that
+// entry, returning what a translation of it then sees.
+func discoverSync(
+	t *testing.T,
+	d *testDiscoverer,
+	ext ir.ObjectSource,
+	issuerURI string,
+	tlsValidation *ir.UpstreamTLSValidation,
+) (*oidcProviderConfig, error) {
+	t.Helper()
+	d.setTarget(ext, issuerURI, tlsValidation)
+	key := testKey(issuerURI, tlsValidation)
+	var state *oidcDiscoveryState
+	require.Eventually(t, func() bool {
+		// States are published under d.mu, so a settled entry ext reads has published its state.
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		e := d.entries[key]
+		if e == nil || !e.settled() {
+			return false
+		}
+		if _, reads := e.exts[ext.ResourceName()]; !reads {
+			return false
+		}
+		state = d.stateOf(ext)
+		return true
+	}, 10*time.Second, 5*time.Millisecond, "discovery of %s should settle", issuerURI)
+	return state.cfg, state.err
+}
+
+// refreshSync runs a refresh pass and waits for the discoveries it started to complete.
+func refreshSync(t *testing.T, d *testDiscoverer) {
+	t.Helper()
+	d.refreshOnce()
+	waitIdle(t, d)
+}
+
+// waitIdle waits until no discovery holds a slot.
+func waitIdle(t *testing.T, d *testDiscoverer) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.inFlight == 0
+	}, 10*time.Second, 5*time.Millisecond, "discoveries in flight should complete")
+}
+
+// waitUpdates waits for the published state updates to stop changing, and returns their count.
+func waitUpdates(t *testing.T, d *testDiscoverer) int64 {
+	t.Helper()
+	return waitStable(t, d.updates.Load)
+}
+
+// waitStable waits until two samples of count taken a settle period apart agree, and returns
+// that count.
+func waitStable(t *testing.T, count func() int64) int64 {
+	t.Helper()
+	var last int64 = -1
+	require.Eventually(t, func() bool {
+		n := count()
+		settled := n == last
+		last = n
+		return settled
+	}, 5*time.Second, 50*time.Millisecond, "count should stop changing")
+	return last
 }
 
 func TestOIDCConfigDiscovery(t *testing.T) {
@@ -157,10 +300,10 @@ func TestOIDCConfigDiscovery(t *testing.T) {
 			issuer := issuerURL.String()
 
 			// Create new OIDC config discovery instance for each test
-			o := newTestDiscoverer(issuer)
+			o := newTestDiscoverer(t)
 
 			// Test the discovery
-			config, err := o.get(context.Background(), testExtName, issuer, nil)
+			config, err := discoverSync(t, o, testExtensionSource, issuer, nil)
 
 			if tt.expectError {
 				r.Error(err)
@@ -190,33 +333,21 @@ func TestOIDCConfigDiscovery(t *testing.T) {
 func TestOIDCConfigDiscoveryCache(t *testing.T) {
 	r := require.New(t)
 
-	// Track number of requests
-	requestCount := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		requestCount++
-		config := oidcProviderConfig{
-			TokenEndpoint:         "https://example.com/token",
-			AuthorizationEndpoint: "https://example.com/auth",
-		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(config)
-	}))
-	defer server.Close()
-
+	server, requestCount := newHealthyIssuer(t, "https://example.com/token")
 	issuer := server.URL
-	o := newTestDiscoverer(issuer)
+	o := newTestDiscoverer(t)
 
 	// First call should make HTTP request
-	config1, err := o.get(context.Background(), testExtName, issuer, nil)
+	config1, err := discoverSync(t, o, testExtensionSource, issuer, nil)
 	r.NoError(err)
 	r.NotNil(config1)
-	r.Equal(1, requestCount)
+	r.Equal(int64(1), requestCount.Load())
 
 	// Second call should use cache
-	config2, err := o.get(context.Background(), testExtName, issuer, nil)
+	config2, err := discoverSync(t, o, testExtensionSource, issuer, nil)
 	r.NoError(err)
 	r.NotNil(config2)
-	r.Equal(1, requestCount) // Should still be 1, no new request
+	r.Equal(int64(1), requestCount.Load()) // Should still be 1, no new request
 
 	// Verify configs are the same
 	r.Equal(config1.TokenEndpoint, config2.TokenEndpoint)
@@ -224,8 +355,8 @@ func TestOIDCConfigDiscoveryCache(t *testing.T) {
 }
 
 // TestOIDCConfigDiscoveryFailureIsCached asserts that a discovery failure is served from the
-// cache, so a GatewayExtension re-translated for an unrelated reason does not re-block the krt
-// event loop contacting a provider already known to be unreachable.
+// cache, so a GatewayExtension re-translated for an unrelated reason does not start another
+// discovery of a provider already known to be unreachable.
 func TestOIDCConfigDiscoveryFailureIsCached(t *testing.T) {
 	r := require.New(t)
 
@@ -237,87 +368,56 @@ func TestOIDCConfigDiscoveryFailureIsCached(t *testing.T) {
 	defer server.Close()
 
 	issuer := server.URL
-	o := newTestDiscoverer(issuer)
+	o := newTestDiscoverer(t)
 
-	cfg, err := o.get(context.Background(), testExtName, issuer, nil)
+	cfg, err := discoverSync(t, o, testExtensionSource, issuer, nil)
 	r.Error(err)
 	r.Nil(cfg)
 	// 404 is unrecoverable, so exactly one request is made.
 	r.Equal(int64(1), requestCount.Load())
 
-	cfg, err = o.get(context.Background(), testExtName, issuer, nil)
+	cfg, err = discoverSync(t, o, testExtensionSource, issuer, nil)
 	r.Error(err)
 	r.Nil(cfg)
 	r.Equal(int64(1), requestCount.Load(), "failed discovery should be served from cache")
 }
 
+// TestOIDCConfigDiscoveryConcurrentDedup asserts that extensions sharing an issuer share one
+// discovery, however many of them appear at once.
 func TestOIDCConfigDiscoveryConcurrentDedup(t *testing.T) {
 	r := require.New(t)
 
-	// Track the number of HTTP requests reaching the server.
 	var requestCount atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		requestCount.Add(1)
-		// Simulate a slow upstream so concurrent callers overlap.
+		// Simulate a slow upstream so the extensions overlap.
 		time.Sleep(50 * time.Millisecond)
-		config := oidcProviderConfig{
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(oidcProviderConfig{
 			TokenEndpoint:         "https://example.com/token",
 			AuthorizationEndpoint: "https://example.com/auth",
-		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(config)
+		})
 	}))
 	defer server.Close()
 
 	issuer := server.URL
-	o := newTestDiscoverer(issuer)
+	o := newTestDiscoverer(t)
 
-	// Launch many concurrent get() calls for the same issuer.
-	const goroutines = 10
-	errs := make(chan error, goroutines)
-	configs := make(chan *oidcProviderConfig, goroutines)
-	for range goroutines {
-		go func() {
-			cfg, err := o.get(context.Background(), testExtName, issuer, nil)
-			errs <- err
-			configs <- cfg
-		}()
+	const extensions = 10
+	for i := range extensions {
+		o.setTarget(extSource("ns", i), issuer, nil)
 	}
-
-	// All goroutines should succeed.
-	for range goroutines {
-		r.NoError(<-errs)
-		cfg := <-configs
-		r.NotNil(cfg)
+	for i := range extensions {
+		cfg, err := discoverSync(t, o, extSource("ns", i), issuer, nil)
+		r.NoError(err)
 		r.Equal("https://example.com/token", cfg.TokenEndpoint)
 	}
-
-	// Singleflight should have deduplicated all concurrent calls into exactly one HTTP request.
-	r.Equal(int64(1), requestCount.Load(),
-		"expected exactly 1 HTTP request, but singleflight did not deduplicate concurrent calls")
+	r.Equal(int64(1), requestCount.Load(), "extensions sharing an issuer should share one discovery")
 }
 
 func TestOIDCConfigDiscoveryInvalidIssuerURL(t *testing.T) {
-	r := require.New(t)
-
-	// Test with invalid URL that would cause url.Parse to fail
-	invalidIssuer := "://invalid-url"
-	o := newTestDiscoverer(invalidIssuer)
-
-	config, err := o.get(context.Background(), testExtName, invalidIssuer, nil)
-	r.Error(err)
-	r.Nil(config)
-	r.Contains(err.Error(), "error parsing discovery URL")
-
-	// A malformed issuer URI is not cached: it can only be fixed by editing the
-	// GatewayExtension, which re-runs the transform on its own, so there is nothing for the
-	// refresh loop to retry and it must not be polled (or warned about) every pass forever.
-	_, cached := o.load(discoveryKey{issuerURI: invalidIssuer})
-	r.False(cached, "malformed issuer URI should not be cached")
-
-	o.refreshOnce(context.Background())
-	_, cached = o.load(discoveryKey{issuerURI: invalidIssuer})
-	r.False(cached, "refresh should not resurrect a malformed issuer URI")
+	_, err := oidcDiscoveryURL("://invalid-url")
+	require.ErrorContains(t, err, "error parsing discovery URL")
 }
 
 // TestOIDCConfigDiscoveryErrorMasksCredentials asserts a discovery failure names the discovery
@@ -357,9 +457,9 @@ func TestOIDCConfigDiscoveryErrorMasksCredentials(t *testing.T) {
 			r.NoError(err)
 			issuerURL.User = url.UserPassword("client", "s3cret")
 			issuer := issuerURL.String()
-			o := newTestDiscoverer(issuer)
+			o := newTestDiscoverer(t)
 
-			_, err = o.get(context.Background(), testExtName, issuer, nil)
+			_, err = discoverSync(t, o, testExtensionSource, issuer, nil)
 			r.Error(err)
 			r.Contains(err.Error(), tt.errorContains+issuerURL.Host+wellKnownOpenIDConfPath)
 			r.NotContains(err.Error(), "s3cret", "the password should be masked")
@@ -408,7 +508,7 @@ func TestRedactURL(t *testing.T) {
 func TestOIDCConfigDiscoveryFailureBacksOff(t *testing.T) {
 	r := require.New(t)
 
-	o := newOIDCProviderConfigDiscoverer(func() []ir.GatewayExtension { return nil })
+	o := newTestDiscoverer(t)
 	o.failureRetryInterval = time.Second
 	o.cacheRefreshInterval = 4 * time.Second
 	discoveryErr := errors.New("boom")
@@ -438,10 +538,9 @@ func TestOIDCConfigDiscoveryFailureBacksOff(t *testing.T) {
 	r.Greater(time.Until(success.expiry), 3*time.Second)
 }
 
-// TestOIDCConfigDiscoveryShutdownDoesNotClobberCache asserts a refresh pass interrupted by
-// shutdown leaves cached configs alone. Overwriting a healthy entry with "context canceled"
-// would report a change, trigger a recomputation, and set Err on every OAuth2 extension on the
-// way out.
+// TestOIDCConfigDiscoveryShutdownDoesNotClobberCache asserts a refresh interrupted by shutdown
+// leaves cached configs alone. Overwriting a healthy entry with "context canceled" would set Err
+// on every OAuth2 extension on the way out.
 func TestOIDCConfigDiscoveryShutdownDoesNotClobberCache(t *testing.T) {
 	r := require.New(t)
 
@@ -463,49 +562,43 @@ func TestOIDCConfigDiscoveryShutdownDoesNotClobberCache(t *testing.T) {
 	defer close(release)
 
 	issuer := server.URL
-	o := newTestDiscoverer(issuer)
+	key := testKey(issuer, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	o := newTestDiscovererWithContext(t, ctx)
 
-	// Populate a healthy entry.
-	cfg, err := o.get(context.Background(), testExtName, issuer, nil)
+	cfg, err := discoverSync(t, o, testExtensionSource, issuer, nil)
 	r.NoError(err)
 	r.NotNil(cfg)
+	updates := waitUpdates(t, o)
 
-	assertCacheIntact := func(when string) {
-		got, ok := o.load(discoveryKey{issuerURI: issuer})
-		r.True(ok, "entry should still be cached %s", when)
-		r.NoError(got.err, "cached config should survive %s", when)
-		r.NotNil(got.cfg, "cached config should survive %s", when)
-		r.Equal("https://example.com/token", got.cfg.TokenEndpoint)
-	}
-
-	// Cancelled before the pass starts.
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	r.False(o.rediscover(ctx, discoveryKey{issuerURI: issuer}), "a cancelled pass should not report a change")
-	assertCacheIntact("cancellation before the pass")
-
-	// Cancelled while the request is in flight.
+	// Cancelled while a refresh is in flight.
 	serving.Store(true)
-	inflightCtx, cancelInflight := context.WithCancel(context.Background())
-	done := make(chan bool, 1)
-	go func() { done <- o.rediscover(inflightCtx, discoveryKey{issuerURI: issuer}) }()
+	o.expire(key)
+	o.refreshOnce()
 	require.Eventually(t, func() bool { return !serving.Load() }, 5*time.Second, 10*time.Millisecond,
 		"handler should have been entered")
-	cancelInflight()
+	cancel()
+	waitIdle(t, o)
 
-	select {
-	case changed := <-done:
-		r.False(changed, "a pass cancelled in flight should not report a change")
-	case <-time.After(5 * time.Second):
-		t.Fatal("rediscover did not return after cancellation")
-	}
-	assertCacheIntact("cancellation in flight")
+	got, ok := o.load(key)
+	r.True(ok, "entry should still be cached")
+	r.NoError(got.err, "cached config should survive shutdown")
+	r.Equal("https://example.com/token", got.cfg.TokenEndpoint)
+	r.Nil(got.flight, "the interrupted refresh should have released the entry")
+	r.Equal(updates, waitUpdates(t, o), "shutdown should not publish anything")
+
+	// And nothing starts once shut down.
+	o.expire(key)
+	o.refreshOnce()
+	o.mu.Lock()
+	r.Zero(o.inFlight)
+	o.mu.Unlock()
 }
 
 // TestOIDCDiscovererRunClampsNonPositiveInterval guards against time.NewTicker panicking when a
 // discoverer is built with a zero interval, as the pruning test does.
 func TestOIDCDiscovererRunClampsNonPositiveInterval(t *testing.T) {
-	o := newOIDCProviderConfigDiscoverer(func() []ir.GatewayExtension { return nil })
+	o := newOIDCProviderConfigDiscoverer(krt.NewStaticCollection[discoveryTarget](nil, nil))
 	o.failureRetryInterval = 0
 	o.cacheRefreshInterval = 0
 
@@ -528,7 +621,7 @@ func TestOIDCDiscovererRunClampsNonPositiveInterval(t *testing.T) {
 // TestOIDCConfigDiscoveryRetriesFailureAndRecovers covers the regression in
 // https://github.com/kgateway-dev/kgateway/issues/14497: an issuer that is unreachable when
 // the config is first discovered must be re-discovered by the refresh loop, and the recovery
-// must trigger a krt recomputation so the GatewayExtension stops reporting the error.
+// must re-translate the GatewayExtension so it stops reporting the error.
 func TestOIDCConfigDiscoveryRetriesFailureAndRecovers(t *testing.T) {
 	r := require.New(t)
 
@@ -551,26 +644,31 @@ func TestOIDCConfigDiscoveryRetriesFailureAndRecovers(t *testing.T) {
 	defer server.Close()
 
 	issuer := server.URL
-	o := newTestDiscoverer(issuer)
+	o := newTestDiscoverer(t)
 
 	// Initial translation fails, exactly as reported in the issue.
-	cfg, err := o.get(context.Background(), testExtName, issuer, nil)
+	cfg, err := discoverSync(t, o, testExtensionSource, issuer, nil)
 	r.Error(err)
 	r.Nil(cfg)
 	r.Contains(err.Error(), "unexpected status code 521")
 
 	// While the provider is still down, refreshing must not report a change: the error is
 	// identical, so krt should not be churned.
-	r.False(o.rediscover(context.Background(), discoveryKey{issuerURI: issuer}), "unchanged failure should not trigger recomputation")
+	updates := waitUpdates(t, o)
+	o.expire(testKey(issuer, nil))
+	refreshSync(t, o)
+	r.Equal(updates, waitUpdates(t, o), "an unchanged failure should not re-translate the extension")
 
 	// The provider comes back.
 	healthy.Store(true)
 
 	// The refresh loop re-discovers and reports the changed outcome.
-	r.True(o.rediscover(context.Background(), discoveryKey{issuerURI: issuer}), "recovery should trigger recomputation")
+	o.expire(testKey(issuer, nil))
+	refreshSync(t, o)
+	r.Greater(waitUpdates(t, o), updates, "recovery should re-translate the extension")
 
 	// A subsequent translation now sees the discovered config instead of the latched error.
-	cfg, err = o.get(context.Background(), testExtName, issuer, nil)
+	cfg, err = discoverSync(t, o, testExtensionSource, issuer, nil)
 	r.NoError(err)
 	r.NotNil(cfg)
 	r.Equal("https://example.com/token", cfg.TokenEndpoint)
@@ -600,19 +698,22 @@ func TestProviderBlipKeepsCachedConfig(t *testing.T) {
 	defer server.Close()
 
 	issuer := server.URL
-	o := newTestDiscoverer(issuer)
+	o := newTestDiscoverer(t)
 
 	// Steady state: discovery succeeded, translation is serving a real config.
-	cfg, err := o.get(context.Background(), testExtName, issuer, nil)
+	cfg, err := discoverSync(t, o, testExtensionSource, issuer, nil)
 	r.NoError(err)
 	r.Equal("https://example.com/token", cfg.TokenEndpoint)
 
 	// The provider blips and a refresh pass lands in the window.
 	healthy.Store(false)
-	r.False(o.rediscover(context.Background(), discoveryKey{issuerURI: issuer}), "a transient refresh failure should not trigger a recomputation")
+	updates := waitUpdates(t, o)
+	o.expire(testKey(issuer, nil))
+	refreshSync(t, o)
+	r.Equal(updates, waitUpdates(t, o), "a transient refresh failure should not re-translate the extension")
 
 	// What the next translation sees.
-	cfg, err = o.get(context.Background(), testExtName, issuer, nil)
+	cfg, err = discoverSync(t, o, testExtensionSource, issuer, nil)
 	r.NoError(err, "the last known good config should still be served during a blip")
 	r.NotNil(cfg, "the last known good config should still be served during a blip")
 	r.Equal("https://example.com/token", cfg.TokenEndpoint)
@@ -643,11 +744,11 @@ func TestProviderBlipBacksOffAndPicksUpChanges(t *testing.T) {
 	defer server.Close()
 
 	issuer := server.URL
-	o := newTestDiscoverer(issuer)
+	o := newTestDiscoverer(t)
 	o.failureRetryInterval = time.Second
 	o.cacheRefreshInterval = 4 * time.Second
 
-	_, err := o.get(context.Background(), testExtName, issuer, nil)
+	_, err := discoverSync(t, o, testExtensionSource, issuer, nil)
 	r.NoError(err)
 
 	// Two failed refresh passes while stale-serving: the retry backs off 1s -> 2s rather than
@@ -655,9 +756,10 @@ func TestProviderBlipBacksOffAndPicksUpChanges(t *testing.T) {
 	healthy.Store(false)
 	for _, want := range []time.Duration{time.Second, 2 * time.Second} {
 		before := time.Now()
-		r.False(o.rediscover(context.Background(), discoveryKey{issuerURI: issuer}))
+		o.expire(testKey(issuer, nil))
+		refreshSync(t, o)
 
-		result, ok := o.load(discoveryKey{issuerURI: issuer})
+		result, ok := o.load(testKey(issuer, nil))
 		r.True(ok)
 		r.NotNil(result.cfg, "the last known good config must be retained across every failure")
 		r.NoError(result.err)
@@ -670,18 +772,19 @@ func TestProviderBlipBacksOffAndPicksUpChanges(t *testing.T) {
 	token.Store("https://example.com/token/v2")
 	healthy.Store(true)
 
-	r.True(o.rediscover(context.Background(), discoveryKey{issuerURI: issuer}), "a changed config must trigger a recomputation")
-	cfg, err := o.get(context.Background(), testExtName, issuer, nil)
+	o.expire(testKey(issuer, nil))
+	refreshSync(t, o)
+	cfg, err := discoverSync(t, o, testExtensionSource, issuer, nil)
 	r.NoError(err)
 	r.Equal("https://example.com/token/v2", cfg.TokenEndpoint)
 
-	result, ok := o.load(discoveryKey{issuerURI: issuer})
+	result, ok := o.load(testKey(issuer, nil))
 	r.True(ok)
 	r.Equal(0, result.failures, "a successful refresh resets the backoff")
 }
 
 // TestOIDCConfigDiscoveryRefreshLoopRecovers exercises the same recovery through the running
-// refresh loop rather than by calling rediscover() directly.
+// refresh loop rather than by refreshing explicitly.
 func TestOIDCConfigDiscoveryRefreshLoopRecovers(t *testing.T) {
 	r := require.New(t)
 
@@ -701,79 +804,55 @@ func TestOIDCConfigDiscoveryRefreshLoopRecovers(t *testing.T) {
 	defer server.Close()
 
 	issuer := server.URL
-	o := newTestDiscoverer(issuer)
+	o := newTestDiscoverer(t)
 
-	_, err := o.get(context.Background(), testExtName, issuer, nil)
+	_, err := discoverSync(t, o, testExtensionSource, issuer, nil)
 	r.Error(err)
 
-	ctx := t.Context()
-	go o.run(ctx)
+	go o.refreshLoop(t.Context())
 
 	healthy.Store(true)
 
 	require.Eventually(t, func() bool {
-		cfg, err := o.get(context.Background(), testExtName, issuer, nil)
+		cfg, err := discoverSync(t, o, testExtensionSource, issuer, nil)
 		return err == nil && cfg != nil && cfg.TokenEndpoint == "https://example.com/token"
 	}, 5*time.Second, 10*time.Millisecond, "refresh loop should re-discover the recovered provider")
 }
 
-// TestOIDCConfigDiscoveryPrunesDeletedIssuers asserts the refresh loop stops polling an issuer
-// once no GatewayExtension references it, so a deleted or re-pointed extension does not leave
-// kgateway contacting a dead endpoint forever.
+// TestOIDCConfigDiscoveryPrunesDeletedIssuers asserts an entry no extension reads any more is
+// dropped, with its state, and no longer polled.
 func TestOIDCConfigDiscoveryPrunesDeletedIssuers(t *testing.T) {
 	r := require.New(t)
 
-	var requestCount atomic.Int64
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		requestCount.Add(1)
-		config := oidcProviderConfig{
-			TokenEndpoint:         "https://example.com/token",
-			AuthorizationEndpoint: "https://example.com/auth",
-		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(config)
-	}))
-	defer server.Close()
-
+	server, requestCount := newHealthyIssuer(t, "https://example.com/token")
 	issuer := server.URL
+	key := testKey(issuer, nil)
+	o := newTestDiscoverer(t)
 
-	var live atomic.Bool
-	live.Store(true)
-	o := newOIDCProviderConfigDiscoverer(func() []ir.GatewayExtension {
-		if !live.Load() {
-			return nil
-		}
-		return []ir.GatewayExtension{testExtension(issuer)}
-	})
-	// Expire immediately so every refresh pass re-discovers a live issuer.
-	o.cacheRefreshInterval = 0
-	o.failureRetryInterval = 0
-
-	_, err := o.get(context.Background(), testExtName, issuer, nil)
+	_, err := discoverSync(t, o, testExtensionSource, issuer, nil)
 	r.NoError(err)
 	r.Equal(int64(1), requestCount.Load())
 
-	// While referenced, a refresh pass re-discovers.
-	o.refreshOnce(context.Background())
+	// While the extension exists, its entry is refreshed.
+	o.expire(key)
+	refreshSync(t, o)
 	r.Equal(int64(2), requestCount.Load())
-	_, cached := o.load(discoveryKey{issuerURI: issuer})
-	r.True(cached)
 
-	// Once the GatewayExtension is gone, the entry is pruned and no longer polled.
-	live.Store(false)
-	o.refreshOnce(context.Background())
-	_, cached = o.load(discoveryKey{issuerURI: issuer})
-	r.False(cached, "issuer with no referencing GatewayExtension should be pruned")
+	// The extension goes away, or stops relying on discovery.
+	o.dropTarget(testExtensionSource)
+	require.Eventually(t, func() bool {
+		_, cached := o.load(key)
+		return !cached && o.stateOf(testExtensionSource) == nil
+	}, 5*time.Second, 5*time.Millisecond, "an entry nothing reads should be dropped with its state")
 
-	countAfterPrune := requestCount.Load()
-	o.refreshOnce(context.Background())
-	r.Equal(countAfterPrune, requestCount.Load(), "pruned issuer should not be polled")
+	refreshSync(t, o)
+	r.Equal(int64(2), requestCount.Load(), "a dropped entry should not be polled")
 }
 
-// TestOIDCDiscoveryRequired pins the predicate that defines "this extension will call
-// discoverer.get()". buildOAuth2ProviderConfig and the refresh loop's live set both use it, so a
-// change here silently changes which issuers are polled: widening it polls issuers nobody reads,
-// narrowing it prunes entries that are still needed and re-latches discovery failures.
+// TestOIDCDiscoveryRequired pins the predicate that defines "this extension reads a discovered
+// config". buildOAuth2ProviderConfig and newOIDCDiscoveryTargets both use it, so a change here
+// silently changes which issuers are polled: widening it polls issuers nobody reads, narrowing it
+// leaves extensions pending forever.
 func TestOIDCDiscoveryRequired(t *testing.T) {
 	const uri = kgwv1a1.HttpsUri("https://idp.example.com/x")
 	issuer := "https://idp.example.com"
@@ -852,62 +931,23 @@ func TestOIDCDiscoveryRequired(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			require.Equal(t, tt.want, oidcDiscoveryRequired(tt.in))
-
-			// oidcDiscoveryConsumers must agree: it names exactly the extensions whose cache
-			// entries the refresh loop retains.
-			ext := ir.GatewayExtension{
-				ObjectSource: ir.ObjectSource{Namespace: "ns", Name: "ext"},
-				OAuth2:       tt.in,
-			}
-			got := oidcDiscoveryConsumers([]ir.GatewayExtension{ext})
-			if tt.want {
-				require.Equal(t, sets.New(ext.ResourceName()), got)
-			} else {
-				require.Empty(t, got)
-			}
 		})
 	}
 }
 
-// TestOIDCDiscoveryConsumersSharedIssuer asserts that only the extension still discovering
-// from a shared issuer is reported, so the other one filling in every endpoint releases its
-// binding without dropping the entry the first still reads.
-func TestOIDCDiscoveryConsumersSharedIssuer(t *testing.T) {
-	issuer := "https://idp.example.com"
-	uri := kgwv1a1.HttpsUri("https://idp.example.com/x")
-
-	needsDiscovery := &kgwv1a1.OAuth2Provider{IssuerURI: &issuer}
-	fullyExplicit := &kgwv1a1.OAuth2Provider{
-		IssuerURI:             &issuer,
-		TokenEndpoint:         new(uri),
-		AuthorizationEndpoint: new(uri),
-		EndSessionEndpoint:    new(uri),
-	}
-
-	explicitExt := ir.GatewayExtension{
-		ObjectSource: ir.ObjectSource{Namespace: "ns", Name: "explicit"},
-		OAuth2:       fullyExplicit,
-	}
-	discoveringExt := ir.GatewayExtension{
-		ObjectSource: ir.ObjectSource{Namespace: "ns", Name: "discovering"},
-		OAuth2:       needsDiscovery,
-	}
-
-	require.Equal(t, sets.New(discoveringExt.ResourceName()),
-		oidcDiscoveryConsumers([]ir.GatewayExtension{explicitExt, discoveringExt}),
-		"only the extension that still discovers should keep its binding")
-}
-
-// TestOIDCConfigDiscoveryPrunesIssuerNoLongerDiscovered covers the transition the deletion-based
-// prune test does not: the GatewayExtension still exists and still names the issuer, but every
-// endpoint is now configured explicitly, so nothing reads the discovered config any more.
-func TestOIDCConfigDiscoveryPrunesIssuerNoLongerDiscovered(t *testing.T) {
+// TestOIDCConfigDiscoveryNullDocument asserts a provider answering with a JSON null is reported
+// as a failure, and retried like one: otherwise the entry would never settle, and the extension
+// would stay pending without ever being retried.
+func TestOIDCConfigDiscoveryNullDocument(t *testing.T) {
 	r := require.New(t)
 
-	var requestCount atomic.Int64
+	var valid atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		requestCount.Add(1)
 		w.Header().Set("Content-Type", "application/json")
+		if !valid.Load() {
+			w.Write([]byte("null"))
+			return
+		}
 		json.NewEncoder(w).Encode(oidcProviderConfig{
 			TokenEndpoint:         "https://example.com/token",
 			AuthorizationEndpoint: "https://example.com/auth",
@@ -916,39 +956,160 @@ func TestOIDCConfigDiscoveryPrunesIssuerNoLongerDiscovered(t *testing.T) {
 	defer server.Close()
 
 	issuer := server.URL
-	uri := kgwv1a1.HttpsUri("https://example.com/x")
+	o := newTestDiscoverer(t)
 
-	// The extension starts out relying on discovery, then is edited to spell out every endpoint
-	// while keeping issuerURI.
-	ext := &kgwv1a1.OAuth2Provider{IssuerURI: &issuer}
-	o := newOIDCProviderConfigDiscoverer(func() []ir.GatewayExtension {
-		return []ir.GatewayExtension{{ObjectSource: testExtensionSource, OAuth2: ext}}
-	})
-	// Expire immediately so every pass re-discovers whatever is still live.
-	o.cacheRefreshInterval = 0
-	o.failureRetryInterval = 0
+	_, err := discoverSync(t, o, testExtensionSource, issuer, nil)
+	r.ErrorContains(err, "empty OpenID provider config at "+issuer+wellKnownOpenIDConfPath)
 
-	_, err := o.get(context.Background(), testExtName, issuer, nil)
+	valid.Store(true)
+	o.expire(testKey(issuer, nil))
+	refreshSync(t, o)
+	cfg, err := discoverSync(t, o, testExtensionSource, issuer, nil)
+	r.NoError(err, "the extension should recover once the provider serves a document")
+	r.Equal("https://example.com/token", cfg.TokenEndpoint)
+}
+
+func TestDiscoveryTargetEquals(t *testing.T) {
+	base := discoveryTarget{
+		ext:          "ext",
+		namespace:    "ns",
+		key:          testKey("https://idp.example.com", nil),
+		discoveryURL: "https://idp.example.com" + wellKnownOpenIDConfPath,
+	}
+	require.True(t, base.Equals(base))
+
+	// tls is covered by key.tlsDigest.
+	withTLS := base
+	withTLS.tls = &ir.UpstreamTLSValidation{}
+	require.True(t, base.Equals(withTLS), "trust material is compared through the key's digest")
+
+	for name, change := range map[string]func(*discoveryTarget){
+		"ext":          func(t *discoveryTarget) { t.ext = "other" },
+		"namespace":    func(t *discoveryTarget) { t.namespace = "other" },
+		"issuer":       func(t *discoveryTarget) { t.key.issuerURI = "https://other.example.com" },
+		"trust":        func(t *discoveryTarget) { t.key.tlsDigest = "digest" },
+		"discoveryURL": func(t *discoveryTarget) { t.discoveryURL = "https://other.example.com" },
+	} {
+		other := base
+		change(&other)
+		require.False(t, base.Equals(other), "a different %s should not be equal", name)
+	}
+}
+
+func TestOIDCDiscoveryStateEquals(t *testing.T) {
+	base := oidcDiscoveryState{
+		ext: "ext",
+		key: testKey("https://idp.example.com", nil),
+		cfg: &oidcProviderConfig{TokenEndpoint: "https://idp.example.com/token"},
+	}
+	require.True(t, base.Equals(base))
+
+	sameCfg := base
+	sameCfg.cfg = &oidcProviderConfig{TokenEndpoint: "https://idp.example.com/token"}
+	require.True(t, base.Equals(sameCfg), "configs are compared by value")
+
+	failed := oidcDiscoveryState{ext: "ext", key: base.key, err: errors.New("boom")}
+	failedAgain := oidcDiscoveryState{ext: "ext", key: base.key, err: errors.New("boom")}
+	require.True(t, failed.Equals(failedAgain), "errors are compared by message")
+
+	for name, other := range map[string]oidcDiscoveryState{
+		"ext": {ext: "other", key: base.key, cfg: base.cfg},
+		"key": {ext: "ext", key: testKey("https://other.example.com", nil), cfg: base.cfg},
+		"cfg": {ext: "ext", key: base.key, cfg: &oidcProviderConfig{TokenEndpoint: "https://other.example.com/token"}},
+		"err": {ext: "ext", key: base.key, err: errors.New("boom")},
+	} {
+		require.False(t, base.Equals(other), "a different %s should not be equal", name)
+	}
+	require.False(t, failed.Equals(oidcDiscoveryState{ext: "ext", key: base.key, err: errors.New("other")}),
+		"a different error message should not be equal")
+}
+
+// TestDiscoveryTargetAccepts pins which published states an extension builds from: its own
+// entry's outcome, or a working document for the same issuer under other trust material.
+func TestDiscoveryTargetAccepts(t *testing.T) {
+	ca := &ir.UpstreamTLSValidation{CAPEM: "ca"}
+	target := discoveryTarget{key: testKey("https://idp.example.com", nil)}
+	doc := &oidcProviderConfig{TokenEndpoint: "https://idp.example.com/token"}
+
+	tests := []struct {
+		name  string
+		state *oidcDiscoveryState
+		want  bool
+	}{
+		{name: "no state", state: nil, want: false},
+		{name: "own entry's document", state: &oidcDiscoveryState{key: target.key, cfg: doc}, want: true},
+		{name: "own entry's failure", state: &oidcDiscoveryState{key: target.key, err: errors.New("boom")}, want: true},
+		{
+			name:  "own entry pending",
+			state: &oidcDiscoveryState{key: target.key, err: pendingDiscoveryErr("https://idp.example.com", "")},
+			want:  true,
+		},
+		{
+			name:  "same issuer's document under other trust material",
+			state: &oidcDiscoveryState{key: testKey("https://idp.example.com", ca), cfg: doc},
+			want:  true,
+		},
+		{
+			name:  "same issuer's failure under other trust material",
+			state: &oidcDiscoveryState{key: testKey("https://idp.example.com", ca), err: errors.New("boom")},
+			want:  false,
+		},
+		{
+			name:  "another issuer's document",
+			state: &oidcDiscoveryState{key: testKey("https://other.example.com", nil), cfg: doc},
+			want:  false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, target.accepts(tt.state))
+		})
+	}
+}
+
+// TestOIDCCARotationKeepsWorkingDocument asserts a change to the trust material of an extension's
+// issuer, as a CA rotation of its backend makes, keeps the extension on its issuer's document
+// while the issuer is discovered again under the new trust material, rather than reporting it
+// pending; and that the document discovered under the new trust material then replaces it.
+func TestOIDCCARotationKeepsWorkingDocument(t *testing.T) {
+	r := require.New(t)
+
+	server := newGatedIssuer(t, "https://idp.example.com/token")
+	issuer := server.URL
+	oldCA := &ir.UpstreamTLSValidation{CAPEM: unrelatedCAPEM(t)}
+	newCA := &ir.UpstreamTLSValidation{CAPEM: unrelatedCAPEM(t)}
+	o := newTestDiscoverer(t)
+
+	server.release(0)
+	_, err := discoverSync(t, o, testExtensionSource, issuer, oldCA)
 	r.NoError(err)
-	r.Equal(int64(1), requestCount.Load())
 
-	// While discovery is still required, the entry is refreshed.
-	o.refreshOnce(context.Background())
-	r.Equal(int64(2), requestCount.Load())
-	_, cached := o.load(discoveryKey{issuerURI: issuer})
-	r.True(cached)
+	// The CA rotates; the issuer's discovery under the new CA is held.
+	o.setTarget(testExtensionSource, issuer, newCA)
+	require.Eventually(t, func() bool { return server.requests.Load() == 2 }, 5*time.Second, 5*time.Millisecond)
+	rotated := testTarget(testExtensionSource, issuer, newCA)
+	for range 10 {
+		state := o.stateOf(testExtensionSource)
+		r.True(rotated.accepts(state), "the extension should keep building from its issuer's document")
+		r.NoError(state.err)
+		r.Equal("https://idp.example.com/token", state.cfg.TokenEndpoint)
+		time.Sleep(10 * time.Millisecond)
+	}
 
-	// The user fills in every endpoint. buildOAuth2ProviderConfig will no longer call get() for
-	// this extension, so the cached entry must be dropped rather than polled forever.
-	ext.TokenEndpoint = new(uri)
-	ext.AuthorizationEndpoint = new(uri)
-	ext.EndSessionEndpoint = new(uri)
+	// Rotated back before that completes: still the same issuer's document.
+	o.setTarget(testExtensionSource, issuer, oldCA)
+	require.Eventually(t, func() bool { return server.requests.Load() == 3 }, 5*time.Second, 5*time.Millisecond)
+	r.True(testTarget(testExtensionSource, issuer, oldCA).accepts(o.stateOf(testExtensionSource)))
 
-	o.refreshOnce(context.Background())
-	_, cached = o.load(discoveryKey{issuerURI: issuer})
-	r.False(cached, "issuer should be pruned once no extension discovers from it")
-
-	countAfterPrune := requestCount.Load()
-	o.refreshOnce(context.Background())
-	r.Equal(countAfterPrune, requestCount.Load(), "pruned issuer should not be polled")
+	// Rotated again, and this time the discovery completes.
+	server.release(2)
+	_, err = discoverSync(t, o, testExtensionSource, issuer, oldCA)
+	r.NoError(err)
+	o.setTarget(testExtensionSource, issuer, newCA)
+	require.Eventually(t, func() bool { return server.requests.Load() == 4 }, 5*time.Second, 5*time.Millisecond)
+	server.release(3)
+	cfg, err := discoverSync(t, o, testExtensionSource, issuer, newCA)
+	r.NoError(err)
+	r.Equal("https://idp.example.com/token", cfg.TokenEndpoint)
+	r.Equal(rotated.key, o.stateOf(testExtensionSource).key, "the new trust material's outcome should replace the kept document")
 }
