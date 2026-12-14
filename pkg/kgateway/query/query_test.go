@@ -2,6 +2,7 @@ package query_test
 
 import (
 	"context"
+	"testing"
 	"time"
 
 	"istio.io/istio/pkg/kube/krt"
@@ -15,7 +16,6 @@ import (
 	gwv1a2 "sigs.k8s.io/gateway-api/apis/v1alpha2"
 	gwv1b1 "sigs.k8s.io/gateway-api/apis/v1beta1"
 
-	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	apisettings "github.com/kgateway-dev/kgateway/v2/api/settings"
@@ -30,11 +30,12 @@ import (
 
 //go:generate go tool go.uber.org/mock/mockgen -destination mocks/mock_queries.go -package mocks github.com/kgateway-dev/kgateway/v2/pkg/kgateway/query GatewayQueries
 
-var _ = Describe("Query", func() {
-	Describe("GetSecretRef", func() {
-		It("should get secret from different ns if we have a ref grant", func() {
+func TestQuery(t *testing.T) {
+	t.Run("GetSecretRef", func(t *testing.T) {
+		t.Run("should get secret from different ns if we have a ref grant", func(t *testing.T) {
+			g := NewWithT(t)
 			rg := refGrantSecret()
-			gq := newQueries(GinkgoT(), secret("default2"), rg)
+			gq := newQueries(t, secret("default2"), rg)
 			ref := gwv1.SecretObjectReference{
 				Name:      "foo",
 				Namespace: nsptr("default2"),
@@ -44,15 +45,16 @@ var _ = Describe("Query", func() {
 				Kind:  "Gateway",
 			}
 			backend, err := gq.GetSecretForRef(krt.TestingDummyContext{}, context.Background(), fromGk, "default", ref)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(backend).NotTo(BeNil())
-			Expect(backend.GetName()).To(Equal("foo"))
-			Expect(backend.GetNamespace()).To(Equal("default2"))
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(backend).NotTo(BeNil())
+			g.Expect(backend.GetName()).To(Equal("foo"))
+			g.Expect(backend.GetNamespace()).To(Equal("default2"))
 		})
 	})
 
-	Describe("Get Routes", func() {
-		It("should get http routes for listener", func() {
+	t.Run("Get Routes", func(t *testing.T) {
+		t.Run("should get http routes for listener", func(t *testing.T) {
+			g := NewWithT(t)
 			gwWithListener := gw()
 			gwWithListener.Spec.Listeners = []gwv1.Listener{
 				{
@@ -67,16 +69,17 @@ var _ = Describe("Query", func() {
 				},
 			}
 
-			gq := newQueries(GinkgoT(), hr)
+			gq := newQueries(t, hr)
 			routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gwWithListener})
 
-			Expect(err).NotTo(HaveOccurred())
-			Expect(routes.RouteErrors).To(BeEmpty())
-			Expect(routes.GetListenerResult(gwWithListener, "foo").Error).NotTo(HaveOccurred())
-			Expect(routes.GetListenerResult(gwWithListener, "foo").Routes).To(HaveLen(1))
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(routes.RouteErrors).To(BeEmpty())
+			g.Expect(routes.GetListenerResult(gwWithListener, "foo").Error).NotTo(HaveOccurred())
+			g.Expect(routes.GetListenerResult(gwWithListener, "foo").Routes).To(HaveLen(1))
 		})
 
-		It("should get http routes in other ns for listener", func() {
+		t.Run("should get http routes in other ns for listener", func(t *testing.T) {
+			g := NewWithT(t)
 			gwWithListener := gw()
 			all := gwv1.NamespacesFromAll
 			gwWithListener.Spec.Listeners = []gwv1.Listener{
@@ -99,17 +102,18 @@ var _ = Describe("Query", func() {
 				},
 			}
 
-			gq := newQueries(GinkgoT(), hr)
+			gq := newQueries(t, hr)
 
 			routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gwWithListener})
 
-			Expect(err).NotTo(HaveOccurred())
-			Expect(routes.RouteErrors).To(BeEmpty())
-			Expect(routes.GetListenerResult(gwWithListener, "foo").Error).NotTo(HaveOccurred())
-			Expect(routes.GetListenerResult(gwWithListener, "foo").Routes).To(HaveLen(1))
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(routes.RouteErrors).To(BeEmpty())
+			g.Expect(routes.GetListenerResult(gwWithListener, "foo").Error).NotTo(HaveOccurred())
+			g.Expect(routes.GetListenerResult(gwWithListener, "foo").Routes).To(HaveLen(1))
 		})
 
-		It("should ignore http routes for wrong kind", func() {
+		t.Run("should ignore http routes for wrong kind", func(t *testing.T) {
+			g := NewWithT(t)
 			gwWithListener := gw()
 			gwWithListener.Spec.Listeners = []gwv1.Listener{
 				{
@@ -126,14 +130,15 @@ var _ = Describe("Query", func() {
 				},
 			}
 
-			gq := newQueries(GinkgoT(), hr)
+			gq := newQueries(t, hr)
 			routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gwWithListener})
 
-			Expect(err).NotTo(HaveOccurred())
-			Expect(routes.RouteErrors).To(BeEmpty())
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(routes.RouteErrors).To(BeEmpty())
 		})
 
-		It("should error with invalid label selector", func() {
+		t.Run("should error with invalid label selector", func(t *testing.T) {
+			g := NewWithT(t)
 			gwWithListener := gw()
 			selector := gwv1.NamespacesFromSelector
 			gwWithListener.Spec.Listeners = []gwv1.Listener{
@@ -153,14 +158,15 @@ var _ = Describe("Query", func() {
 				Name: gwv1.ObjectName(gwWithListener.Name),
 			})
 
-			gq := newQueries(GinkgoT(), hr)
+			gq := newQueries(t, hr)
 			routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gwWithListener})
 
-			Expect(err).NotTo(HaveOccurred())
-			Expect(routes.GetListenerResult(gwWithListener, "foo").Error).To(MatchError("selector must be set"))
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(routes.GetListenerResult(gwWithListener, "foo").Error).To(MatchError("selector must be set"))
 		})
 
-		It("should error when listeners do not allow route", func() {
+		t.Run("should error when listeners do not allow route", func(t *testing.T) {
+			g := NewWithT(t)
 			gwWithListener := gw()
 			gwWithListener.Spec.Listeners = []gwv1.Listener{
 				{
@@ -183,16 +189,17 @@ var _ = Describe("Query", func() {
 				Name: gwv1.ObjectName(gwWithListener.Name),
 			})
 
-			gq := newQueries(GinkgoT(), hr)
+			gq := newQueries(t, hr)
 			routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gwWithListener})
 
-			Expect(err).NotTo(HaveOccurred())
-			Expect(routes.RouteErrors[0].Error.E).To(MatchError(query.ErrNotAllowedByListeners))
-			Expect(routes.RouteErrors[0].Error.Reason).To(Equal(gwv1.RouteReasonNotAllowedByListeners))
-			Expect(routes.RouteErrors[0].ParentRef).To(Equal(hr.Spec.ParentRefs[0]))
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(routes.RouteErrors[0].Error.E).To(MatchError(query.ErrNotAllowedByListeners))
+			g.Expect(routes.RouteErrors[0].Error.Reason).To(Equal(gwv1.RouteReasonNotAllowedByListeners))
+			g.Expect(routes.RouteErrors[0].ParentRef).To(Equal(hr.Spec.ParentRefs[0]))
 		})
 
-		It("should NOT error when one listener allows route", func() {
+		t.Run("should NOT error when one listener allows route", func(t *testing.T) {
+			g := NewWithT(t)
 			gwWithListener := gw()
 			gwWithListener.Spec.Listeners = []gwv1.Listener{
 				{
@@ -212,18 +219,19 @@ var _ = Describe("Query", func() {
 				Name: gwv1.ObjectName(gwWithListener.Name),
 			})
 
-			gq := newQueries(GinkgoT(), hr)
+			gq := newQueries(t, hr)
 			routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gwWithListener})
 
-			Expect(err).NotTo(HaveOccurred())
-			Expect(routes.RouteErrors).To(BeEmpty())
-			Expect(routes.GetListenerResult(gwWithListener, "foo2").Routes).To(HaveLen(1))
-			Expect(routes.GetListenerResult(gwWithListener, "foo2").Error).NotTo(HaveOccurred())
-			Expect(routes.GetListenerResult(gwWithListener, "foo").Routes).To(BeEmpty())
-			Expect(routes.GetListenerResult(gwWithListener, "foo").Error).NotTo(HaveOccurred())
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(routes.RouteErrors).To(BeEmpty())
+			g.Expect(routes.GetListenerResult(gwWithListener, "foo2").Routes).To(HaveLen(1))
+			g.Expect(routes.GetListenerResult(gwWithListener, "foo2").Error).NotTo(HaveOccurred())
+			g.Expect(routes.GetListenerResult(gwWithListener, "foo").Routes).To(BeEmpty())
+			g.Expect(routes.GetListenerResult(gwWithListener, "foo").Error).NotTo(HaveOccurred())
 		})
 
-		It("should error when listeners don't match route", func() {
+		t.Run("should error when listeners don't match route", func(t *testing.T) {
+			g := NewWithT(t)
 			gwWithListener := gw()
 			gwWithListener.Spec.Listeners = []gwv1.Listener{
 				{
@@ -244,16 +252,17 @@ var _ = Describe("Query", func() {
 				Port: &port,
 			})
 
-			gq := newQueries(GinkgoT(), hr)
+			gq := newQueries(t, hr)
 			routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gwWithListener})
 
-			Expect(err).NotTo(HaveOccurred())
-			Expect(routes.RouteErrors[0].Error.E).To(MatchError(query.ErrNoMatchingParent))
-			Expect(routes.RouteErrors[0].Error.Reason).To(Equal(gwv1.RouteReasonNoMatchingParent))
-			Expect(routes.RouteErrors[0].ParentRef).To(Equal(hr.Spec.ParentRefs[0]))
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(routes.RouteErrors[0].Error.E).To(MatchError(query.ErrNoMatchingParent))
+			g.Expect(routes.RouteErrors[0].Error.Reason).To(Equal(gwv1.RouteReasonNoMatchingParent))
+			g.Expect(routes.RouteErrors[0].ParentRef).To(Equal(hr.Spec.ParentRefs[0]))
 		})
 
-		It("should NOT error when one listener match route", func() {
+		t.Run("should NOT error when one listener match route", func(t *testing.T) {
+			g := NewWithT(t)
 			gwWithListener := gw()
 			gwWithListener.Spec.Listeners = []gwv1.Listener{
 				{
@@ -274,16 +283,17 @@ var _ = Describe("Query", func() {
 				Port: &port,
 			})
 
-			gq := newQueries(GinkgoT(), hr)
+			gq := newQueries(t, hr)
 			routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gwWithListener})
 
-			Expect(err).NotTo(HaveOccurred())
-			Expect(routes.RouteErrors).To(BeEmpty())
-			Expect(routes.GetListenerResult(gwWithListener, "foo2").Routes).To(HaveLen(1))
-			Expect(routes.GetListenerResult(gwWithListener, "foo").Routes).To(BeEmpty())
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(routes.RouteErrors).To(BeEmpty())
+			g.Expect(routes.GetListenerResult(gwWithListener, "foo2").Routes).To(HaveLen(1))
+			g.Expect(routes.GetListenerResult(gwWithListener, "foo").Routes).To(BeEmpty())
 		})
 
-		It("should error when listeners hostnames don't intersect", func() {
+		t.Run("should error when listeners hostnames don't intersect", func(t *testing.T) {
+			g := NewWithT(t)
 			gwWithListener := gw()
 			var hostname gwv1.Hostname = "foo.com"
 			var hostname2 gwv1.Hostname = "foo2.com"
@@ -307,16 +317,17 @@ var _ = Describe("Query", func() {
 				Name: gwv1.ObjectName(gwWithListener.Name),
 			})
 
-			gq := newQueries(GinkgoT(), hr)
+			gq := newQueries(t, hr)
 			routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gwWithListener})
 
-			Expect(err).NotTo(HaveOccurred())
-			Expect(routes.RouteErrors[0].Error.E).To(MatchError(query.ErrNoMatchingListenerHostname))
-			Expect(routes.RouteErrors[0].Error.Reason).To(Equal(gwv1.RouteReasonNoMatchingListenerHostname))
-			Expect(routes.RouteErrors[0].ParentRef).To(Equal(hr.Spec.ParentRefs[0]))
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(routes.RouteErrors[0].Error.E).To(MatchError(query.ErrNoMatchingListenerHostname))
+			g.Expect(routes.RouteErrors[0].Error.Reason).To(Equal(gwv1.RouteReasonNoMatchingListenerHostname))
+			g.Expect(routes.RouteErrors[0].ParentRef).To(Equal(hr.Spec.ParentRefs[0]))
 		})
 
-		It("should NOT error when one listener hostname do intersect", func() {
+		t.Run("should NOT error when one listener hostname do intersect", func(t *testing.T) {
+			g := NewWithT(t)
 			gwWithListener := gw()
 			var hostname gwv1.Hostname = "foo.com"
 			var hostname2 gwv1.Hostname = "bar.com"
@@ -340,16 +351,17 @@ var _ = Describe("Query", func() {
 				Name: gwv1.ObjectName(gwWithListener.Name),
 			})
 
-			gq := newQueries(GinkgoT(), hr)
+			gq := newQueries(t, hr)
 			routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gwWithListener})
 
-			Expect(err).NotTo(HaveOccurred())
-			Expect(routes.RouteErrors).To(BeEmpty())
-			Expect(routes.GetListenerResult(gwWithListener, "foo2").Routes).To(HaveLen(1))
-			Expect(routes.GetListenerResult(gwWithListener, "foo").Routes).To(BeEmpty())
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(routes.RouteErrors).To(BeEmpty())
+			g.Expect(routes.GetListenerResult(gwWithListener, "foo2").Routes).To(HaveLen(1))
+			g.Expect(routes.GetListenerResult(gwWithListener, "foo").Routes).To(BeEmpty())
 		})
 
-		It("should error for one parent ref but not the other", func() {
+		t.Run("should error for one parent ref but not the other", func(t *testing.T) {
+			g := NewWithT(t)
 			gwWithListener := gw()
 			var hostname gwv1.Hostname = "foo.com"
 			gwWithListener.Spec.Listeners = []gwv1.Listener{
@@ -369,22 +381,24 @@ var _ = Describe("Query", func() {
 				Name: gwv1.ObjectName(gwWithListener.Name),
 			})
 
-			gq := newQueries(GinkgoT(), hr)
+			gq := newQueries(t, hr)
 			routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gwWithListener})
 
-			Expect(err).NotTo(HaveOccurred())
-			Expect(routes.RouteErrors).To(HaveLen(1))
-			Expect(routes.GetListenerResult(gwWithListener, "foo").Routes).To(HaveLen(1))
-			Expect(routes.GetListenerResult(gwWithListener, "foo").Routes[0].ParentRef).To(Equal(gwv1.ParentReference{
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(routes.RouteErrors).To(HaveLen(1))
+			g.Expect(routes.GetListenerResult(gwWithListener, "foo").Routes).To(HaveLen(1))
+			g.Expect(routes.GetListenerResult(gwWithListener, "foo").Routes[0].ParentRef).To(Equal(gwv1.ParentReference{
 				Name: hr.Spec.ParentRefs[1].Name,
 			}))
-			Expect(routes.RouteErrors[0].Error.E).To(MatchError(query.ErrNoMatchingParent))
-			Expect(routes.RouteErrors[0].Error.Reason).To(Equal(gwv1.RouteReasonNoMatchingParent))
-			Expect(routes.RouteErrors[0].ParentRef).To(Equal(hr.Spec.ParentRefs[0]))
+			g.Expect(routes.RouteErrors[0].Error.E).To(MatchError(query.ErrNoMatchingParent))
+			g.Expect(routes.RouteErrors[0].Error.Reason).To(Equal(gwv1.RouteReasonNoMatchingParent))
+			g.Expect(routes.RouteErrors[0].ParentRef).To(Equal(hr.Spec.ParentRefs[0]))
 		})
 
-		Context("test host intersection", func() {
-			expectHostnamesToMatch := func(lh string, rh []string, expectedHostnames ...string) {
+		t.Run("test host intersection", func(t *testing.T) {
+			expectHostnamesToMatch := func(t *testing.T, lh string, rh []string, expectedHostnames ...string) {
+				t.Helper()
+				g := NewWithT(t)
 				gwWithListener := gw()
 				gwWithListener.Spec.Listeners = []gwv1.Listener{
 					{
@@ -395,7 +409,6 @@ var _ = Describe("Query", func() {
 				if lh != "" {
 					h := gwv1.Hostname(lh)
 					gwWithListener.Spec.Listeners[0].Hostname = &h
-
 				}
 
 				hr := httpRoute()
@@ -406,46 +419,47 @@ var _ = Describe("Query", func() {
 					Name: gwv1.ObjectName(gwWithListener.Name),
 				})
 
-				gq := newQueries(GinkgoT(), hr)
+				gq := newQueries(t, hr)
 				routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gwWithListener})
 
-				Expect(err).NotTo(HaveOccurred())
+				g.Expect(err).NotTo(HaveOccurred())
 				if expectedHostnames == nil {
 					expectedHostnames = []string{}
 				}
-				Expect(routes.GetListenerResult(gwWithListener, "foo").Routes[0].Hostnames()).To(Equal(expectedHostnames))
+				g.Expect(routes.GetListenerResult(gwWithListener, "foo").Routes[0].Hostnames()).To(Equal(expectedHostnames))
 			}
 
-			It("should work with identical names", func() {
-				expectHostnamesToMatch("foo.com", []string{"foo.com"}, "foo.com")
+			t.Run("should work with identical names", func(t *testing.T) {
+				expectHostnamesToMatch(t, "foo.com", []string{"foo.com"}, "foo.com")
 			})
-			It("should work with specific listeners and prefix http", func() {
-				expectHostnamesToMatch("bar.foo.com", []string{"*.foo.com", "foo.com", "example.com"}, "bar.foo.com")
+			t.Run("should work with specific listeners and prefix http", func(t *testing.T) {
+				expectHostnamesToMatch(t, "bar.foo.com", []string{"*.foo.com", "foo.com", "example.com"}, "bar.foo.com")
 			})
-			It("should work with prefix listeners and specific http", func() {
-				expectHostnamesToMatch("*.foo.com", []string{"bar.foo.com", "foo.com", "far.foo.com", "blah.com"}, "bar.foo.com", "far.foo.com")
+			t.Run("should work with prefix listeners and specific http", func(t *testing.T) {
+				expectHostnamesToMatch(t, "*.foo.com", []string{"bar.foo.com", "foo.com", "far.foo.com", "blah.com"}, "bar.foo.com", "far.foo.com")
 			})
-			It("should prefer the more specific wildcard hostname", func() {
-				expectHostnamesToMatch("*.example.com", []string{"*.com"}, "*.example.com")
+			t.Run("should prefer the more specific wildcard hostname", func(t *testing.T) {
+				expectHostnamesToMatch(t, "*.example.com", []string{"*.com"}, "*.example.com")
 			})
-			It("should keep the more specific wildcard route hostname", func() {
-				expectHostnamesToMatch("*.com", []string{"*.example.com"}, "*.example.com")
+			t.Run("should keep the more specific wildcard route hostname", func(t *testing.T) {
+				expectHostnamesToMatch(t, "*.com", []string{"*.example.com"}, "*.example.com")
 			})
-			It("should work with catch all listener hostname", func() {
-				expectHostnamesToMatch("", []string{"foo.com", "blah.com"}, "foo.com", "blah.com")
+			t.Run("should work with catch all listener hostname", func(t *testing.T) {
+				expectHostnamesToMatch(t, "", []string{"foo.com", "blah.com"}, "foo.com", "blah.com")
 			})
-			It("should work with catch all http hostname", func() {
-				expectHostnamesToMatch("foo.com", nil, "foo.com")
+			t.Run("should work with catch all http hostname", func(t *testing.T) {
+				expectHostnamesToMatch(t, "foo.com", nil, "foo.com")
 			})
-			It("should work with listener prefix and catch all http hostname", func() {
-				expectHostnamesToMatch("*.foo.com", nil, "*.foo.com")
+			t.Run("should work with listener prefix and catch all http hostname", func(t *testing.T) {
+				expectHostnamesToMatch(t, "*.foo.com", nil, "*.foo.com")
 			})
-			It("should work with double catch all", func() {
-				expectHostnamesToMatch("", nil)
+			t.Run("should work with double catch all", func(t *testing.T) {
+				expectHostnamesToMatch(t, "", nil)
 			})
 		})
 
-		It("should match TCPRoutes for Listener", func() {
+		t.Run("should match TCPRoutes for Listener", func(t *testing.T) {
+			g := NewWithT(t)
 			gw := gw()
 			gw.Spec.Listeners = []gwv1.Listener{
 				{
@@ -465,15 +479,16 @@ var _ = Describe("Query", func() {
 				},
 			}
 
-			gq := newQueries(GinkgoT(), tcpRoute)
+			gq := newQueries(t, tcpRoute)
 			routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gw})
 
-			Expect(err).NotTo(HaveOccurred())
-			Expect(routes.GetListenerResult(gw, string(gw.Spec.Listeners[0].Name)).Routes).To(HaveLen(1))
-			Expect(routes.GetListenerResult(gw, string(gw.Spec.Listeners[0].Name)).Error).NotTo(HaveOccurred())
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(routes.GetListenerResult(gw, string(gw.Spec.Listeners[0].Name)).Routes).To(HaveLen(1))
+			g.Expect(routes.GetListenerResult(gw, string(gw.Spec.Listeners[0].Name)).Error).NotTo(HaveOccurred())
 		})
 
-		It("should get TCPRoutes in other namespace for listener", func() {
+		t.Run("should get TCPRoutes in other namespace for listener", func(t *testing.T) {
+			g := NewWithT(t)
 			gw := gw()
 			gw.Spec.Listeners = []gwv1.Listener{
 				{
@@ -499,16 +514,17 @@ var _ = Describe("Query", func() {
 				},
 			}
 
-			gq := newQueries(GinkgoT(), tcpRoute)
+			gq := newQueries(t, tcpRoute)
 
 			routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gw})
 
-			Expect(err).NotTo(HaveOccurred())
-			Expect(routes.GetListenerResult(gw, "foo-tcp").Error).NotTo(HaveOccurred())
-			Expect(routes.GetListenerResult(gw, "foo-tcp").Routes).To(HaveLen(1))
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(routes.GetListenerResult(gw, "foo-tcp").Error).NotTo(HaveOccurred())
+			g.Expect(routes.GetListenerResult(gw, "foo-tcp").Routes).To(HaveLen(1))
 		})
 
-		It("should error when listeners don't match TCPRoute", func() {
+		t.Run("should error when listeners don't match TCPRoute", func(t *testing.T) {
+			g := NewWithT(t)
 			gw := gw()
 			gw.Spec.Listeners = []gwv1.Listener{
 				{
@@ -536,17 +552,18 @@ var _ = Describe("Query", func() {
 				},
 			}
 
-			gq := newQueries(GinkgoT(), tcpRoute)
+			gq := newQueries(t, tcpRoute)
 			routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gw})
 
-			Expect(err).NotTo(HaveOccurred())
-			Expect(routes.RouteErrors).To(HaveLen(1))
-			Expect(routes.RouteErrors[0].Error.E).To(MatchError(query.ErrNoMatchingParent))
-			Expect(routes.RouteErrors[0].Error.Reason).To(Equal(gwv1.RouteReasonNoMatchingParent))
-			Expect(routes.RouteErrors[0].ParentRef).To(Equal(tcpRoute.Spec.ParentRefs[0]))
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(routes.RouteErrors).To(HaveLen(1))
+			g.Expect(routes.RouteErrors[0].Error.E).To(MatchError(query.ErrNoMatchingParent))
+			g.Expect(routes.RouteErrors[0].Error.Reason).To(Equal(gwv1.RouteReasonNoMatchingParent))
+			g.Expect(routes.RouteErrors[0].ParentRef).To(Equal(tcpRoute.Spec.ParentRefs[0]))
 		})
 
-		It("should error when listener does not allow TCPRoute kind", func() {
+		t.Run("should error when listener does not allow TCPRoute kind", func(t *testing.T) {
+			g := NewWithT(t)
 			gw := gw()
 			gw.Spec.Listeners = []gwv1.Listener{
 				{
@@ -569,15 +586,16 @@ var _ = Describe("Query", func() {
 				},
 			}
 
-			gq := newQueries(GinkgoT(), tcpRoute)
+			gq := newQueries(t, tcpRoute)
 
 			routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gw})
-			Expect(err).NotTo(HaveOccurred())
-			Expect(routes.RouteErrors).To(HaveLen(1))
-			Expect(routes.RouteErrors[0].Error.E).To(MatchError(query.ErrNotAllowedByListeners))
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(routes.RouteErrors).To(HaveLen(1))
+			g.Expect(routes.RouteErrors[0].Error.E).To(MatchError(query.ErrNotAllowedByListeners))
 		})
 
-		It("should allow TCPRoute for one listener", func() {
+		t.Run("should allow TCPRoute for one listener", func(t *testing.T) {
+			g := NewWithT(t)
 			gw := gw()
 			gw.Spec.Listeners = []gwv1.Listener{
 				{
@@ -607,16 +625,17 @@ var _ = Describe("Query", func() {
 				},
 			}
 
-			gq := newQueries(GinkgoT(), tcpRoute)
+			gq := newQueries(t, tcpRoute)
 
 			routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gw})
-			Expect(err).NotTo(HaveOccurred())
-			Expect(routes.RouteErrors).To(BeEmpty())
-			Expect(routes.GetListenerResult(gw, "foo-tcp").Routes).To(HaveLen(1))
-			Expect(routes.GetListenerResult(gw, "bar").Routes).To(BeEmpty())
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(routes.RouteErrors).To(BeEmpty())
+			g.Expect(routes.GetListenerResult(gw, "foo-tcp").Routes).To(HaveLen(1))
+			g.Expect(routes.GetListenerResult(gw, "bar").Routes).To(BeEmpty())
 		})
 
-		It("should allow TCPRoute for a TCP listener when AllowedRoutes kind omits group", func() {
+		t.Run("should allow TCPRoute for a TCP listener when AllowedRoutes kind omits group", func(t *testing.T) {
+			g := NewWithT(t)
 			gw := gw()
 			gw.Spec.Listeners = []gwv1.Listener{
 				{
@@ -639,17 +658,18 @@ var _ = Describe("Query", func() {
 				},
 			}
 
-			gq := newQueries(GinkgoT(), tcpRoute)
+			gq := newQueries(t, tcpRoute)
 			routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gw})
 
-			Expect(err).NotTo(HaveOccurred())
-			Expect(routes.RouteErrors).To(BeEmpty())
-			Expect(routes.GetListenerResult(gw, "foo-tcp").Error).NotTo(HaveOccurred())
-			Expect(routes.GetListenerResult(gw, "foo-tcp").Routes).To(HaveLen(1))
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(routes.RouteErrors).To(BeEmpty())
+			g.Expect(routes.GetListenerResult(gw, "foo-tcp").Error).NotTo(HaveOccurred())
+			g.Expect(routes.GetListenerResult(gw, "foo-tcp").Routes).To(HaveLen(1))
 		})
 	})
 
-	It("should match TLSRoutes for Listener", func() {
+	t.Run("should match TLSRoutes for Listener", func(t *testing.T) {
+		g := NewWithT(t)
 		gw := gw()
 		gw.Spec.Listeners = []gwv1.Listener{
 			{
@@ -678,15 +698,16 @@ var _ = Describe("Query", func() {
 			},
 		}
 
-		gq := newQueries(GinkgoT(), tlsRoute)
+		gq := newQueries(t, tlsRoute)
 		routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gw})
 
-		Expect(err).NotTo(HaveOccurred())
-		Expect(routes.GetListenerResult(gw, string(gw.Spec.Listeners[0].Name)).Routes).To(HaveLen(1))
-		Expect(routes.GetListenerResult(gw, string(gw.Spec.Listeners[0].Name)).Error).NotTo(HaveOccurred())
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(routes.GetListenerResult(gw, string(gw.Spec.Listeners[0].Name)).Routes).To(HaveLen(1))
+		g.Expect(routes.GetListenerResult(gw, string(gw.Spec.Listeners[0].Name)).Error).NotTo(HaveOccurred())
 	})
 
-	It("should get TLSRoutes in other namespace for listener", func() {
+	t.Run("should get TLSRoutes in other namespace for listener", func(t *testing.T) {
+		g := NewWithT(t)
 		gw := gw()
 		gw.Spec.Listeners = []gwv1.Listener{
 			{
@@ -712,15 +733,16 @@ var _ = Describe("Query", func() {
 			},
 		}
 
-		gq := newQueries(GinkgoT(), tlsRoute)
+		gq := newQueries(t, tlsRoute)
 		routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gw})
 
-		Expect(err).NotTo(HaveOccurred())
-		Expect(routes.GetListenerResult(gw, "foo-tls").Error).NotTo(HaveOccurred())
-		Expect(routes.GetListenerResult(gw, "foo-tls").Routes).To(HaveLen(1))
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(routes.GetListenerResult(gw, "foo-tls").Error).NotTo(HaveOccurred())
+		g.Expect(routes.GetListenerResult(gw, "foo-tls").Routes).To(HaveLen(1))
 	})
 
-	It("should error when listeners don't match TLSRoute", func() {
+	t.Run("should error when listeners don't match TLSRoute", func(t *testing.T) {
+		g := NewWithT(t)
 		gw := gw()
 		gw.Spec.Listeners = []gwv1.Listener{
 			{
@@ -748,17 +770,18 @@ var _ = Describe("Query", func() {
 			},
 		}
 
-		gq := newQueries(GinkgoT(), tlsRoute)
+		gq := newQueries(t, tlsRoute)
 		routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gw})
 
-		Expect(err).NotTo(HaveOccurred())
-		Expect(routes.RouteErrors).To(HaveLen(1))
-		Expect(routes.RouteErrors[0].Error.E).To(MatchError(query.ErrNoMatchingParent))
-		Expect(routes.RouteErrors[0].Error.Reason).To(Equal(gwv1.RouteReasonNoMatchingParent))
-		Expect(routes.RouteErrors[0].ParentRef).To(Equal(tlsRoute.Spec.ParentRefs[0]))
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(routes.RouteErrors).To(HaveLen(1))
+		g.Expect(routes.RouteErrors[0].Error.E).To(MatchError(query.ErrNoMatchingParent))
+		g.Expect(routes.RouteErrors[0].Error.Reason).To(Equal(gwv1.RouteReasonNoMatchingParent))
+		g.Expect(routes.RouteErrors[0].ParentRef).To(Equal(tlsRoute.Spec.ParentRefs[0]))
 	})
 
-	It("should error when listener does not allow TLSRoute kind", func() {
+	t.Run("should error when listener does not allow TLSRoute kind", func(t *testing.T) {
+		g := NewWithT(t)
 		gw := gw()
 		gw.Spec.Listeners = []gwv1.Listener{
 			{
@@ -781,15 +804,16 @@ var _ = Describe("Query", func() {
 			},
 		}
 
-		gq := newQueries(GinkgoT(), tlsRoute)
+		gq := newQueries(t, tlsRoute)
 		routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gw})
 
-		Expect(err).NotTo(HaveOccurred())
-		Expect(routes.RouteErrors).To(HaveLen(1))
-		Expect(routes.RouteErrors[0].Error.E).To(MatchError(query.ErrNotAllowedByListeners))
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(routes.RouteErrors).To(HaveLen(1))
+		g.Expect(routes.RouteErrors[0].Error.E).To(MatchError(query.ErrNotAllowedByListeners))
 	})
 
-	It("should allow TLSRoute for one listener", func() {
+	t.Run("should allow TLSRoute for one listener", func(t *testing.T) {
+		g := NewWithT(t)
 		gw := gw()
 		gw.Spec.Listeners = []gwv1.Listener{
 			{
@@ -819,16 +843,17 @@ var _ = Describe("Query", func() {
 			},
 		}
 
-		gq := newQueries(GinkgoT(), tlsRoute)
+		gq := newQueries(t, tlsRoute)
 		routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gw})
 
-		Expect(err).NotTo(HaveOccurred())
-		Expect(routes.RouteErrors).To(BeEmpty())
-		Expect(routes.GetListenerResult(gw, "foo-tls").Routes).To(HaveLen(1))
-		Expect(routes.GetListenerResult(gw, "bar").Routes).To(BeEmpty())
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(routes.RouteErrors).To(BeEmpty())
+		g.Expect(routes.GetListenerResult(gw, "foo-tls").Routes).To(HaveLen(1))
+		g.Expect(routes.GetListenerResult(gw, "bar").Routes).To(BeEmpty())
 	})
 
-	It("should reject TCPRoute for a passthrough TLS listener with mixed allowed kinds", func() {
+	t.Run("should reject TCPRoute for a passthrough TLS listener with mixed allowed kinds", func(t *testing.T) {
+		g := NewWithT(t)
 		gw := gw()
 		mode := gwv1.TLSModePassthrough
 		gw.Spec.Listeners = []gwv1.Listener{
@@ -858,15 +883,16 @@ var _ = Describe("Query", func() {
 			},
 		}
 
-		gq := newQueries(GinkgoT(), tcpRoute)
+		gq := newQueries(t, tcpRoute)
 		routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gw})
 
-		Expect(err).NotTo(HaveOccurred())
-		Expect(routes.RouteErrors).To(HaveLen(1))
-		Expect(routes.RouteErrors[0].Error.E).To(MatchError(query.ErrNotAllowedByListeners))
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(routes.RouteErrors).To(HaveLen(1))
+		g.Expect(routes.RouteErrors[0].Error.E).To(MatchError(query.ErrNotAllowedByListeners))
 	})
 
-	It("should allow TCPRoute for a terminated TLS listener", func() {
+	t.Run("should allow TCPRoute for a terminated TLS listener", func(t *testing.T) {
+		g := NewWithT(t)
 		gw := gw()
 		mode := gwv1.TLSModeTerminate
 		gw.Spec.Listeners = []gwv1.Listener{
@@ -893,16 +919,17 @@ var _ = Describe("Query", func() {
 			},
 		}
 
-		gq := newQueries(GinkgoT(), tcpRoute)
+		gq := newQueries(t, tcpRoute)
 		routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gw})
 
-		Expect(err).NotTo(HaveOccurred())
-		Expect(routes.RouteErrors).To(BeEmpty())
-		Expect(routes.GetListenerResult(gw, "foo-tls-terminate").Error).NotTo(HaveOccurred())
-		Expect(routes.GetListenerResult(gw, "foo-tls-terminate").Routes).To(HaveLen(1))
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(routes.RouteErrors).To(BeEmpty())
+		g.Expect(routes.GetListenerResult(gw, "foo-tls-terminate").Error).NotTo(HaveOccurred())
+		g.Expect(routes.GetListenerResult(gw, "foo-tls-terminate").Routes).To(HaveLen(1))
 	})
 
-	It("should allow TLSRoute for a terminated TLS listener", func() {
+	t.Run("should allow TLSRoute for a terminated TLS listener", func(t *testing.T) {
+		g := NewWithT(t)
 		gw := gw()
 		mode := gwv1.TLSModeTerminate
 		gw.Spec.Listeners = []gwv1.Listener{
@@ -929,17 +956,18 @@ var _ = Describe("Query", func() {
 			},
 		}
 
-		gq := newQueries(GinkgoT(), tlsRoute)
+		gq := newQueries(t, tlsRoute)
 		routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gw})
 
-		Expect(err).NotTo(HaveOccurred())
-		Expect(routes.RouteErrors).To(BeEmpty())
-		Expect(routes.GetListenerResult(gw, "foo-tls-terminate").Error).NotTo(HaveOccurred())
-		Expect(routes.GetListenerResult(gw, "foo-tls-terminate").Routes).To(HaveLen(1))
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(routes.RouteErrors).To(BeEmpty())
+		g.Expect(routes.GetListenerResult(gw, "foo-tls-terminate").Error).NotTo(HaveOccurred())
+		g.Expect(routes.GetListenerResult(gw, "foo-tls-terminate").Routes).To(HaveLen(1))
 	})
 
 	// GRPCRoute Tests
-	It("should match GRPCRoutes for Listener", func() {
+	t.Run("should match GRPCRoutes for Listener", func(t *testing.T) {
+		g := NewWithT(t)
 		gw := gw()
 		gw.Spec.Listeners = []gwv1.Listener{
 			{
@@ -959,15 +987,16 @@ var _ = Describe("Query", func() {
 			},
 		}
 
-		gq := newQueries(GinkgoT(), gr)
+		gq := newQueries(t, gr)
 		routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gw})
 
-		Expect(err).NotTo(HaveOccurred())
-		Expect(routes.GetListenerResult(gw, string(gw.Spec.Listeners[0].Name)).Routes).To(HaveLen(1))
-		Expect(routes.GetListenerResult(gw, string(gw.Spec.Listeners[0].Name)).Error).NotTo(HaveOccurred())
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(routes.GetListenerResult(gw, string(gw.Spec.Listeners[0].Name)).Routes).To(HaveLen(1))
+		g.Expect(routes.GetListenerResult(gw, string(gw.Spec.Listeners[0].Name)).Error).NotTo(HaveOccurred())
 	})
 
-	It("should get GRPCRoutes in other namespace for listener", func() {
+	t.Run("should get GRPCRoutes in other namespace for listener", func(t *testing.T) {
+		g := NewWithT(t)
 		gw := gw()
 		gw.Spec.Listeners = []gwv1.Listener{
 			{
@@ -993,15 +1022,16 @@ var _ = Describe("Query", func() {
 			},
 		}
 
-		gq := newQueries(GinkgoT(), gr)
+		gq := newQueries(t, gr)
 		routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gw})
 
-		Expect(err).NotTo(HaveOccurred())
-		Expect(routes.GetListenerResult(gw, "foo-grpc").Error).NotTo(HaveOccurred())
-		Expect(routes.GetListenerResult(gw, "foo-grpc").Routes).To(HaveLen(1))
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(routes.GetListenerResult(gw, "foo-grpc").Error).NotTo(HaveOccurred())
+		g.Expect(routes.GetListenerResult(gw, "foo-grpc").Routes).To(HaveLen(1))
 	})
 
-	It("should error when listeners don't match GRPCRoute", func() {
+	t.Run("should error when listeners don't match GRPCRoute", func(t *testing.T) {
+		g := NewWithT(t)
 		gw := gw()
 		gw.Spec.Listeners = []gwv1.Listener{
 			{
@@ -1029,17 +1059,18 @@ var _ = Describe("Query", func() {
 			},
 		}
 
-		gq := newQueries(GinkgoT(), gr)
+		gq := newQueries(t, gr)
 		routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gw})
 
-		Expect(err).NotTo(HaveOccurred())
-		Expect(routes.RouteErrors).To(HaveLen(1))
-		Expect(routes.RouteErrors[0].Error.E).To(MatchError(query.ErrNoMatchingParent))
-		Expect(routes.RouteErrors[0].Error.Reason).To(Equal(gwv1.RouteReasonNoMatchingParent))
-		Expect(routes.RouteErrors[0].ParentRef).To(Equal(gr.Spec.ParentRefs[0]))
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(routes.RouteErrors).To(HaveLen(1))
+		g.Expect(routes.RouteErrors[0].Error.E).To(MatchError(query.ErrNoMatchingParent))
+		g.Expect(routes.RouteErrors[0].Error.Reason).To(Equal(gwv1.RouteReasonNoMatchingParent))
+		g.Expect(routes.RouteErrors[0].ParentRef).To(Equal(gr.Spec.ParentRefs[0]))
 	})
 
-	It("should error when listener does not allow GRPCRoute kind", func() {
+	t.Run("should error when listener does not allow GRPCRoute kind", func(t *testing.T) {
+		g := NewWithT(t)
 		gw := gw()
 		gw.Spec.Listeners = []gwv1.Listener{
 			{
@@ -1062,15 +1093,16 @@ var _ = Describe("Query", func() {
 			},
 		}
 
-		gq := newQueries(GinkgoT(), gr)
+		gq := newQueries(t, gr)
 		routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gw})
 
-		Expect(err).NotTo(HaveOccurred())
-		Expect(routes.RouteErrors).To(HaveLen(1))
-		Expect(routes.RouteErrors[0].Error.E).To(MatchError(query.ErrNotAllowedByListeners))
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(routes.RouteErrors).To(HaveLen(1))
+		g.Expect(routes.RouteErrors[0].Error.E).To(MatchError(query.ErrNotAllowedByListeners))
 	})
 
-	It("should allow GRPCRoute for one listener", func() {
+	t.Run("should allow GRPCRoute for one listener", func(t *testing.T) {
+		g := NewWithT(t)
 		gw := gw()
 		gw.Spec.Listeners = []gwv1.Listener{
 			{
@@ -1100,16 +1132,17 @@ var _ = Describe("Query", func() {
 			},
 		}
 
-		gq := newQueries(GinkgoT(), gr)
+		gq := newQueries(t, gr)
 		routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &ir.Gateway{Obj: gw})
 
-		Expect(err).NotTo(HaveOccurred())
-		Expect(routes.RouteErrors).To(BeEmpty())
-		Expect(routes.GetListenerResult(gw, "foo-grpc").Routes).To(HaveLen(1))
-		Expect(routes.GetListenerResult(gw, "bar").Routes).To(BeEmpty())
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(routes.RouteErrors).To(BeEmpty())
+		g.Expect(routes.GetListenerResult(gw, "foo-grpc").Routes).To(HaveLen(1))
+		g.Expect(routes.GetListenerResult(gw, "bar").Routes).To(BeEmpty())
 	})
 
-	It("should get http routes for a consolidated gateway", func() {
+	t.Run("should get http routes for a consolidated gateway", func(t *testing.T) {
+		g := NewWithT(t)
 		gwWithListener := gw()
 		gwWithListener.Spec.Listeners = []gwv1.Listener{
 			{
@@ -1151,19 +1184,20 @@ var _ = Describe("Query", func() {
 			},
 		}
 
-		gq := newQueries(GinkgoT(), gwHR, lsHR)
+		gq := newQueries(t, gwHR, lsHR)
 
 		routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &irGW)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(routes.RouteErrors).To(BeEmpty())
-		Expect(routes.GetListenerResult(gwWithListener, "foo").Error).NotTo(HaveOccurred())
-		Expect(routes.GetListenerResult(gwWithListener, "foo").Routes).To(HaveLen(1))
-		Expect(routes.GetListenerResult(lsWithListener, "bar").Error).NotTo(HaveOccurred())
-		Expect(routes.GetListenerResult(lsWithListener, "bar").Routes).To(HaveLen(1))
-		Expect(routes.GetListenerResult(lsWithListener, string(lsWithListener.Spec.Listeners[0].Name)).Routes[0].GetName()).To(Equal("ls-route"))
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(routes.RouteErrors).To(BeEmpty())
+		g.Expect(routes.GetListenerResult(gwWithListener, "foo").Error).NotTo(HaveOccurred())
+		g.Expect(routes.GetListenerResult(gwWithListener, "foo").Routes).To(HaveLen(1))
+		g.Expect(routes.GetListenerResult(lsWithListener, "bar").Error).NotTo(HaveOccurred())
+		g.Expect(routes.GetListenerResult(lsWithListener, "bar").Routes).To(HaveLen(1))
+		g.Expect(routes.GetListenerResult(lsWithListener, string(lsWithListener.Spec.Listeners[0].Name)).Routes[0].GetName()).To(Equal("ls-route"))
 	})
 
-	It("should get tls routes for a consolidated gateway with promoted ListenerSet", func() {
+	t.Run("should get tls routes for a consolidated gateway with promoted ListenerSet", func(t *testing.T) {
+		g := NewWithT(t)
 		gwWithListener := gw()
 		gwWithListener.Spec.Listeners = []gwv1.Listener{}
 		allNamespaces := gwv1.NamespacesFromAll
@@ -1219,15 +1253,15 @@ var _ = Describe("Query", func() {
 			},
 		}
 
-		gq := newQueries(GinkgoT(), tlsr)
+		gq := newQueries(t, tlsr)
 		routes, err := gq.GetRoutesForGateway(krt.TestingDummyContext{}, context.Background(), &irGW)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(routes.RouteErrors).To(BeEmpty())
-		Expect(routes.GetListenerResult(lsWithListener, "tls-bar").Error).NotTo(HaveOccurred())
-		Expect(routes.GetListenerResult(lsWithListener, "tls-bar").Routes).To(HaveLen(1))
-		Expect(routes.GetListenerResult(lsWithListener, "tls-bar").Routes[0].GetName()).To(Equal(tlsr.Name))
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(routes.RouteErrors).To(BeEmpty())
+		g.Expect(routes.GetListenerResult(lsWithListener, "tls-bar").Error).NotTo(HaveOccurred())
+		g.Expect(routes.GetListenerResult(lsWithListener, "tls-bar").Routes).To(HaveLen(1))
+		g.Expect(routes.GetListenerResult(lsWithListener, "tls-bar").Routes[0].GetName()).To(Equal(tlsr.Name))
 	})
-})
+}
 
 func refGrantSecret() *gwv1b1.ReferenceGrant {
 	return &gwv1b1.ReferenceGrant{

@@ -1,7 +1,6 @@
 package trafficpolicy
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -152,8 +151,22 @@ func upstreamTLSValidationForBackend(backend *ir.BackendObjectIR) (*ir.UpstreamT
 	return provider.UpstreamTLSValidation(), nil
 }
 
+// resolveOAuth2Backend resolves the backend of an OAuth2 extension, for its token endpoint
+// cluster and for the trust material discovery validates its issuer with.
+func resolveOAuth2Backend(
+	krtctx krt.HandlerContext,
+	backends *krtcollections.BackendIndex,
+	ext ir.GatewayExtension,
+) (*ir.BackendObjectIR, error) {
+	ref := ext.OAuth2.BackendRef.BackendObjectReference
+	backend, err := backends.GetBackendFromRef(krtctx, ext.ObjectSource, ref)
+	if err != nil || backend == nil {
+		return nil, fmt.Errorf("error resolving oauth2 backend %v: %w", ref, err)
+	}
+	return backend, nil
+}
+
 func buildOAuth2ProviderConfig(
-	ctx context.Context,
 	krtctx krt.HandlerContext,
 	ext *ir.GatewayExtension,
 	backends *krtcollections.BackendIndex,
@@ -170,35 +183,30 @@ func buildOAuth2ProviderConfig(
 		jwksURI = ptr.Deref(in.JWT.JWKSURI, "").String()
 	}
 
-	// Resolve the backend before discovering, so discovery can trust the CA of its
-	// BackendTLSPolicy.
-	backend, err := backends.GetBackendFromRef(krtctx, ext.ObjectSource, in.BackendRef.BackendObjectReference)
-	if err != nil || backend == nil {
-		// Release the entry the previous translation bound; the backend is a tracked krt
-		// input, so its appearance re-runs this transform and binds afresh.
-		discoverer.unbind(ext.ResourceName())
-		return nil, fmt.Errorf("error resolving oauth2 backend %v: %w", in.BackendRef.BackendObjectReference, err)
+	backend, err := resolveOAuth2Backend(krtctx, backends, *ext)
+	if err != nil {
+		return nil, err
 	}
 
-	// Only discover if we need to, i.e. when the issuer is set and at least one endpoint is
+	// Only use discovery if we need to, i.e. when the issuer is set and at least one endpoint is
 	// left for the well-known document to supply.
 	if oidcDiscoveryRequired(in) {
-		// Register a dependency on the discovery cache before fetching, so this extension
-		// is re-translated when the discovered config changes. This is what un-latches a
-		// discovery failure: the provider is not a Kubernetes resource, so without it a
-		// provider that was down at startup would keep this extension (and every
-		// TrafficPolicy referencing it) rejected until the control plane restarted.
-		discoverer.markDependant(krtctx)
-		tlsValidation, err := upstreamTLSValidationForBackend(backend)
-		if err != nil {
-			// Same as above: the policy is a tracked input, so fixing it rebinds.
-			discoverer.unbind(ext.ResourceName())
-			return nil, err
-		}
-		openidCfg, err := discoverer.get(ctx, ext.ResourceName(), *in.IssuerURI, tlsValidation)
+		target, err := resolveDiscoveryTarget(*ext, backend)
 		if err != nil {
 			return nil, err
 		}
+		// Discovery runs off this queue: state is what it published for this extension, and the
+		// extension is re-translated whenever that changes, including when a provider that was
+		// down recovers. Until there is a state it accepts, which includes the moment after the
+		// issuer was edited, the extension reports the issuer it names pending.
+		state := discoverer.state(krtctx, ext.ResourceName())
+		if !target.accepts(state) {
+			return nil, pendingDiscoveryErr(target.discoveryURL, "")
+		}
+		if state.err != nil {
+			return nil, state.err
+		}
+		openidCfg := state.cfg
 		if tokenEndpoint == "" {
 			tokenEndpoint = openidCfg.TokenEndpoint
 		}

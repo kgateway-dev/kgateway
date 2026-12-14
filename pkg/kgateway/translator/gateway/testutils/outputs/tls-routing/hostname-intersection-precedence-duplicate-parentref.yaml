@@ -115,16 +115,16 @@ Statuses:
       parents:
       - conditions:
         - lastTransitionTime: null
+          message: ""
+          reason: Accepted
+          status: "True"
+          type: Accepted
+        - lastTransitionTime: null
           message: 'Not programmed, all SNI domains are owned by other routes: abc.example.com
             (owned by TLSRoute default/exact-newer)'
           reason: Conflicted
           status: "False"
           type: kgateway.dev/Programmed
-        - lastTransitionTime: null
-          message: Successfully accepted Route
-          reason: Accepted
-          status: "True"
-          type: Accepted
         - lastTransitionTime: null
           message: Successfully resolved all references
           reason: ResolvedRefs
@@ -137,16 +137,16 @@ Statuses:
           name: example-gateway
       - conditions:
         - lastTransitionTime: null
+          message: ""
+          reason: Accepted
+          status: "True"
+          type: Accepted
+        - lastTransitionTime: null
           message: 'Not programmed, all SNI domains are owned by other routes: abc.example.com
             (owned by TLSRoute default/exact-newer)'
           reason: Conflicted
           status: "False"
           type: kgateway.dev/Programmed
-        - lastTransitionTime: null
-          message: Successfully accepted Route
-          reason: Accepted
-          status: "True"
-          type: Accepted
         - lastTransitionTime: null
           message: Successfully resolved all references
           reason: ResolvedRefs

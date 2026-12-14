@@ -131,18 +131,17 @@ func TranslateGatewayExtensionBuilder(
 	commoncol *collections.CommonCollections,
 ) func(krtctx krt.HandlerContext, gExt ir.GatewayExtension) *TrafficPolicyGatewayExtensionIR {
 	oidcDiscoverer := newOIDCProviderConfigDiscoverer(
-		commoncol.GatewayExtensions.List,
-		commoncol.KrtOpts.ToOptions("OIDCDiscoveryTrigger")...,
+		newOIDCDiscoveryTargets(commoncol, commoncol.KrtOpts.ToOptions("OIDCDiscoveryTargets")...),
+		commoncol.KrtOpts.ToOptions("OIDCDiscoveryStates")...,
 	)
 	go oidcDiscoverer.run(ctx)
 
-	return gatewayExtensionBuilder(ctx, commoncol, oidcDiscoverer)
+	return gatewayExtensionBuilder(commoncol, oidcDiscoverer)
 }
 
 // gatewayExtensionBuilder is split out of TranslateGatewayExtensionBuilder so that tests can
 // supply a discoverer with shorter refresh intervals than the production defaults.
 func gatewayExtensionBuilder(
-	ctx context.Context,
 	commoncol *collections.CommonCollections,
 	oidcDiscoverer *oidcProviderConfigDiscoverer,
 ) func(krtctx krt.HandlerContext, gExt ir.GatewayExtension) *TrafficPolicyGatewayExtensionIR {
@@ -245,7 +244,7 @@ func gatewayExtensionBuilder(
 			p.Jwt = buildCompositeJwtFilter(jwtConfig)
 
 		case gExt.OAuth2 != nil:
-			out, err := buildOAuth2ProviderConfig(ctx, krtctx, &gExt, commoncol.BackendIndex, commoncol.Secrets, oidcDiscoverer)
+			out, err := buildOAuth2ProviderConfig(krtctx, &gExt, commoncol.BackendIndex, commoncol.Secrets, oidcDiscoverer)
 			if err != nil {
 				p.Err = fmt.Errorf("error building OAuth2 config: %w", err)
 				return p
