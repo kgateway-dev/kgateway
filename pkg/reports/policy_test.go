@@ -8,6 +8,7 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
@@ -505,4 +506,172 @@ func TestBuildPolicyStatusExcludesForeignAncestors(t *testing.T) {
 	require.NotNil(t, gotStatus)
 	require.Len(t, gotStatus.Ancestors, 1)
 	require.Equal(t, gwv1.GatewayController("example-controller"), gotStatus.Ancestors[0].ControllerName)
+}
+
+func TestAddAttachmentCondition(t *testing.T) {
+	attached := metav1.Condition{
+		Type:    string(shared.PolicyConditionAttached),
+		Status:  metav1.ConditionTrue,
+		Reason:  string(shared.PolicyReasonAttached),
+		Message: reporter.PolicyAttachedMsg,
+	}
+	merged := metav1.Condition{
+		Type:    string(shared.PolicyConditionAttached),
+		Status:  metav1.ConditionTrue,
+		Reason:  string(shared.PolicyReasonMerged),
+		Message: reporter.PolicyMergedMsg,
+	}
+	overridden := metav1.Condition{
+		Type:    string(shared.PolicyConditionAttached),
+		Status:  metav1.ConditionFalse,
+		Reason:  string(shared.PolicyReasonOverridden),
+		Message: reporter.PolicyOverriddenMsg,
+	}
+	pending := metav1.Condition{
+		Type:   string(shared.PolicyConditionAttached),
+		Status: metav1.ConditionFalse,
+		Reason: string(shared.PolicyReasonPending),
+	}
+
+	tests := []struct {
+		name  string
+		state reporter.PolicyAttachmentState
+		want  metav1.Condition
+	}{
+		{
+			name:  "pending leaves the conditions unchanged",
+			state: reporter.PolicyAttachmentStatePending,
+			want:  pending,
+		},
+		{
+			name:  "attached everywhere",
+			state: reporter.PolicyAttachmentStateAttached,
+			want:  attached,
+		},
+		{
+			name:  "merged everywhere",
+			state: reporter.PolicyAttachmentStateMerged,
+			want:  merged,
+		},
+		{
+			name:  "attached on some targets and merged on others",
+			state: reporter.PolicyAttachmentStateAttached | reporter.PolicyAttachmentStateMerged,
+			want:  merged,
+		},
+		{
+			name:  "overridden everywhere",
+			state: reporter.PolicyAttachmentStateOverridden,
+			want:  overridden,
+		},
+		{
+			name:  "attached on some targets and overridden on others",
+			state: reporter.PolicyAttachmentStateAttached | reporter.PolicyAttachmentStateOverridden,
+			want:  merged,
+		},
+		{
+			name:  "merged on some targets and overridden on others",
+			state: reporter.PolicyAttachmentStateMerged | reporter.PolicyAttachmentStateOverridden,
+			want:  merged,
+		},
+		{
+			name: "attached, merged and overridden on different targets",
+			state: reporter.PolicyAttachmentStateAttached |
+				reporter.PolicyAttachmentStateMerged |
+				reporter.PolicyAttachmentStateOverridden,
+			want: merged,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			conditions := []metav1.Condition{pending}
+
+			got := addAttachmentCondition(conditions, tc.state)
+
+			require.Len(t, got, 1)
+			assert.Empty(t, cmp.Diff(tc.want, got[0], cmpopts.IgnoreFields(metav1.Condition{}, "LastTransitionTime")))
+			// the input conditions must not be modified
+			assert.Equal(t, pending, conditions[0])
+		})
+	}
+}
+
+// A policy that targets a whole Gateway is reported once per filter chain under the same
+// ancestor. When a sectionName-scoped policy overrides it on some listeners only, the
+// Gateway-wide policy still applies on the others, so it must stay Attached, whatever the
+// order in which the filter chains are translated.
+func TestBuildPolicyStatusPartialOverride(t *testing.T) {
+	key := reporter.PolicyKey{
+		Group:     "example.com",
+		Kind:      "Policy",
+		Namespace: "default",
+		Name:      "example",
+	}
+	gw := gwv1.ParentReference{
+		Group:     new(gwv1.Group("gateway.networking.k8s.io")),
+		Kind:      new(gwv1.Kind("Gateway")),
+		Namespace: new(gwv1.Namespace("default")),
+		Name:      gwv1.ObjectName("gw"),
+	}
+
+	tests := []struct {
+		name       string
+		states     []reporter.PolicyAttachmentState
+		wantStatus metav1.ConditionStatus
+		wantReason shared.PolicyConditionReason
+	}{
+		{
+			name: "attached then overridden",
+			states: []reporter.PolicyAttachmentState{
+				reporter.PolicyAttachmentStateAttached,
+				reporter.PolicyAttachmentStateOverridden,
+			},
+			wantStatus: metav1.ConditionTrue,
+			wantReason: shared.PolicyReasonMerged,
+		},
+		{
+			name: "overridden then attached",
+			states: []reporter.PolicyAttachmentState{
+				reporter.PolicyAttachmentStateOverridden,
+				reporter.PolicyAttachmentStateAttached,
+			},
+			wantStatus: metav1.ConditionTrue,
+			wantReason: shared.PolicyReasonMerged,
+		},
+		{
+			name: "overridden on every filter chain",
+			states: []reporter.PolicyAttachmentState{
+				reporter.PolicyAttachmentStateOverridden,
+				reporter.PolicyAttachmentStateOverridden,
+			},
+			wantStatus: metav1.ConditionFalse,
+			wantReason: shared.PolicyReasonOverridden,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rm := NewReportMap()
+			statusReporter := NewReporter(&rm)
+			policyReporter := statusReporter.Policy(key, 1)
+			for _, state := range tc.states {
+				ancestor := policyReporter.AncestorRef(gw)
+				ancestor.SetCondition(reporter.PolicyCondition{
+					Type:   string(shared.PolicyConditionAccepted),
+					Status: metav1.ConditionTrue,
+					Reason: string(shared.PolicyReasonValid),
+				})
+				ancestor.SetAttachmentState(state)
+			}
+
+			gotStatus := rm.BuildPolicyStatus(key, "example-controller", gwv1.PolicyStatus{})
+
+			require.NotNil(t, gotStatus)
+			require.Len(t, gotStatus.Ancestors, 1)
+			cond := meta.FindStatusCondition(gotStatus.Ancestors[0].Conditions, string(shared.PolicyConditionAttached))
+			require.NotNil(t, cond)
+			assert.Equal(t, tc.wantStatus, cond.Status)
+			assert.Equal(t, string(tc.wantReason), cond.Reason)
+		})
+	}
 }
