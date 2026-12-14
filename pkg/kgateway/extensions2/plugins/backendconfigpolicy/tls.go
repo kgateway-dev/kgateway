@@ -6,7 +6,6 @@ import (
 
 	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	envoytlsv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/tls/v3"
-	"google.golang.org/protobuf/proto"
 	"istio.io/istio/pkg/kube/krt"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/utils/ptr"
@@ -151,11 +150,8 @@ func buildValidationContext(tlsData *tlsData, tlsConfig *kgateway.TLS, tlsContex
 	if wellKnown := effectiveWellKnownCACertificates(tlsConfig); wellKnown != nil {
 		switch *wellKnown {
 		case gwv1.WellKnownCACertificatesSystem:
-			// A public CA vouches for every hostname it has issued for, so without an
-			// explicit SAN list, pin the certificate to the SNI we are sending.
-			if pinsSANToSNI(tlsConfig) {
-				sanMatchers = sslutils.VerifySanListToTypedMatchSanList([]string{*tlsConfig.Sni})
-			}
+			// Without explicit SANs, translateTLSConfig sets auto_sni_san_validation
+			// so the certificate is checked against the SNI that is sent.
 			combined := &envoytlsv3.CommonTlsContext_CombinedValidationContext{
 				CombinedValidationContext: &envoytlsv3.CommonTlsContext_CombinedCertificateValidationContext{
 					DefaultValidationContext: &envoytlsv3.CertificateValidationContext{
@@ -220,33 +216,6 @@ func effectiveWellKnownCACertificates(tlsConfig *kgateway.TLS) *gwv1.WellKnownCA
 	return nil
 }
 
-// pinsSANToSNI reports whether the backend certificate is pinned to sni: the
-// backend is validated against the system CA set, sni is set, and no
-// verifySubjectAltNames are given.
-func pinsSANToSNI(tlsConfig *kgateway.TLS) bool {
-	wellKnown := effectiveWellKnownCACertificates(tlsConfig)
-	return wellKnown != nil && *wellKnown == gwv1.WellKnownCACertificatesSystem &&
-		len(tlsConfig.VerifySubjectAltNames) == 0 && tlsConfig.Sni != nil
-}
-
-// withoutSNISANPin returns a copy of tlsContext without the SAN matcher that
-// buildValidationContext derives from sni, or nil if it derived none.
-// Dynamic forward proxy clusters send each request's host as the SNI and check
-// the certificate against it, and Envoy also enforces the static SAN matchers,
-// so a matcher pinned to the policy's sni would reject certificates that are
-// valid for the request's host.
-func withoutSNISANPin(tlsConfig *kgateway.TLS, tlsContext *envoytlsv3.UpstreamTlsContext) *envoytlsv3.UpstreamTlsContext {
-	if tlsContext == nil || !pinsSANToSNI(tlsConfig) {
-		return nil
-	}
-	if tlsContext.GetCommonTlsContext().GetCombinedValidationContext().GetDefaultValidationContext() == nil {
-		return nil
-	}
-	unpinned := proto.Clone(tlsContext).(*envoytlsv3.UpstreamTlsContext)
-	unpinned.GetCommonTlsContext().GetCombinedValidationContext().GetDefaultValidationContext().MatchTypedSubjectAltNames = nil
-	return unpinned
-}
-
 func translateTLSConfig(
 	secretGetter SecretGetter,
 	tlsConfig *kgateway.TLS,
@@ -275,10 +244,27 @@ func translateTLSConfig(
 	}
 
 	return &envoytlsv3.UpstreamTlsContext{
-		CommonTlsContext:   tlsContext,
-		Sni:                ptr.Deref(tlsConfig.Sni, ""),
-		AllowRenegotiation: ptr.Deref(tlsConfig.AllowRenegotiation, false),
+		CommonTlsContext:     tlsContext,
+		Sni:                  ptr.Deref(tlsConfig.Sni, ""),
+		AllowRenegotiation:   ptr.Deref(tlsConfig.AllowRenegotiation, false),
+		AutoSniSanValidation: validatesSANAgainstSNI(tlsConfig),
 	}, nil
+}
+
+// validatesSANAgainstSNI reports whether the backend certificate must be valid
+// for the SNI that is sent. A public CA vouches for every hostname it has issued
+// for, so when validating against the system CA set with sni set and no explicit
+// verifySubjectAltNames, Envoy's auto_sni_san_validation checks the certificate
+// against the SNI. It uses the SNI actually sent rather than a static matcher, so
+// dynamic forward proxy clusters, which send each request's host, are checked
+// against that host instead of the policy's sni.
+func validatesSANAgainstSNI(tlsConfig *kgateway.TLS) bool {
+	if ptr.Deref(tlsConfig.InsecureSkipVerify, false) {
+		return false
+	}
+	wellKnown := effectiveWellKnownCACertificates(tlsConfig)
+	return wellKnown != nil && *wellKnown == gwv1.WellKnownCACertificatesSystem &&
+		len(tlsConfig.VerifySubjectAltNames) == 0 && tlsConfig.Sni != nil
 }
 
 func parseTLSParameters(tlsParameters *kgateway.TLSParameters) (*envoytlsv3.TlsParameters, error) {

@@ -2874,7 +2874,7 @@ func TestBasic(t *testing.T) {
 		})
 	})
 
-	t.Run("Backend Config Policy with system ca TLS does not pin dynamic forward proxy backends to the sni", func(t *testing.T) {
+	t.Run("Backend Config Policy with system ca TLS checks dynamic forward proxy backends against the request host", func(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"backendconfigpolicy/tls-system-ca-dfp.yaml"},
 			outputFile: "backendconfigpolicy/tls-system-ca-dfp.yaml",
