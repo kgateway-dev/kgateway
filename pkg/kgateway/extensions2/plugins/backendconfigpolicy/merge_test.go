@@ -5,6 +5,7 @@ import (
 	"time"
 
 	envoyclusterv3 "github.com/envoyproxy/go-control-plane/envoy/config/cluster/v3"
+	envoytlsv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/tls/v3"
 	"github.com/stretchr/testify/assert"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
@@ -112,4 +113,34 @@ func TestMergeFillsUnsetFields(t *testing.T) {
 	got := merged.PolicyIr.(*BackendConfigPolicyIR)
 	assert.Equal(t, 3*time.Second, got.connectTimeout.AsDuration())
 	assert.Equal(t, uint32(200), got.circuitBreakers.GetThresholds()[0].GetMaxConnections().GetValue())
+}
+
+// TestMergeTLSKeepsDynamicForwardProxyContext verifies that the dynamic forward
+// proxy TLS context is merged together with the TLS context it was derived
+// from, so a merged policy never pairs one policy's tls with another's.
+func TestMergeTLSKeepsDynamicForwardProxyContext(t *testing.T) {
+	older := &BackendConfigPolicyIR{
+		ct:             time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC),
+		connectTimeout: durationpb.New(5 * time.Second),
+	}
+	newer := &BackendConfigPolicyIR{
+		ct:                           time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC),
+		tlsConfig:                    &envoytlsv3.UpstreamTlsContext{Sni: "pinned.example.com"},
+		tlsConfigDynamicForwardProxy: &envoytlsv3.UpstreamTlsContext{Sni: "unpinned.example.com"},
+	}
+
+	gk := schema.GroupKind{Group: "gateway.kgateway.dev", Kind: "BackendConfigPolicy"}
+	pols := []ir.PolicyAtt{
+		{GroupKind: gk, PolicyRef: &ir.AttachedPolicyRef{Name: "older"}, PolicyIr: older},
+		{GroupKind: gk, PolicyRef: &ir.AttachedPolicyRef{Name: "newer"}, PolicyIr: newer},
+	}
+
+	merged := policy.MergePolicies(pols, mergeBackendConfigPolicies, "")
+	got, ok := merged.PolicyIr.(*BackendConfigPolicyIR)
+	if !ok {
+		t.Fatalf("merged PolicyIr is not *BackendConfigPolicyIR")
+	}
+
+	assert.Equal(t, "pinned.example.com", got.tlsConfig.GetSni(), "newer tls should be filled in")
+	assert.Equal(t, "unpinned.example.com", got.tlsConfigDynamicForwardProxy.GetSni(), "the dynamic forward proxy context must come with it")
 }
