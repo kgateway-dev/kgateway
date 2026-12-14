@@ -1,7 +1,8 @@
 package downward_test
 
 import (
-	. "github.com/onsi/ginkgo/v2"
+	"testing"
+
 	. "github.com/onsi/gomega"
 
 	. "github.com/kgateway-dev/kgateway/v2/internal/envoyinit/pkg/downward"
@@ -35,63 +36,74 @@ func (di *mockDownward) NodeZone() string                  { return di.nodeZone 
 func (di *mockDownward) NodeRegion() string                { return di.nodeRegion }
 func (di *mockDownward) NodeSubzone() string               { return di.nodeSubzone }
 
-var _ = Describe("Template", func() {
-	var interpolator Interpolator
-	var downwardMock *mockDownward
-	BeforeEach(func() {
-		interpolator = NewInterpolator()
-		downwardMock = &mockDownward{
+func TestTemplate(t *testing.T) {
+	setup := func() (Interpolator, *mockDownward) {
+		return NewInterpolator(), &mockDownward{
 			podLabels:      map[string]string{},
 			podAnnotations: map[string]string{},
 		}
-	})
+	}
 
-	It("should interpolate annotations", func() {
+	t.Run("should interpolate annotations", func(t *testing.T) {
+		g := NewWithT(t)
+		interpolator, downwardMock := setup()
 		downwardMock.podAnnotations["Test"] = "mock"
 		s := "{{.PodAnnotations.Test}}"
 		err := interpolator.InterpolateString(&s, downwardMock)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(s).To(Equal("mock"))
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(s).To(Equal("mock"))
 	})
 
-	It("should interpolate labels", func() {
+	t.Run("should interpolate labels", func(t *testing.T) {
+		g := NewWithT(t)
+		interpolator, downwardMock := setup()
 		downwardMock.podLabels["Test"] = "mock"
 		s := "{{.PodLabels.Test}}"
 		err := interpolator.InterpolateString(&s, downwardMock)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(s).To(Equal("mock"))
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(s).To(Equal("mock"))
 	})
 
-	It("should be empty when no label exist", func() {
+	t.Run("should be empty when no label exist", func(t *testing.T) {
+		g := NewWithT(t)
+		interpolator, downwardMock := setup()
 		s := "{{.PodLabels.Test}}"
 		err := interpolator.InterpolateString(&s, downwardMock)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(s).To(BeEmpty())
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(s).To(BeEmpty())
 	})
 
-	It("should interpolate podname", func() {
+	t.Run("should interpolate podname", func(t *testing.T) {
+		g := NewWithT(t)
+		interpolator, downwardMock := setup()
 		downwardMock.podName = "mock"
 		s := "{{.PodName}}"
 		err := interpolator.InterpolateString(&s, downwardMock)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(s).To(Equal("mock"))
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(s).To(Equal("mock"))
 	})
-	It("should missing podname as empty", func() {
+	t.Run("should missing podname as empty", func(t *testing.T) {
+		g := NewWithT(t)
+		interpolator, downwardMock := setup()
 		s := "{{.PodName}}"
 		err := interpolator.InterpolateString(&s, downwardMock)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(s).To(BeEmpty())
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(s).To(BeEmpty())
 	})
 
-	It("should error on bad template", func() {
+	t.Run("should error on bad template", func(t *testing.T) {
+		g := NewWithT(t)
+		interpolator, downwardMock := setup()
 		s := "{{ bad template"
 		err := interpolator.InterpolateString(&s, downwardMock)
-		Expect(err).To(HaveOccurred())
+		g.Expect(err).To(HaveOccurred())
 	})
 
-	It("should error on a bad template", func() {
+	t.Run("should error on a bad template", func(t *testing.T) {
+		g := NewWithT(t)
+		interpolator, downwardMock := setup()
 		s := "{{ bad template"
 		err := interpolator.InterpolateString(&s, downwardMock)
-		Expect(err).To(HaveOccurred())
+		g.Expect(err).To(HaveOccurred())
 	})
-})
+}
