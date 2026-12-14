@@ -15,7 +15,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	istiosets "istio.io/istio/pkg/util/sets"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -35,6 +37,7 @@ import (
 
 	apisettings "github.com/kgateway-dev/kgateway/v2/api/settings"
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
+	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/shared"
 	"github.com/kgateway-dev/kgateway/v2/pkg/apiclient"
 	"github.com/kgateway-dev/kgateway/v2/pkg/deployer"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/extensions2/registry"
@@ -81,6 +84,7 @@ type ControllerSuite struct {
 	kubeconfigPath  string
 	managerErr      chan error
 	paramsStatus    *reports.GatewayParametersStatus
+	deployStatus    *reports.GatewayDeployStatus
 }
 
 func TestControllerSuite(t *testing.T) {
@@ -95,6 +99,7 @@ func (s *ControllerSuite) SetupSuite() {
 
 	// Create a scheme and add Gateway types.
 	scheme := schemes.GatewayScheme()
+	s.Require().NoError(policyv1.AddToScheme(scheme))
 
 	assetsDir, err := envtestassets.GetEnvTestAssetsDir()
 	s.Require().NoError(err)
@@ -378,6 +383,140 @@ func (s *ControllerSuite) verdictFor(gw types.NamespacedName) *reports.GatewayPa
 		}
 	}
 	return nil
+}
+
+// deployVerdictFor reads the deployer's apply verdict for gw from the status contributions it publishes.
+func (s *ControllerSuite) deployVerdictFor(gw types.NamespacedName) *reports.GatewayDeployReport {
+	for _, contribution := range s.deployStatus.Contributions().List() {
+		if contribution.Target.NamespacedName == gw && contribution.GatewayDeploy != nil {
+			return contribution.GatewayDeploy
+		}
+	}
+	return nil
+}
+
+// TestRejectedServiceApplyContinuesAndReportsDeployStatus verifies that when the API server
+// rejects applying a Gateway's proxy Service (e.g. an immutable field change), the deployer
+// still updates the proxy Deployment, prunes removed resources, keeps Gateway status addresses
+// updated, publishes a failed deploy verdict naming the Service, and clears it on recovery.
+func (s *ControllerSuite) TestRejectedServiceApplyContinuesAndReportsDeployStatus() {
+	ctx := context.Background()
+	gwp := &kgateway.GatewayParameters{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "service-apply-err-gwp",
+			Namespace: defaultNamespace,
+		},
+		Spec: kgateway.GatewayParametersSpec{
+			Kube: &kgateway.KubernetesProxyConfig{
+				Deployment: &kgateway.ProxyDeployment{
+					Replicas: new(int32(1)),
+				},
+				Service: &kgateway.Service{
+					Type: new(corev1.ServiceTypeClusterIP),
+				},
+				GatewayParametersOverlays: kgateway.GatewayParametersOverlays{
+					PodDisruptionBudget: &shared.KubernetesResourceOverlay{},
+				},
+			},
+		},
+	}
+	gw := &gwv1.Gateway{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "service-apply-err-gw",
+			Namespace: defaultNamespace,
+		},
+		Spec: gwv1.GatewaySpec{
+			GatewayClassName: gwv1.ObjectName(gatewayClassName),
+			Infrastructure: &gwv1.GatewayInfrastructure{
+				ParametersRef: &gwv1.LocalParametersReference{
+					Group: kgateway.GroupName,
+					Kind:  gwv1.Kind(wellknown.GatewayParametersGVK.Kind),
+					Name:  gwp.Name,
+				},
+			},
+			Listeners: []gwv1.Listener{{
+				Name:     "http",
+				Protocol: gwv1.HTTPProtocolType,
+				Port:     80,
+			}},
+		},
+	}
+	s.Require().NoError(s.client.Create(ctx, gwp))
+	s.Require().NoError(s.client.Create(ctx, gw))
+	s.T().Cleanup(func() {
+		s.NoError(s.client.Delete(ctx, gw))
+		s.NoError(s.client.Delete(ctx, gwp))
+	})
+
+	nn := types.NamespacedName{Name: gw.Name, Namespace: gw.Namespace}
+	gwpNN := types.NamespacedName{Name: gwp.Name, Namespace: gwp.Namespace}
+
+	// Wait for the initial proxy resources, Gateway address, and clean deploy verdict.
+	s.Require().EventuallyWithT(func(c *assert.CollectT) {
+		var dep appsv1.Deployment
+		require.NoError(c, s.client.Get(ctx, nn, &dep))
+		require.NotNil(c, dep.Spec.Replicas)
+		require.Equal(c, int32(1), *dep.Spec.Replicas)
+
+		var pdb policyv1.PodDisruptionBudget
+		require.NoError(c, s.client.Get(ctx, nn, &pdb))
+
+		var curGW gwv1.Gateway
+		require.NoError(c, s.client.Get(ctx, nn, &curGW))
+		require.NotEmpty(c, curGW.Status.Addresses)
+
+		verdict := s.deployVerdictFor(nn)
+		require.NotNil(c, verdict)
+		require.Empty(c, verdict.Err())
+	}, defaultPollTimeout, 200*time.Millisecond, "initial Gateway deploy should succeed")
+
+	// Request an immutable Service ipFamilies change alongside a Deployment replica bump
+	// and PDB removal.
+	s.Require().NoError(retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var cur kgateway.GatewayParameters
+		if err := s.client.Get(ctx, gwpNN, &cur); err != nil {
+			return err
+		}
+		cur.Spec.Kube.Service.IPFamilies = []corev1.IPFamily{corev1.IPv6Protocol}
+		cur.Spec.Kube.Deployment.Replicas = new(int32(2))
+		cur.Spec.Kube.PodDisruptionBudget = nil
+		return s.client.Update(ctx, &cur)
+	}))
+
+	s.Require().EventuallyWithT(func(c *assert.CollectT) {
+		// Deployment must still be updated despite the rejected Service apply.
+		var dep appsv1.Deployment
+		require.NoError(c, s.client.Get(ctx, nn, &dep))
+		require.NotNil(c, dep.Spec.Replicas)
+		require.Equal(c, int32(2), *dep.Spec.Replicas)
+
+		// Removed PDB must still be pruned.
+		var pdb policyv1.PodDisruptionBudget
+		err := s.client.Get(ctx, nn, &pdb)
+		require.True(c, k8serrors.IsNotFound(err), "removed PDB should be pruned, got err=%v", err)
+
+		// Failed deploy verdict must name the Service and API server rejection.
+		verdict := s.deployVerdictFor(nn)
+		require.NotNil(c, verdict)
+		require.Contains(c, verdict.Err(), "Kind=Service")
+		require.Contains(c, verdict.Err(), gw.Name)
+	}, defaultPollTimeout, 200*time.Millisecond, "rejected Service apply should not block Deployment/pruning and should publish deploy error")
+
+	// Revert the rejected Service change and verify the deploy verdict clears.
+	s.Require().NoError(retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var cur kgateway.GatewayParameters
+		if err := s.client.Get(ctx, gwpNN, &cur); err != nil {
+			return err
+		}
+		cur.Spec.Kube.Service.IPFamilies = nil
+		return s.client.Update(ctx, &cur)
+	}))
+
+	s.Require().EventuallyWithT(func(c *assert.CollectT) {
+		verdict := s.deployVerdictFor(nn)
+		require.NotNil(c, verdict)
+		require.Empty(c, verdict.Err(), "reverting the invalid Service change should clear the deploy error")
+	}, defaultPollTimeout, 200*time.Millisecond, "deploy verdict should clear once Service apply succeeds")
 }
 
 // TestGatewayClassStatus tests the Status conditions on GatewayClass
@@ -765,6 +904,7 @@ func (s *ControllerSuite) startController(
 		return err
 	}
 	s.paramsStatus = reports.NewGatewayParametersStatus()
+	s.deployStatus = reports.NewGatewayDeployStatus()
 
 	gwCfg := GatewayConfig{
 		Client:         kubeClient,
@@ -777,6 +917,7 @@ func (s *ControllerSuite) startController(
 		DiscoveryNamespaceFilter: fakeDiscoveryNamespaceFilter{},
 		CommonCollections:        commonCols,
 		GatewayParametersStatus:  s.paramsStatus,
+		GatewayDeployStatus:      s.deployStatus,
 	}
 
 	supportedFeatures := deployer.GetSupportedFeaturesForStandardGateway(true)
