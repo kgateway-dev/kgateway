@@ -81,6 +81,7 @@ metadata:
   namespace: istio-system
 spec:
   profile: %s
+  hub: docker.io/istio
 `
 	if revision != "" {
 		return fmt.Sprintf(baseContent+"  revision: %s\n", profile, revision)
