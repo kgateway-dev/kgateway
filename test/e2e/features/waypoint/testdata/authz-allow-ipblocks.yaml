@@ -1,0 +1,21 @@
+# An ALLOW policy with a source IP rule that every client matches.
+# The rule allows only GET, so POST is denied. The test uses POST to tell when
+# the waypoint has the policy.
+# The policy is applied to the service svc-a.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: authz-allow-ipblocks
+spec:
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        ipBlocks: ["0.0.0.0/0", "::/0"]
+    to:
+    - operation:
+        methods: ["GET"]
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: svc-a

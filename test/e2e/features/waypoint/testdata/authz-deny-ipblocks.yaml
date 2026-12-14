@@ -1,0 +1,22 @@
+# A DENY policy with a source IP rule that no client matches: 192.0.2.0/24 is
+# a documentation range that no pod uses.
+# The second rule denies POST. The test uses it to tell when the waypoint has
+# the policy.
+# The policy is applied to the service svc-a.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: authz-deny-ipblocks
+spec:
+  action: DENY
+  rules:
+  - from:
+    - source:
+        ipBlocks: ["192.0.2.0/24"]
+  - to:
+    - operation:
+        methods: ["POST"]
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: svc-a

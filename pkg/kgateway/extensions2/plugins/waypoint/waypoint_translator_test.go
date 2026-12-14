@@ -43,6 +43,7 @@ var cases = []struct {
 	{"Authz Policies - ServiceEntry", "authz-serviceentry", exampleGw, ""},
 	{"Authz Policies - Multi-Service", "authz-multi-service", exampleGw, ""},
 	{"Authz Policies - CUSTOM", "authz-custom", exampleGw, ""},
+	{"Authz Policies - ipBlocks", "authz-ipblocks", exampleGw, ""},
 	{"No listeners", "empty", exampleGw, ""},
 }
 

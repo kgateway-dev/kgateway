@@ -118,6 +118,34 @@ func (s *testingSuite) TestAuthzComplexRule() {
 	}
 }
 
+// TestAuthzDenyIPBlocksNoMatch checks that a DENY rule on a source IP range
+// allows clients outside that range.
+func (s *testingSuite) TestAuthzDenyIPBlocksNoMatch() {
+	s.setNamespaceWaypointOrFail(testNamespace)
+	s.applyOrFail("authz-deny-ipblocks.yaml", testNamespace)
+
+	// the policy also denies POST, so a 403 here means the waypoint has the policy
+	s.assertCurlServicePost(fromCurl, "svc-a", testNamespace, isForbidden)
+
+	// no client is in the denied range
+	s.assertCurlService(fromCurl, "svc-a", testNamespace, hasEnvoy)
+	s.assertCurlService(fromNotCurl, "svc-a", testNamespace, hasEnvoy)
+}
+
+// TestAuthzAllowIPBlocksAllAddresses checks that an ALLOW rule on a source IP
+// range allows clients inside that range.
+func (s *testingSuite) TestAuthzAllowIPBlocksAllAddresses() {
+	s.setNamespaceWaypointOrFail(testNamespace)
+	s.applyOrFail("authz-allow-ipblocks.yaml", testNamespace)
+
+	// the policy allows only GET, so a 403 here means the waypoint has the policy
+	s.assertCurlServicePost(fromCurl, "svc-a", testNamespace, isForbidden)
+
+	// every client is in the allowed range
+	s.assertCurlService(fromCurl, "svc-a", testNamespace, hasEnvoy)
+	s.assertCurlService(fromNotCurl, "svc-a", testNamespace, hasEnvoy)
+}
+
 func (s *testingSuite) TestAuthzServiceEntry() {
 	s.setNamespaceWaypointOrFail(testNamespace)
 	s.applyOrFail("authz-serviceentry.yaml", testNamespace)
