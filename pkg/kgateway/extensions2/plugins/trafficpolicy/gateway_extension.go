@@ -328,6 +328,9 @@ func ResolveExtGrpcService(
 		},
 		RetryPolicy: buildExtSvcRetryPolicy(grpcService.Retry),
 	}
+	if len(grpcService.InitialMetadata) > 0 {
+		envoyGrpcService.InitialMetadata = buildHeaderList(grpcService.InitialMetadata)
+	}
 	if grpcService.RequestTimeout != nil {
 		envoyGrpcService.Timeout = durationpb.New(grpcService.RequestTimeout.Duration)
 	}
@@ -381,14 +384,7 @@ func ResolveExtHttpService(
 
 	// Configure authorization request
 	if httpService.AuthorizationRequest != nil && len(httpService.AuthorizationRequest.HeadersToAdd) > 0 {
-		headers := make([]*envoycorev3.HeaderValue, 0, len(httpService.AuthorizationRequest.HeadersToAdd))
-		// Sorted so that TrafficPolicyGatewayExtensionIR.Equals is stable across recomputes.
-		for _, k := range slices.Sorted(maps.Keys(httpService.AuthorizationRequest.HeadersToAdd)) {
-			headers = append(headers, &envoycorev3.HeaderValue{
-				Key:   k,
-				Value: httpService.AuthorizationRequest.HeadersToAdd[k],
-			})
-		}
+		headers := buildHeaderList(httpService.AuthorizationRequest.HeadersToAdd)
 		envoyHttpService.AuthorizationRequest = &envoy_ext_authz_v3.AuthorizationRequest{
 			HeadersToAdd: headers,
 		}
@@ -407,6 +403,22 @@ func ResolveExtHttpService(
 	}
 
 	return envoyHttpService, nil
+}
+
+func buildHeaderList(headers map[string]string) []*envoycorev3.HeaderValue {
+	if len(headers) == 0 {
+		return nil
+	}
+
+	result := make([]*envoycorev3.HeaderValue, 0, len(headers))
+	// Sorted so that TrafficPolicyGatewayExtensionIR.Equals is stable across recomputes.
+	for _, k := range slices.Sorted(maps.Keys(headers)) {
+		result = append(result, &envoycorev3.HeaderValue{
+			Key:   k,
+			Value: headers[k],
+		})
+	}
+	return result
 }
 
 func buildExtSvcRetryPolicy(in *kgateway.ExtSvcRetryPolicy) *envoycorev3.RetryPolicy {

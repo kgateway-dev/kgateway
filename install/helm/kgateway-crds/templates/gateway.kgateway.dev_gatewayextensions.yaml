@@ -166,6 +166,12 @@ spec:
                         - message: Must have port for Service reference
                           rule: '(size(self.group) == 0 && self.kind == ''Service'')
                             ? has(self.port) : true'
+                      initialMetadata:
+                        additionalProperties:
+                          type: string
+                        description: InitialMetadata specifies additional metadata
+                          to add to gRPC streams or requests as headers.
+                        type: object
                       requestTimeout:
                         description: RequestTimeout is the timeout for the gRPC request.
                           This is the timeout for a specific request.
@@ -784,6 +790,12 @@ spec:
                         - message: Must have port for Service reference
                           rule: '(size(self.group) == 0 && self.kind == ''Service'')
                             ? has(self.port) : true'
+                      initialMetadata:
+                        additionalProperties:
+                          type: string
+                        description: InitialMetadata specifies additional metadata
+                          to add to gRPC streams or requests as headers.
+                        type: object
                       requestTimeout:
                         description: RequestTimeout is the timeout for the gRPC request.
                           This is the timeout for a specific request.
@@ -2014,6 +2026,12 @@ spec:
                         - message: Must have port for Service reference
                           rule: '(size(self.group) == 0 && self.kind == ''Service'')
                             ? has(self.port) : true'
+                      initialMetadata:
+                        additionalProperties:
+                          type: string
+                        description: InitialMetadata specifies additional metadata
+                          to add to gRPC streams or requests as headers.
+                        type: object
                       requestTimeout:
                         description: RequestTimeout is the timeout for the gRPC request.
                           This is the timeout for a specific request.

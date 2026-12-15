@@ -89,6 +89,9 @@ spec:
       backendRef:
         name: extproc
         port: 9000
+      initialMetadata:
+        foo: bar
+        bar: baz
       requestTimeout: 300ms
       retry:
         attempts: 3

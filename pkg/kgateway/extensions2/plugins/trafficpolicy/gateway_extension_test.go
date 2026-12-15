@@ -23,6 +23,51 @@ import (
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/krtutil"
 )
 
+func TestBuildHeaderList(t *testing.T) {
+	tests := []struct {
+		name      string
+		headers   map[string]string
+		wantNil   bool
+		wantExact []*envoycorev3.HeaderValue
+	}{
+		{
+			name:    "nil input returns nil",
+			headers: nil,
+			wantNil: true,
+		},
+		{
+			name:    "empty map returns nil",
+			headers: map[string]string{},
+			wantNil: true,
+		},
+		{
+			name:      "single header",
+			headers:   map[string]string{"location": "foo"},
+			wantExact: []*envoycorev3.HeaderValue{{Key: "location", Value: "foo"}},
+		},
+		{
+			name:      "multiple headers get sorted by key",
+			headers:   map[string]string{"location": "foo", "authorization": "Bearer test"},
+			wantExact: []*envoycorev3.HeaderValue{{Key: "authorization", Value: "Bearer test"}, {Key: "location", Value: "foo"}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := buildHeaderList(tt.headers)
+			if tt.wantNil {
+				assert.Nil(t, result)
+				return
+			}
+			require.NotNil(t, result)
+			require.Len(t, result, len(tt.wantExact))
+			for i, want := range tt.wantExact {
+				assert.Equal(t, want, result[i])
+			}
+		})
+	}
+}
+
 func TestBuildStringListMatcher(t *testing.T) {
 	tests := []struct {
 		name      string
