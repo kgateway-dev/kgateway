@@ -1,14 +1,23 @@
 package trafficpolicy
 
 import (
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/mldsa"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	envoyroutev3 "github.com/envoyproxy/go-control-plane/envoy/config/route/v3"
 	envoymatchingv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/common/matching/v3"
 	jwtauthnv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/jwt_authn/v3"
+	"github.com/go-jose/go-jose/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -78,6 +87,159 @@ func TestTranslateKey(t *testing.T) {
 			assert.Equal(t, tt.expectedKeys, len(keyset.Keys))
 		})
 	}
+}
+
+const jwksTestRSAPEM = `-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAruK9KacQjDePRyfG7oPI
+aqAIyCeOCBIGB2nBbDLGp1Szdm7rsWcrzGf7Avpa/ijLV9huoNvpdflld4B+SaT7
+m3EDDMDUyA4LayJC5JBI10Qfu3Qn8BEpcdN2uRiycXOzgsoIXneXp9hENlS5Vsr3
+ur5BaBCc+BZZRRaXDTLy6KyD1Pyd6XRsxyZXt/SYOIww0NSt5u0CTyZUGJhQungJ
+pI8Hhrzdf87mLZGZd16dOGObE5LqFwk2prN3D0+owLsA25WJOPZXizxpTB4tPvJu
+YGATajDpzrHf+WXgOgvwyxaHJSN/fE+eFuRT3ooDaAuytsfYotsn4z/ajdEPSwXY
+CwIDAQAB
+-----END PUBLIC KEY-----`
+
+func jwksTestRSA(t *testing.T) jose.JSONWebKey {
+	t.Helper()
+	keyset, err := TranslateKey(jwksTestRSAPEM)
+	require.NoError(t, err)
+	require.Len(t, keyset.Keys, 1)
+	assert.Equal(t, "RS256", keyset.Keys[0].Algorithm)
+	key := keyset.Keys[0]
+	key.KeyID = "rsa"
+	return key
+}
+
+func jwksTestJSON(t *testing.T, key jose.JSONWebKey) string {
+	t.Helper()
+	data, err := json.Marshal(key)
+	require.NoError(t, err)
+	return string(data)
+}
+
+func TestTranslateKeySet(t *testing.T) {
+	rsaKey := jwksTestRSA(t)
+	scalar := make([]byte, 32)
+	scalar[len(scalar)-1] = 1
+	ecdsaKey, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), scalar)
+	require.NoError(t, err)
+	ecKey := jose.JSONWebKey{
+		Key:   &ecdsaKey.PublicKey,
+		KeyID: "ec", Algorithm: "ES256", Use: "sig",
+	}
+	edKey := jose.JSONWebKey{
+		Key:   ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)).Public(),
+		KeyID: "ed", Algorithm: "EdDSA", Use: "sig",
+	}
+	rsaJSON := jwksTestJSON(t, rsaKey)
+	ecJSON := jwksTestJSON(t, ecKey)
+	edJSON := jwksTestJSON(t, edKey)
+	ed448Public, err := hex.DecodeString("5fd7449b59b461fd2ce787ec616ad46a1da1342485a70e1f8a0ea75d80e96778edf124769b46c7061bd6783df1e50f6cd1fa1abeafe8256180")
+	require.NoError(t, err)
+	ed448 := fmt.Sprintf(`{"kty":"OKP","crv":"Ed448","x":"%s"}`, base64.RawURLEncoding.EncodeToString(ed448Public))
+	x25519 := fmt.Sprintf(`{"kty":"OKP","crv":"X25519","x":"%s"}`, base64.RawURLEncoding.EncodeToString(append([]byte{9}, make([]byte, 31)...)))
+	secp256k1 := `{"kty":"EC","crv":"secp256k1","x":"eb5mfvncu6xVoGKVzocLBwKb_NstzijZWfKBWxb4F5g","y":"SDradyajxGVdpPv8DhEIqP0XtEimhVQZnEfQj_sQ1Lg"}`
+	private, err := mldsa.NewPrivateKey(mldsa.MLDSA44(), make([]byte, mldsa.PrivateKeySize))
+	require.NoError(t, err)
+	akp := fmt.Sprintf(`{"kty":"AKP","alg":"ML-DSA-44","pub":"%s"}`, base64.RawURLEncoding.EncodeToString(private.PublicKey().Bytes()))
+	set := func(keys ...string) string { return `{"keys":[` + strings.Join(keys, ",") + `]}` }
+
+	for _, tt := range []struct {
+		name  string
+		input string
+		want  []jose.JSONWebKey
+	}{
+		{"RSA only", set(rsaJSON), []jose.JSONWebKey{rsaKey}},
+		{"EC only", set(ecJSON), []jose.JSONWebKey{ecKey}},
+		{"Ed25519 only", set(edJSON), []jose.JSONWebKey{edKey}},
+		{"Ed448 last", set(rsaJSON, ed448), []jose.JSONWebKey{rsaKey}},
+		{"X25519 first", set(x25519, rsaJSON), []jose.JSONWebKey{rsaKey}},
+		{"secp256k1", set(rsaJSON, secp256k1), []jose.JSONWebKey{rsaKey}},
+		{"AKP between supported keys", set(rsaJSON, akp, ecJSON), []jose.JSONWebKey{rsaKey, ecKey}},
+		{"only unsupported", set(ed448, secp256k1), nil},
+		{"empty set", set(), nil},
+		{"invalid JSON", `{"keys":[`, nil},
+		{"missing keys", `{}`, nil},
+		{"null keys", `{"keys":null}`, nil},
+		{"wrong keys type", `{"keys":{}}`, nil},
+		{"malformed set with valid top-level JWK", strings.TrimSuffix(rsaJSON, "}") + `,"keys":{}}`, nil},
+		{"supported key missing required fields", set(rsaJSON, `{"kty":"RSA","n":"AQ"}`), nil},
+		{"EC key missing curve", set(rsaJSON, `{"kty":"EC"}`), nil},
+		{"EC key missing coordinates on unsupported curve", set(rsaJSON, `{"kty":"EC","crv":"secp256k1"}`), nil},
+		{"EC key with malformed coordinates", set(rsaJSON, `{"kty":"EC","crv":"secp256k1","x":"!"}`), nil},
+		{"single JWK", rsaJSON, []jose.JSONWebKey{rsaKey}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := TranslateKey(tt.input)
+			if tt.want == nil {
+				require.Error(t, err)
+				assert.Nil(t, got)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, got.Keys, len(tt.want))
+			for i, key := range got.Keys {
+				assert.JSONEq(t, jwksTestJSON(t, tt.want[i]), jwksTestJSON(t, key))
+			}
+		})
+	}
+}
+
+func TestResolveJwtProvidersWithUnsupportedLocalKeys(t *testing.T) {
+	rsaKey := jwksTestRSA(t)
+	rsaJSON := jwksTestJSON(t, rsaKey)
+	unsupported := `{"kty":"OKP","crv":"X25519","x":"CQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}`
+	source := ir.ObjectSource{Namespace: "test-ns", Name: "test-ext"}
+	jwt := &kgateway.JWT{Providers: []kgateway.NamedJWTProvider{
+		{
+			Name: "mixed",
+			JWTProvider: kgateway.JWTProvider{
+				Issuer:    "mixed-issuer",
+				Audiences: []string{"test-audience"},
+				JWKS: kgateway.JWKS{LocalJWKS: &kgateway.LocalJWKS{
+					Inline: new(`{"keys":[` + rsaJSON + "," + unsupported + `]}`),
+				}},
+			},
+		},
+		{
+			Name: "valid",
+			JWTProvider: kgateway.JWTProvider{
+				Issuer: "valid-issuer",
+				JWKS:   kgateway.JWKS{LocalJWKS: &kgateway.LocalJWKS{Inline: &rsaJSON}},
+			},
+		},
+	}}
+	wantJWKS := `{"keys":[` + rsaJSON + `]}`
+
+	t.Run("inline keeps both providers", func(t *testing.T) {
+		got, err := resolveJwtProviders(nil, nil, nil, source, jwt)
+		require.NoError(t, err)
+		require.Len(t, got.Providers, 2)
+		for _, provider := range jwt.Providers {
+			name := ProviderName("test-ext_test-ns", provider.Name)
+			translated := got.Providers[name]
+			require.NotNil(t, translated)
+			assert.Equal(t, provider.Issuer, translated.Issuer)
+			assert.Equal(t, provider.Audiences, translated.Audiences)
+			assert.JSONEq(t, wantJWKS, translated.GetLocalJwks().GetInlineString())
+		}
+		require.Contains(t, got.RequirementMap, "test-ext_test-ns_requirements")
+		assert.Empty(t, nonStrictArm(got.RequirementMap["test-ext_test-ns_requirements"]))
+	})
+
+	t.Run("ConfigMap emits only the supported key", func(t *testing.T) {
+		cm := &corev1.ConfigMap{Data: map[string]string{jwtConfigMapKey: *jwt.Providers[0].JWKS.LocalJWKS.Inline}}
+		got, err := translateJwksConfigMap(cm)
+		require.NoError(t, err)
+		assert.JSONEq(t, wantJWKS, got.LocalJwks.GetInlineString())
+	})
+
+	t.Run("provider with no supported keys fails translation", func(t *testing.T) {
+		jwt.Providers[0].JWKS.LocalJWKS.Inline = new(`{"keys":[` + unsupported + `]}`)
+		got, err := resolveJwtProviders(nil, nil, nil, source, jwt)
+		require.Error(t, err)
+		assert.Nil(t, got)
+	})
 }
 
 // nonStrictArm reports which non-strict JwtRequirement arm, if any, is OR-ed onto a
