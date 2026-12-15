@@ -38,142 +38,138 @@ func TestIsTruthyValue(t *testing.T) {
 func TestIsEnvTruthy(t *testing.T) {
 	const key = "KGATEWAY_TEST_ENV_TRUTHY"
 
-	t.Run("unset returns false", func(t *testing.T) {
-		if envutils.IsEnvTruthy(key) {
-			t.Errorf("IsEnvTruthy(%q) = true for unset var, want false", key)
-		}
-	})
+	tests := []struct {
+		name  string
+		set   bool
+		value string
+		want  bool
+	}{
+		{name: "unset returns false", set: false, want: false},
+		{name: "truthy value returns true", set: true, value: "true", want: true},
+		{name: "non-truthy value returns false", set: true, value: "false", want: false},
+	}
 
-	t.Run("truthy value returns true", func(t *testing.T) {
-		t.Setenv(key, "true")
-		if !envutils.IsEnvTruthy(key) {
-			t.Errorf("IsEnvTruthy(%q) = false, want true", key)
-		}
-	})
-
-	t.Run("non-truthy value returns false", func(t *testing.T) {
-		t.Setenv(key, "false")
-		if envutils.IsEnvTruthy(key) {
-			t.Errorf("IsEnvTruthy(%q) = true, want false", key)
-		}
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.set {
+				t.Setenv(key, tt.value)
+			}
+			if got := envutils.IsEnvTruthy(key); got != tt.want {
+				t.Errorf("IsEnvTruthy(%q) = %v, want %v", key, got, tt.want)
+			}
+		})
+	}
 }
 
 func TestIsEnvDefined(t *testing.T) {
 	const key = "KGATEWAY_TEST_ENV_DEFINED"
 
-	t.Run("unset returns false", func(t *testing.T) {
-		if envutils.IsEnvDefined(key) {
-			t.Errorf("IsEnvDefined(%q) = true for unset var, want false", key)
-		}
-	})
+	tests := []struct {
+		name  string
+		set   bool
+		value string
+		want  bool
+	}{
+		{name: "unset returns false", set: false, want: false},
+		{name: "empty value returns false", set: true, value: "", want: false},
+		{name: "non-empty value returns true", set: true, value: "configured", want: true},
+	}
 
-	t.Run("empty value returns false", func(t *testing.T) {
-		t.Setenv(key, "")
-		if envutils.IsEnvDefined(key) {
-			t.Errorf("IsEnvDefined(%q) = true for empty var, want false", key)
-		}
-	})
-
-	t.Run("non-empty value returns true", func(t *testing.T) {
-		t.Setenv(key, "configured")
-		if !envutils.IsEnvDefined(key) {
-			t.Errorf("IsEnvDefined(%q) = false, want true", key)
-		}
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.set {
+				t.Setenv(key, tt.value)
+			}
+			if got := envutils.IsEnvDefined(key); got != tt.want {
+				t.Errorf("IsEnvDefined(%q) = %v, want %v", key, got, tt.want)
+			}
+		})
+	}
 }
 
 func TestIsEnvTruthyOrDefault(t *testing.T) {
 	const key = "KGATEWAY_TEST_ENV_TRUTHY_OR_DEFAULT"
 
-	t.Run("unset uses default true", func(t *testing.T) {
-		if !envutils.IsEnvTruthyOrDefault(key, true) {
-			t.Errorf("IsEnvTruthyOrDefault(%q, true) = false, want true", key)
-		}
-	})
+	tests := []struct {
+		name       string
+		set        bool
+		value      string
+		defaultVal bool
+		want       bool
+	}{
+		{name: "unset uses default true", set: false, defaultVal: true, want: true},
+		{name: "unset uses default false", set: false, defaultVal: false, want: false},
+		{name: "set false overrides default true", set: true, value: "false", defaultVal: true, want: false},
+		{name: "set empty string overrides default true as false", set: true, value: "", defaultVal: true, want: false},
+		{name: "set 1 overrides default false", set: true, value: "1", defaultVal: false, want: true},
+	}
 
-	t.Run("unset uses default false", func(t *testing.T) {
-		if envutils.IsEnvTruthyOrDefault(key, false) {
-			t.Errorf("IsEnvTruthyOrDefault(%q, false) = true, want false", key)
-		}
-	})
-
-	t.Run("set false overrides default true", func(t *testing.T) {
-		t.Setenv(key, "false")
-		if envutils.IsEnvTruthyOrDefault(key, true) {
-			t.Errorf("IsEnvTruthyOrDefault(%q, true) = true when set to false, want false", key)
-		}
-	})
-
-	t.Run("set empty string overrides default true as false", func(t *testing.T) {
-		t.Setenv(key, "")
-		if envutils.IsEnvTruthyOrDefault(key, true) {
-			t.Errorf("IsEnvTruthyOrDefault(%q, true) = true when set to empty string, want false", key)
-		}
-	})
-
-	t.Run("set 1 overrides default false", func(t *testing.T) {
-		t.Setenv(key, "1")
-		if !envutils.IsEnvTruthyOrDefault(key, false) {
-			t.Errorf("IsEnvTruthyOrDefault(%q, false) = false when set to 1, want true", key)
-		}
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.set {
+				t.Setenv(key, tt.value)
+			}
+			if got := envutils.IsEnvTruthyOrDefault(key, tt.defaultVal); got != tt.want {
+				t.Errorf("IsEnvTruthyOrDefault(%q, %v) = %v, want %v", key, tt.defaultVal, got, tt.want)
+			}
+		})
+	}
 }
 
 func TestGetOrDefault(t *testing.T) {
 	const key = "KGATEWAY_TEST_GET_OR_DEFAULT"
 
-	t.Run("unset returns fallback", func(t *testing.T) {
-		if got := envutils.GetOrDefault(key, "fallback", false); got != "fallback" {
-			t.Errorf("GetOrDefault() = %q, want %q", got, "fallback")
-		}
-	})
+	tests := []struct {
+		name       string
+		set        bool
+		value      string
+		fallback   string
+		allowEmpty bool
+		want       string
+	}{
+		{name: "unset returns fallback", set: false, fallback: "fallback", allowEmpty: false, want: "fallback"},
+		{name: "empty value returns fallback when allowEmpty is false", set: true, value: "", fallback: "fallback", allowEmpty: false, want: "fallback"},
+		{name: "empty value is returned when allowEmpty is true", set: true, value: "", fallback: "fallback", allowEmpty: true, want: ""},
+		{name: "non-empty value overrides fallback", set: true, value: "custom", fallback: "fallback", allowEmpty: false, want: "custom"},
+	}
 
-	t.Run("empty value returns fallback when allowEmpty is false", func(t *testing.T) {
-		t.Setenv(key, "")
-		if got := envutils.GetOrDefault(key, "fallback", false); got != "fallback" {
-			t.Errorf("GetOrDefault() = %q, want %q", got, "fallback")
-		}
-	})
-
-	t.Run("empty value is returned when allowEmpty is true", func(t *testing.T) {
-		t.Setenv(key, "")
-		if got := envutils.GetOrDefault(key, "fallback", true); got != "" {
-			t.Errorf("GetOrDefault() = %q, want %q", got, "")
-		}
-	})
-
-	t.Run("non-empty value overrides fallback", func(t *testing.T) {
-		t.Setenv(key, "custom")
-		if got := envutils.GetOrDefault(key, "fallback", false); got != "custom" {
-			t.Errorf("GetOrDefault() = %q, want %q", got, "custom")
-		}
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.set {
+				t.Setenv(key, tt.value)
+			}
+			if got := envutils.GetOrDefault(key, tt.fallback, tt.allowEmpty); got != tt.want {
+				t.Errorf("GetOrDefault(%q, %q, %v) = %q, want %q", key, tt.fallback, tt.allowEmpty, got, tt.want)
+			}
+		})
+	}
 }
 
 func TestLookupOrDefault(t *testing.T) {
 	const key = "KGATEWAY_TEST_LOOKUP_OR_DEFAULT"
 
-	t.Run("unset returns fallback and false", func(t *testing.T) {
-		got, ok := envutils.LookupOrDefault(key, "fallback")
-		if got != "fallback" || ok {
-			t.Errorf("LookupOrDefault() = (%q, %v), want (%q, false)", got, ok, "fallback")
-		}
-	})
+	tests := []struct {
+		name     string
+		set      bool
+		value    string
+		fallback string
+		wantVal  string
+		wantOK   bool
+	}{
+		{name: "unset returns fallback and false", set: false, fallback: "fallback", wantVal: "fallback", wantOK: false},
+		{name: "set empty string returns empty string and true", set: true, value: "", fallback: "fallback", wantVal: "", wantOK: true},
+		{name: "set value returns value and true", set: true, value: "value", fallback: "fallback", wantVal: "value", wantOK: true},
+	}
 
-	t.Run("set empty string returns empty string and true", func(t *testing.T) {
-		t.Setenv(key, "")
-		got, ok := envutils.LookupOrDefault(key, "fallback")
-		if got != "" || !ok {
-			t.Errorf("LookupOrDefault() = (%q, %v), want (%q, true)", got, ok, "")
-		}
-	})
-
-	t.Run("set value returns value and true", func(t *testing.T) {
-		t.Setenv(key, "value")
-		got, ok := envutils.LookupOrDefault(key, "fallback")
-		if got != "value" || !ok {
-			t.Errorf("LookupOrDefault() = (%q, %v), want (%q, true)", got, ok, "value")
-		}
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.set {
+				t.Setenv(key, tt.value)
+			}
+			got, ok := envutils.LookupOrDefault(key, tt.fallback)
+			if got != tt.wantVal || ok != tt.wantOK {
+				t.Errorf("LookupOrDefault(%q, %q) = (%q, %v), want (%q, %v)", key, tt.fallback, got, ok, tt.wantVal, tt.wantOK)
+			}
+		})
+	}
 }
