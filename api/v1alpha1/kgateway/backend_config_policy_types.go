@@ -812,15 +812,17 @@ type LoadBalancerRingHashConfig struct {
 	// +optional
 	UseHostnameForHashing *bool `json:"useHostnameForHashing,omitempty"`
 
-	// HashBalanceFactor configures the maximum imbalance of consistent hashing, as a
-	// percentage of the average cluster load. For example, a value of 150 means that
-	// no upstream host receives more than 1.5 times the average load; a request for
-	// an overloaded hash key overflows to another host instead of queueing on the
-	// hot host. If not specified, the load is not bounded. Minimum is 100, and
-	// typical values are between 120 and 200.
+	// HashBalanceFactor sets a load threshold per host, as a percentage of the average
+	// number of active requests per host. For example, 150 means 1.5 times the average.
+	// While a host is over the threshold, new requests that hash to it go to another
+	// host, whatever their key, so one key's requests can run on several hosts at once.
+	// If not specified, load is not bounded. Must be between 100 and 10000, and typical
+	// values are between 120 and 200.
 	// See [Envoy documentation](https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/load_balancing_policies/common/v3/common.proto).
 	// +optional
+	// +kubebuilder:validation:Format=uint32
 	// +kubebuilder:validation:Minimum=100
+	// +kubebuilder:validation:Maximum=10000
 	HashBalanceFactor *uint32 `json:"hashBalanceFactor,omitempty"`
 
 	// HashPolicies specifies the hash policies for hashing load balancers (RingHash, Maglev).
@@ -836,15 +838,17 @@ type LoadBalancerMaglevConfig struct {
 	// +optional
 	UseHostnameForHashing *bool `json:"useHostnameForHashing,omitempty"`
 
-	// HashBalanceFactor configures the maximum imbalance of consistent hashing, as a
-	// percentage of the average cluster load. For example, a value of 150 means that
-	// no upstream host receives more than 1.5 times the average load; a request for
-	// an overloaded hash key overflows to another host instead of queueing on the
-	// hot host. If not specified, the load is not bounded. Minimum is 100, and
-	// typical values are between 120 and 200.
+	// HashBalanceFactor sets a load threshold per host, as a percentage of the average
+	// number of active requests per host. For example, 150 means 1.5 times the average.
+	// While a host is over the threshold, new requests that hash to it go to another
+	// host, whatever their key, so one key's requests can run on several hosts at once.
+	// If not specified, load is not bounded. Must be between 100 and 10000, and typical
+	// values are between 120 and 200.
 	// See [Envoy documentation](https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/load_balancing_policies/common/v3/common.proto).
 	// +optional
+	// +kubebuilder:validation:Format=uint32
 	// +kubebuilder:validation:Minimum=100
+	// +kubebuilder:validation:Maximum=10000
 	HashBalanceFactor *uint32 `json:"hashBalanceFactor,omitempty"`
 
 	// HashPolicies specifies the hash policies for hashing load balancers (RingHash, Maglev).
