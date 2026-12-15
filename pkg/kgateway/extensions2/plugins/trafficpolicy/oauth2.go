@@ -1,7 +1,6 @@
 package trafficpolicy
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -125,8 +124,49 @@ func constructOAuth2(
 	return nil
 }
 
+// upstreamTLSValidationForBackend returns the trust material from the BackendTLSPolicy in
+// effect on backend, picked by the same creation-time/ref winner rule the BackendTLSPolicy
+// plugin merges with, so that discovery trusts what the proxy does. An invalid effective
+// policy is an error rather than a silent fallback to the system trust store.
+// BackendConfigPolicy is not consulted. A nil result means the system trust store.
+func upstreamTLSValidationForBackend(backend *ir.BackendObjectIR) (*ir.UpstreamTLSValidation, error) {
+	if backend == nil {
+		return nil, nil
+	}
+	attached := backend.AttachedPolicies.Policies[wellknown.BackendTLSPolicyGVK.GroupKind()]
+	if len(attached) == 0 {
+		return nil, nil
+	}
+
+	effective := attached[ir.WinnerPolicyIndexByCreationTimeAndRef(attached)]
+	if len(effective.Errors) > 0 {
+		return nil, fmt.Errorf("BackendTLSPolicy in effect on the issuer backend is invalid: %w",
+			errors.Join(effective.Errors...))
+	}
+
+	provider, ok := effective.PolicyIr.(ir.UpstreamTLSValidationProvider)
+	if !ok {
+		return nil, nil
+	}
+	return provider.UpstreamTLSValidation(), nil
+}
+
+// resolveOAuth2Backend resolves the backend of an OAuth2 extension, for its token endpoint
+// cluster and for the trust material discovery validates its issuer with.
+func resolveOAuth2Backend(
+	krtctx krt.HandlerContext,
+	backends *krtcollections.BackendIndex,
+	ext ir.GatewayExtension,
+) (*ir.BackendObjectIR, error) {
+	ref := ext.OAuth2.BackendRef.BackendObjectReference
+	backend, err := backends.GetBackendFromRef(krtctx, ext.ObjectSource, ref)
+	if err != nil || backend == nil {
+		return nil, fmt.Errorf("error resolving oauth2 backend %v: %w", ref, err)
+	}
+	return backend, nil
+}
+
 func buildOAuth2ProviderConfig(
-	ctx context.Context,
 	krtctx krt.HandlerContext,
 	ext *ir.GatewayExtension,
 	backends *krtcollections.BackendIndex,
@@ -143,19 +183,30 @@ func buildOAuth2ProviderConfig(
 		jwksURI = ptr.Deref(in.JWT.JWKSURI, "").String()
 	}
 
-	// Only discover if we need to, i.e. when the issuer is set and at least one endpoint is
+	backend, err := resolveOAuth2Backend(krtctx, backends, *ext)
+	if err != nil {
+		return nil, err
+	}
+
+	// Only use discovery if we need to, i.e. when the issuer is set and at least one endpoint is
 	// left for the well-known document to supply.
 	if oidcDiscoveryRequired(in) {
-		// Register a dependency on the discovery cache before fetching, so this extension
-		// is re-translated when the discovered config changes. This is what un-latches a
-		// discovery failure: the provider is not a Kubernetes resource, so without it a
-		// provider that was down at startup would keep this extension (and every
-		// TrafficPolicy referencing it) rejected until the control plane restarted.
-		discoverer.markDependant(krtctx)
-		openidCfg, err := discoverer.get(ctx, *in.IssuerURI)
+		target, err := resolveDiscoveryTarget(*ext, backend)
 		if err != nil {
 			return nil, err
 		}
+		// Discovery runs off this queue: state is what it published for this extension, and the
+		// extension is re-translated whenever that changes, including when a provider that was
+		// down recovers. Until there is a state it accepts, which includes the moment after the
+		// issuer was edited, the extension reports the issuer it names pending.
+		state := discoverer.state(krtctx, ext.ResourceName())
+		if !target.accepts(state) {
+			return nil, pendingDiscoveryErr(target.discoveryURL, "")
+		}
+		if state.err != nil {
+			return nil, state.err
+		}
+		openidCfg := state.cfg
 		if tokenEndpoint == "" {
 			tokenEndpoint = openidCfg.TokenEndpoint
 		}
@@ -175,11 +226,6 @@ func buildOAuth2ProviderConfig(
 	}
 	if authorizationEndpoint == "" {
 		return nil, errors.New("oauth2 authorization endpoint not specified or not found in issuer well-known configuration")
-	}
-
-	backend, err := backends.GetBackendFromRef(krtctx, ext.ObjectSource, in.BackendRef.BackendObjectReference)
-	if err != nil || backend == nil {
-		return nil, fmt.Errorf("error resolving oauth2 backend %v: %w", in.BackendRef.BackendObjectReference, err)
 	}
 
 	// Use a dedicated backend to fetch JWKS if specified, otherwise fall back to the primary backend.

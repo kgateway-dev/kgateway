@@ -6,13 +6,13 @@
 # Format reference: https://google.github.io/osv-scanner/configuration/
 
 # The following five CVEs are flagged against istio.io/istio, which we pin
-# to the Go pseudo-version `v0.0.0-20260605182440-f18fd540c0e8`.
+# to the Go pseudo-version `v0.0.0-20261207212314-c04288dc250d`, an Istio
+# master commit from 2026-12-07.
 #
 # OSV-Scanner sorts the pseudo-version's literal "0.0.0" prefix below the
 # CVEs' fixed versions (Istio 1.x releases from 2019-2022) and concludes
-# "0.0.0 < 1.x", firing a false positive. In reality that pinned commit is
-# an Istio dev (main) build -its `VERSION` file reads "1.31" at the time
-# this entry was added, which is many minor releases past every fix below.
+# "0.0.0 < 1.x", firing a false positive. In reality the pinned commit is
+# many minor releases past every fix below.
 
 [[IgnoredVulns]]
 id = "CVE-2019-14993"

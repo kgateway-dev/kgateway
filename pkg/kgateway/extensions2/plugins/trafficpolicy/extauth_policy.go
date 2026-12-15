@@ -60,6 +60,12 @@ type extAuthIR struct {
 type perProviderExtAuthConfig struct {
 	provider       *TrafficPolicyGatewayExtensionIR
 	perRouteConfig *envoy_ext_authz_v3.ExtAuthzPerRoute
+	// mergeOrigins holds the IDs of the policies this config came from. It is only set
+	// on copies made while merging, so that a field's merge origins can be rebuilt from
+	// the configs that survive a merge; nil means the config has not been merged yet.
+	// It is merge bookkeeping, not policy config.
+	// +noKrtEquals
+	mergeOrigins sets.Set[string]
 }
 
 var _ PolicySubIR = &extAuthIR{}
@@ -152,11 +158,15 @@ func buildExtAuthPerRouteFilterConfig(
 ) *envoy_ext_authz_v3.ExtAuthzPerRoute {
 	checkSettings := &envoy_ext_authz_v3.CheckSettings{}
 
-	if spec.WithRequestBody != nil {
-		checkSettings.WithRequestBody = &envoy_ext_authz_v3.BufferSettings{
-			MaxRequestBytes:     uint32(spec.WithRequestBody.MaxRequestBytes), // nolint:gosec // G115: kubebuilder validation ensures safe for uint32
-			AllowPartialMessage: spec.WithRequestBody.AllowPartialMessage,
-			PackAsBytes:         spec.WithRequestBody.PackAsBytes,
+	if body := spec.WithRequestBody; body != nil {
+		switch {
+		case body.Disable != nil:
+			checkSettings.DisableRequestBodyBuffering = true
+		case body.MaxRequestBytes != nil:
+			checkSettings.WithRequestBody = &envoy_ext_authz_v3.BufferSettings{
+				MaxRequestBytes:     uint32(*body.MaxRequestBytes), // nolint:gosec // G115: kubebuilder validation ensures safe for uint32
+				AllowPartialMessage: body.AllowPartialMessage,
+			}
 		}
 	}
 
@@ -211,4 +221,14 @@ func (p *trafficPolicyPluginGwPass) handleExtAuth(filterChain string, pCtxTypedF
 		// Set the AuthSucceeded metadata field to indicate that the request has successfully been authed
 		AddAuthMetadataIfNeeded(pCtxTypedFilterConfig, ExtAuthEnabledFilterName, p.enableAuthMetadata)
 	}
+}
+
+func (c *perProviderExtAuthConfig) getMergeOrigins() sets.Set[string] {
+	return c.mergeOrigins
+}
+
+func (c *perProviderExtAuthConfig) withMergeOrigins(origins sets.Set[string]) *perProviderExtAuthConfig {
+	cp := *c
+	cp.mergeOrigins = origins
+	return &cp
 }

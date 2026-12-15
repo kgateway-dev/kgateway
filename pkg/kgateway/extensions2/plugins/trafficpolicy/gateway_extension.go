@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 
 	xdscorev3 "github.com/cncf/xds/go/xds/core/v3"
@@ -129,18 +131,17 @@ func TranslateGatewayExtensionBuilder(
 	commoncol *collections.CommonCollections,
 ) func(krtctx krt.HandlerContext, gExt ir.GatewayExtension) *TrafficPolicyGatewayExtensionIR {
 	oidcDiscoverer := newOIDCProviderConfigDiscoverer(
-		func() []string { return oidcIssuerURIs(commoncol.GatewayExtensions.List()) },
-		commoncol.KrtOpts.ToOptions("OIDCDiscoveryTrigger")...,
+		newOIDCDiscoveryTargets(commoncol, commoncol.KrtOpts.ToOptions("OIDCDiscoveryTargets")...),
+		commoncol.KrtOpts.ToOptions("OIDCDiscoveryStates")...,
 	)
 	go oidcDiscoverer.run(ctx)
 
-	return gatewayExtensionBuilder(ctx, commoncol, oidcDiscoverer)
+	return gatewayExtensionBuilder(commoncol, oidcDiscoverer)
 }
 
 // gatewayExtensionBuilder is split out of TranslateGatewayExtensionBuilder so that tests can
 // supply a discoverer with shorter refresh intervals than the production defaults.
 func gatewayExtensionBuilder(
-	ctx context.Context,
 	commoncol *collections.CommonCollections,
 	oidcDiscoverer *oidcProviderConfigDiscoverer,
 ) func(krtctx krt.HandlerContext, gExt ir.GatewayExtension) *TrafficPolicyGatewayExtensionIR {
@@ -191,6 +192,9 @@ func gatewayExtensionBuilder(
 			}
 
 			// Common configuration for both gRPC and HTTP
+			// Emit filter state stats so ext-auth latency can be access-logged
+			// via %FILTER_STATE(ext_auth/<ns>/<name>:FIELD:latency_us)%.
+			p.ExtAuth.EmitFilterStateStats = true
 			if gExt.ExtAuth.WithRequestBody != nil {
 				p.ExtAuth.WithRequestBody = &envoy_ext_authz_v3.BufferSettings{
 					MaxRequestBytes:     uint32(gExt.ExtAuth.WithRequestBody.MaxRequestBytes), // nolint:gosec // G115: kubebuilder validation ensures safe for uint32
@@ -240,7 +244,7 @@ func gatewayExtensionBuilder(
 			p.Jwt = buildCompositeJwtFilter(jwtConfig)
 
 		case gExt.OAuth2 != nil:
-			out, err := buildOAuth2ProviderConfig(ctx, krtctx, &gExt, commoncol.BackendIndex, commoncol.Secrets, oidcDiscoverer)
+			out, err := buildOAuth2ProviderConfig(krtctx, &gExt, commoncol.BackendIndex, commoncol.Secrets, oidcDiscoverer)
 			if err != nil {
 				p.Err = fmt.Errorf("error building OAuth2 config: %w", err)
 				return p
@@ -378,10 +382,11 @@ func ResolveExtHttpService(
 	// Configure authorization request
 	if httpService.AuthorizationRequest != nil && len(httpService.AuthorizationRequest.HeadersToAdd) > 0 {
 		headers := make([]*envoycorev3.HeaderValue, 0, len(httpService.AuthorizationRequest.HeadersToAdd))
-		for k, v := range httpService.AuthorizationRequest.HeadersToAdd {
+		// Sorted so that TrafficPolicyGatewayExtensionIR.Equals is stable across recomputes.
+		for _, k := range slices.Sorted(maps.Keys(httpService.AuthorizationRequest.HeadersToAdd)) {
 			headers = append(headers, &envoycorev3.HeaderValue{
 				Key:   k,
-				Value: v,
+				Value: httpService.AuthorizationRequest.HeadersToAdd[k],
 			})
 		}
 		envoyHttpService.AuthorizationRequest = &envoy_ext_authz_v3.AuthorizationRequest{

@@ -1,0 +1,108 @@
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: buffering-omitted
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: example
+  extAuth:
+    extensionRef:
+      name: ext-auth
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: buffering-disabled
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: example
+  extAuth:
+    extensionRef:
+      name: ext-auth
+    withRequestBody:
+      disable: {}
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: buffering-configured
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: example
+  extAuth:
+    extensionRef:
+      name: ext-auth
+    withRequestBody:
+      maxRequestBytes: 1024
+      allowPartialMessage: true
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: buffering-disabled-partial-false
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: example
+  extAuth:
+    extensionRef:
+      name: ext-auth
+    withRequestBody:
+      disable: {}
+      allowPartialMessage: false
+---
+_err: exactly one of the fields in [maxRequestBytes disable] must be set
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: buffering-conflicts
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: example
+  extAuth:
+    extensionRef:
+      name: ext-auth
+    withRequestBody:
+      maxRequestBytes: 1024
+      disable: {}
+---
+_err: exactly one of the fields in [maxRequestBytes disable] must be set
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: buffering-empty
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: example
+  extAuth:
+    extensionRef:
+      name: ext-auth
+    withRequestBody: {}
+---
+_err: allowPartialMessage cannot be set when disable is set
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: buffering-disabled-partial
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: example
+  extAuth:
+    extensionRef:
+      name: ext-auth
+    withRequestBody:
+      disable: {}
+      allowPartialMessage: true

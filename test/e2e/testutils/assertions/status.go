@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 	"github.com/onsi/gomega/gstruct"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -117,7 +116,7 @@ func (p *Provider) EventuallyGatewayCondition(
 	expect metav1.ConditionStatus,
 	timeout ...time.Duration,
 ) {
-	ginkgo.GinkgoHelper()
+	p.t.Helper()
 	currentTimeout, pollingInterval := helpers.GetTimeouts(timeout...)
 	p.Gomega.Eventually(func(g gomega.Gomega) {
 		gw := &gwv1.Gateway{}
@@ -136,7 +135,7 @@ func (p *Provider) EventuallyGatewayListenerAttachedRoutes(
 	routes int32,
 	timeout ...time.Duration,
 ) {
-	ginkgo.GinkgoHelper()
+	p.t.Helper()
 	currentTimeout, pollingInterval := helpers.GetTimeouts(timeout...)
 	p.Gomega.Eventually(func(g gomega.Gomega) {
 		gw := &gwv1.Gateway{}
@@ -164,7 +163,7 @@ func (p *Provider) EventuallyGatewayStatus(
 	status gwv1.GatewayStatus,
 	timeout ...time.Duration,
 ) {
-	ginkgo.GinkgoHelper()
+	p.t.Helper()
 	currentTimeout, pollingInterval := helpers.GetTimeouts(timeout...)
 	p.Gomega.Eventually(func(g gomega.Gomega) {
 		gw := &gwv1.Gateway{}
@@ -220,7 +219,7 @@ func (p *Provider) EventuallyHTTPRouteCondition(
 	expect metav1.ConditionStatus,
 	timeout ...time.Duration,
 ) {
-	ginkgo.GinkgoHelper()
+	p.t.Helper()
 	currentTimeout, pollingInterval := helpers.GetTimeouts(timeout...)
 	p.Gomega.Eventually(func(g gomega.Gomega) {
 		route := &gwv1.HTTPRoute{}
@@ -239,7 +238,7 @@ func (p *Provider) EventuallyTCPRouteCondition(
 	expect metav1.ConditionStatus,
 	timeout ...time.Duration,
 ) {
-	ginkgo.GinkgoHelper()
+	p.t.Helper()
 	currentTimeout, pollingInterval := helpers.GetTimeouts(timeout...)
 	p.Gomega.Eventually(func(g gomega.Gomega) {
 		status, err := p.getTCPRouteStatus(ctx, routeName, routeNamespace)
@@ -257,7 +256,7 @@ func (p *Provider) EventuallyTLSRouteCondition(
 	expect metav1.ConditionStatus,
 	timeout ...time.Duration,
 ) {
-	ginkgo.GinkgoHelper()
+	p.t.Helper()
 	currentTimeout, pollingInterval := helpers.GetTimeouts(timeout...)
 	p.Gomega.Eventually(func(g gomega.Gomega) {
 		status, err := p.getTLSRouteStatus(ctx, routeName, routeNamespace)
@@ -275,7 +274,7 @@ func (p *Provider) EventuallyGRPCRouteCondition(
 	expect metav1.ConditionStatus,
 	timeout ...time.Duration,
 ) {
-	ginkgo.GinkgoHelper()
+	p.t.Helper()
 	currentTimeout, pollingInterval := helpers.GetTimeouts(timeout...)
 	p.Gomega.Eventually(func(g gomega.Gomega) {
 		route := &gwv1.GRPCRoute{}
@@ -302,7 +301,7 @@ func (p *Provider) EventuallyListenerSetStatus(
 	status gwv1.ListenerSetStatus,
 	timeout ...time.Duration,
 ) {
-	ginkgo.GinkgoHelper()
+	p.t.Helper()
 	currentTimeout, pollingInterval := helpers.GetTimeouts(timeout...)
 	p.Gomega.Eventually(func(g gomega.Gomega) {
 		lsStatus, err := p.getListenerSetStatus(ctx, name, namespace)
@@ -436,13 +435,33 @@ func (p *Provider) EventuallyListenerPolicyCondition(
 	expect metav1.ConditionStatus,
 	timeout ...time.Duration,
 ) {
-	ginkgo.GinkgoHelper()
+	p.t.Helper()
 	currentTimeout, pollingInterval := helpers.GetTimeouts(timeout...)
 	p.Gomega.Eventually(func(g gomega.Gomega) {
 		lp := &kgateway.ListenerPolicy{}
 		err := p.clusterContext.Client.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, lp)
 		g.Expect(err).NotTo(gomega.HaveOccurred(), fmt.Sprintf("failed to get ListenerPolicy %s/%s", namespace, name))
 		g.Expect(extractAncestorConditions(lp.Status.Ancestors)).To(matchers.HaveAnyAncestorCondition(string(cond), expect))
+	}, currentTimeout, pollingInterval).Should(gomega.Succeed())
+}
+
+// EventuallyTrafficPolicyCondition checks that provided TrafficPolicy condition is set to expect
+// on at least one of its ancestors.
+func (p *Provider) EventuallyTrafficPolicyCondition(
+	ctx context.Context,
+	name string,
+	namespace string,
+	cond gwv1.PolicyConditionType,
+	expect metav1.ConditionStatus,
+	timeout ...time.Duration,
+) {
+	p.t.Helper()
+	currentTimeout, pollingInterval := helpers.GetTimeouts(timeout...)
+	p.Gomega.Eventually(func(g gomega.Gomega) {
+		tp := &kgateway.TrafficPolicy{}
+		err := p.clusterContext.Client.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, tp)
+		g.Expect(err).NotTo(gomega.HaveOccurred(), fmt.Sprintf("failed to get TrafficPolicy %s/%s", namespace, name))
+		g.Expect(extractAncestorConditions(tp.Status.Ancestors)).To(matchers.HaveAnyAncestorCondition(string(cond), expect))
 	}, currentTimeout, pollingInterval).Should(gomega.Succeed())
 }
 
@@ -455,7 +474,7 @@ func (p *Provider) EventuallyBackendCondition(
 	expect metav1.ConditionStatus,
 	timeout ...time.Duration,
 ) {
-	ginkgo.GinkgoHelper()
+	p.t.Helper()
 	currentTimeout, pollingInterval := helpers.GetTimeouts(timeout...)
 	p.Gomega.Eventually(func(g gomega.Gomega) {
 		backend := &kgateway.Backend{}

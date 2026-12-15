@@ -7,9 +7,9 @@ set -ex
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
 # The name of the k3d cluster to deploy to
 CLUSTER_NAME="${CLUSTER_NAME:-k3d}"
-# The Kubernetes node version (e.g. v1.36.1 or v1.36.1@sha256:...).
+# The Kubernetes node version (e.g. v1.37.1 or v1.37.1@sha256:...).
 # Strip any @sha256 suffix to get the semver, then build the k3s image tag.
-NODE_VERSION="${NODE_VERSION:-v1.36.1}"
+NODE_VERSION="${NODE_VERSION:-v1.37.1}"
 K3S_SEMVER="${NODE_VERSION%%@*}"
 K3D_NODE_IMAGE="${K3D_NODE_IMAGE:-rancher/k3s:${K3S_SEMVER}-k3s1}"
 # The version used to tag images
@@ -63,17 +63,7 @@ function create_and_setup() {
   create_k3d_cluster_or_skip
 
   # Apply the Kubernetes Gateway API CRDs
-  # Use release URL for version tags (faster, avoiding 27s timeout), but use
-  # kustomize for commit SHAs -- this is needed to run conformance tests from
-  # main when either dependency references a pseudo-version instead of a
-  # release.
-  if [[ $CONFORMANCE_VERSION =~ ^v[0-9] ]]; then
-    kubectl apply --server-side -f "https://github.com/kubernetes-sigs/gateway-api/releases/download/$CONFORMANCE_VERSION/$CONFORMANCE_CHANNEL-install.yaml"
-  elif [[ $CONFORMANCE_CHANNEL == "standard" ]]; then
-    kubectl apply --server-side --kustomize "https://github.com/kubernetes-sigs/gateway-api/config/crd?ref=$CONFORMANCE_VERSION"
-  else
-    kubectl apply --server-side --kustomize "https://github.com/kubernetes-sigs/gateway-api/config/crd/$CONFORMANCE_CHANNEL?ref=$CONFORMANCE_VERSION"
-  fi
+  "$SCRIPT_DIR/../install-gateway-api-crds.sh" "$CONFORMANCE_VERSION" "$CONFORMANCE_CHANNEL"
 
   # Start the lightweight LoadBalancer IP assigner in the background.
   # k3s ServiceLB uses host ports, causing conflicts when multiple services share

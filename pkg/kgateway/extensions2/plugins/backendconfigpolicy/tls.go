@@ -6,25 +6,27 @@ import (
 
 	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	envoytlsv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/tls/v3"
-	envoymatcher "github.com/envoyproxy/go-control-plane/envoy/type/matcher/v3"
 	"istio.io/istio/pkg/kube/krt"
-	corev1 "k8s.io/api/core/v1"
 	"k8s.io/utils/ptr"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
 	eiutils "github.com/kgateway-dev/kgateway/v2/internal/envoyinit/pkg/utils"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/extensions2/pluginutils"
+	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/translator/sslutils"
+	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/wellknown"
 	"github.com/kgateway-dev/kgateway/v2/pkg/krtcollections"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
 )
 
 // SecretGetter defines the interface for retrieving secrets
 type SecretGetter interface {
-	GetSecret(name, namespace string) (*ir.Secret, error)
+	// GetSecret resolves secretRef on behalf of a BackendConfigPolicy in policyNamespace.
+	GetSecret(secretRef gwv1.SecretObjectReference, policyNamespace string) (*ir.Secret, error)
 }
 
-// DefaultSecretGetter implements SecretGetter using SecretIndex.GetSecretWithoutRefGrant
+// DefaultSecretGetter implements SecretGetter using SecretIndex.GetSecret, which
+// enforces ReferenceGrants for Secrets outside the policy's namespace.
 type DefaultSecretGetter struct {
 	secrets *krtcollections.SecretIndex
 	krtctx  krt.HandlerContext
@@ -37,8 +39,12 @@ func NewDefaultSecretGetter(secrets *krtcollections.SecretIndex, krtctx krt.Hand
 	}
 }
 
-func (g *DefaultSecretGetter) GetSecret(name, namespace string) (*ir.Secret, error) {
-	return g.secrets.GetSecretWithoutRefGrant(g.krtctx, name, namespace)
+func (g *DefaultSecretGetter) GetSecret(secretRef gwv1.SecretObjectReference, policyNamespace string) (*ir.Secret, error) {
+	from := krtcollections.From{
+		GroupKind: wellknown.BackendConfigPolicyGVK.GroupKind(),
+		Namespace: policyNamespace,
+	}
+	return g.secrets.GetSecret(g.krtctx, from, secretRef)
 }
 
 func buildTLSContext(tlsConfig *kgateway.TLS, secretGetter SecretGetter, namespace string, tlsContext *envoytlsv3.CommonTlsContext) error {
@@ -82,8 +88,8 @@ func extractTLSData(tlsConfig *kgateway.TLS, secretGetter SecretGetter, namespac
 	return data, nil
 }
 
-func extractFromSecret(secretRef *corev1.LocalObjectReference, secretGetter SecretGetter, namespace string, data *tlsData) error {
-	secret, err := secretGetter.GetSecret(secretRef.Name, namespace)
+func extractFromSecret(secretRef *gwv1.SecretObjectReference, secretGetter SecretGetter, namespace string, data *tlsData) error {
+	secret, err := secretGetter.GetSecret(*secretRef, namespace)
 	if err != nil {
 		return err
 	}
@@ -115,18 +121,19 @@ func buildCertificateContext(tlsData *tlsData, tlsContext *envoytlsv3.CommonTlsC
 		return errors.New("invalid TLS config: for if providing a client certificate, both certChain and privateKey must be provided")
 	}
 
-	// Validate the certificate and key pair, and get a sanitized version of the certificate chain.
-	cleanedCertChain, err := pluginutils.CleanedSslKeyPair(tlsData.certChain, tlsData.privateKey)
-	if err != nil {
-		return fmt.Errorf("invalid certificate and key pair: %w", err)
-	}
-
 	var certChainData, privateKeyData *envoycorev3.DataSource
 	if tlsData.inlineDataSource {
+		// Validate the certificate and key pair, and get a sanitized version of the certificate chain.
+		cleanedCertChain, err := pluginutils.CleanedSslKeyPair(tlsData.certChain, tlsData.privateKey)
+		if err != nil {
+			return fmt.Errorf("invalid certificate and key pair: %w", err)
+		}
 		certChainData = pluginutils.InlineStringDataSource(cleanedCertChain)
 		privateKeyData = pluginutils.InlineStringDataSource(tlsData.privateKey)
 	} else {
-		certChainData = pluginutils.FileDataSource(cleanedCertChain)
+		// Files are paths inside the Envoy container, so the controller cannot
+		// read them; Envoy loads and validates them.
+		certChainData = pluginutils.FileDataSource(tlsData.certChain)
 		privateKeyData = pluginutils.FileDataSource(tlsData.privateKey)
 	}
 
@@ -141,13 +148,16 @@ func buildCertificateContext(tlsData *tlsData, tlsContext *envoytlsv3.CommonTlsC
 }
 
 func buildValidationContext(tlsData *tlsData, tlsConfig *kgateway.TLS, tlsContext *envoytlsv3.CommonTlsContext) error {
-	sanMatchers := verifySanListToTypedMatchSanList(tlsConfig.VerifySubjectAltNames)
+	sanMatchers := sslutils.VerifySanListToTypedMatchSanList(tlsConfig.VerifySubjectAltNames)
 
-	// If the user opted to use the system CA bundle, configure a CombinedValidationContext
-	// that references the SDS secret for the system CA set, and attach SAN matchers if any.
-	if tlsConfig.WellKnownCACertificates != nil {
-		switch *tlsConfig.WellKnownCACertificates {
+	// If the user opted to use the system CA bundle, or named no trust source at all,
+	// configure a CombinedValidationContext that references the SDS secret for the
+	// system CA set, and attach SAN matchers if any.
+	if wellKnown := effectiveWellKnownCACertificates(tlsConfig); wellKnown != nil {
+		switch *wellKnown {
 		case gwv1.WellKnownCACertificatesSystem:
+			// Without explicit SANs, translateTLSConfig sets auto_sni_san_validation
+			// so the certificate is checked against the SNI that is sent.
 			combined := &envoytlsv3.CommonTlsContext_CombinedValidationContext{
 				CombinedValidationContext: &envoytlsv3.CommonTlsContext_CombinedCertificateValidationContext{
 					DefaultValidationContext: &envoytlsv3.CertificateValidationContext{
@@ -161,7 +171,9 @@ func buildValidationContext(tlsData *tlsData, tlsConfig *kgateway.TLS, tlsContex
 			tlsContext.ValidationContextType = combined
 			return nil
 		default:
-			logger.Error("unsupported WellKnownCACertificates value", "value", *tlsConfig.WellKnownCACertificates)
+			// Falling through would leave the context without validation, so Envoy
+			// would accept any certificate the backend presents.
+			return fmt.Errorf("unsupported wellKnownCACertificates value %q: only %q is supported", *wellKnown, gwv1.WellKnownCACertificatesSystem)
 		}
 	}
 
@@ -195,6 +207,21 @@ func buildValidationContext(tlsData *tlsData, tlsConfig *kgateway.TLS, tlsContex
 	return nil
 }
 
+// effectiveWellKnownCACertificates returns the well-known CA set to validate the
+// backend against. The CRD requires exactly one trust source, but a policy stored
+// before that was enforced (such as one with insecureSkipVerify: false) can name
+// none. Such a policy is validated against the system CA set rather than skipping
+// validation. Callers handle insecureSkipVerify: true before reaching here.
+func effectiveWellKnownCACertificates(tlsConfig *kgateway.TLS) *gwv1.WellKnownCACertificatesType {
+	if tlsConfig.WellKnownCACertificates != nil {
+		return tlsConfig.WellKnownCACertificates
+	}
+	if tlsConfig.SecretRef == nil && tlsConfig.Files == nil {
+		return new(gwv1.WellKnownCACertificatesSystem)
+	}
+	return nil
+}
+
 func translateTLSConfig(
 	secretGetter SecretGetter,
 	tlsConfig *kgateway.TLS,
@@ -223,10 +250,27 @@ func translateTLSConfig(
 	}
 
 	return &envoytlsv3.UpstreamTlsContext{
-		CommonTlsContext:   tlsContext,
-		Sni:                ptr.Deref(tlsConfig.Sni, ""),
-		AllowRenegotiation: ptr.Deref(tlsConfig.AllowRenegotiation, false),
+		CommonTlsContext:     tlsContext,
+		Sni:                  ptr.Deref(tlsConfig.Sni, ""),
+		AllowRenegotiation:   ptr.Deref(tlsConfig.AllowRenegotiation, false),
+		AutoSniSanValidation: validatesSANAgainstSNI(tlsConfig),
 	}, nil
+}
+
+// validatesSANAgainstSNI reports whether the backend certificate must be valid
+// for the SNI that is sent. A public CA vouches for every hostname it has issued
+// for, so when validating against the system CA set with sni set and no explicit
+// verifySubjectAltNames, Envoy's auto_sni_san_validation checks the certificate
+// against the SNI. It uses the SNI actually sent rather than a static matcher, so
+// dynamic forward proxy clusters, which send each request's host, are checked
+// against that host instead of the policy's sni.
+func validatesSANAgainstSNI(tlsConfig *kgateway.TLS) bool {
+	if ptr.Deref(tlsConfig.InsecureSkipVerify, false) {
+		return false
+	}
+	wellKnown := effectiveWellKnownCACertificates(tlsConfig)
+	return wellKnown != nil && *wellKnown == gwv1.WellKnownCACertificatesSystem &&
+		len(tlsConfig.VerifySubjectAltNames) == 0 && tlsConfig.Sni != nil
 }
 
 func parseTLSParameters(tlsParameters *kgateway.TLSParameters) (*envoytlsv3.TlsParameters, error) {
@@ -270,18 +314,4 @@ func parseTLSVersion(tlsVersion *kgateway.TLSVersion) (envoytlsv3.TlsParameters_
 	default:
 		return 0, fmt.Errorf("invalid TLS version: %s", *tlsVersion)
 	}
-}
-
-func verifySanListToTypedMatchSanList(sanList []string) []*envoytlsv3.SubjectAltNameMatcher {
-	var matchSanList []*envoytlsv3.SubjectAltNameMatcher
-	for _, san := range sanList {
-		matchSan := &envoytlsv3.SubjectAltNameMatcher{
-			SanType: envoytlsv3.SubjectAltNameMatcher_DNS,
-			Matcher: &envoymatcher.StringMatcher{
-				MatchPattern: &envoymatcher.StringMatcher_Exact{Exact: san},
-			},
-		}
-		matchSanList = append(matchSanList, matchSan)
-	}
-	return matchSanList
 }

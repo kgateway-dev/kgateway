@@ -1,0 +1,34 @@
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: tracing-policy
+  namespace: default
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: gw
+  default:
+    httpSettings:
+      tracing:
+        provider:
+          openTelemetry:
+            serviceName: "my:service"
+            resourceDetectors:
+            - environmentResourceDetector: {}
+            grpcService:
+              authority: "example.com"
+              backendRef:
+                name: otel-collector-secure
+                namespace: default
+                port: 4317
+        spawnUpstreamSpan: true
+        operation: "%REQ(:METHOD)% %REQ(:AUTHORITY)%"
+        upstreamOperation: "upstream %REQ(:AUTHORITY)%"
+        attributes:
+          - name: custom
+            literal:
+              value: literal
+          - name: request
+            requestHeader:
+              name: x-header-tag

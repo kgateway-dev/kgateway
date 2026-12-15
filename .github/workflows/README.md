@@ -10,7 +10,9 @@ The following checks are required to pass in order for a PR to be merged:
 Ensures that each commit contains a `Signed-off-by` trailer to adhere to [DCO](https://developercertificate.org/) requirements. See [Submission Process](/devel/contributing/pull-requests.md#submission-process) for more details.
 
 ### [Labeler](./labeler.yaml)
-Parses the PR description to extract the change type and changelog for release notes. PR descriptions must adhere to the [Pull Request template](/.github/PULL_REQUEST_TEMPLATE.md).
+Checks that the PR description has a filled-in `# Description` section, names at least one supported `/kind`, and has a `release-note` block that is not empty, using `go run ./hack/utils/releasenotes check`. The `/kind` and release note are the fields the same tool reads when it generates release notes (see [`hack/utils/releasenotes`](/hack/utils/releasenotes)), so the check and the release notes cannot disagree. A PR whose only kinds are `design`, `flake` or `test` must use `NONE`, because those kinds never go in release notes. PR descriptions must adhere to the [Pull Request template](/.github/PULL_REQUEST_TEMPLATE.md).
+
+It runs on `pull_request` with a read-only token and does not write labels. The workflow keeps the name Labeler because branch protection requires its `labeler` check.
 
 ### [Lint](./lint.yaml)
 Checks if there are any linting errors in the Go code, Rust code, Helm charts, or GitHub workflow files.
@@ -29,6 +31,7 @@ Uses the upstream [Kubernetes Gateway API Conformance suite](https://github.com/
 
 ### [Kubernetes End-to-End Tests](./e2e.yaml)
 Runs the suite of [Kubernetes End-To-End Tests](/test/e2e).
+Shard runner preparation, test compilation, and cluster creation run alongside the shared image build. Each shard waits for the image build in the same workflow run to upload its images before downloading and loading them; a build that fails or is cancelled first fails the waiting shards.
 
 ## Scheduled Workflows
 

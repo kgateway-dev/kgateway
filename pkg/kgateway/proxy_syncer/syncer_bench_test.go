@@ -276,9 +276,6 @@ func newBenchSyncer(b *testing.B, ctx context.Context, cli apiclient.Client) *Pr
 	if err != nil {
 		b.Fatal(err)
 	}
-	// waitIdle cannot see a pending timer, so it would return before a debounced change is
-	// delivered. Measure the undebounced cost of each change instead.
-	settings.TranslationDebounce = 0
 	krtopts := krtutil.NewKrtOptions(ctx.Done(), nil)
 	commoncol, err := collections.NewCommonCollections(ctx, krtopts, cli, wellknown.DefaultGatewayControllerName, *settings)
 	if err != nil {
@@ -293,7 +290,7 @@ func newBenchSyncer(b *testing.B, ctx context.Context, cli apiclient.Client) *Pr
 		ir.NewUniquelyConnectedClient(role, "gateways", map[string]string{"app": "kgateway-0"}, ir.PodLocality{}),
 	}, krtopts.ToOptions("UniqueClients")...)
 
-	s := NewProxySyncer(ctx, wellknown.DefaultGatewayControllerName, cli, uccs, plugins, commoncol, nil, v)
+	s := NewProxySyncer(ctx, wellknown.DefaultGatewayControllerName, cli, uccs, plugins, commoncol, nil, v, nil)
 	s.Init(ctx, krtopts)
 	return s
 }
