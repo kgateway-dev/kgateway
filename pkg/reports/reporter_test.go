@@ -838,9 +838,9 @@ func TestBuildingListenerSetStatus(t *testing.T) {
 
 		reporter := reports.NewReporter(&rm)
 		// initialize ListenerSetReporter to mimic translation loop (i.e. report gets initialized for all GWs)
-		reporter.ListenerSet(ls)
+		reporter.ListenerSet(wellknown.ListenerSetGVK, ls)
 
-		status := rm.BuildListenerSetStatus(*ls)
+		status := rm.BuildListenerSetStatus(wellknown.ListenerSetGVK, *ls)
 
 		g.Expect(status).NotTo(BeNil())
 		g.Expect(status.Conditions).To(HaveLen(2))
@@ -859,9 +859,9 @@ func TestBuildingListenerSetStatus(t *testing.T) {
 
 		reporter := reports.NewReporter(&rm)
 		// initialize ListenerSetReporter to mimic translation loop (i.e. report gets initialized for all GWs)
-		reporter.ListenerSet(ls)
+		reporter.ListenerSet(wellknown.ListenerSetGVK, ls)
 
-		status := rm.BuildListenerSetStatus(*ls)
+		status := rm.BuildListenerSetStatus(wellknown.ListenerSetGVK, *ls)
 
 		g.Expect(status).NotTo(BeNil())
 		g.Expect(status.Conditions).To(HaveLen(3)) // 2 from the report, 1 from the original status
@@ -885,9 +885,9 @@ func TestBuildingListenerSetStatus(t *testing.T) {
 
 		reporter := reports.NewReporter(&rm)
 		// initialize ListenerSetReporter to mimic translation loop
-		reporter.ListenerSet(ls)
+		reporter.ListenerSet(wellknown.ListenerSetGVK, ls)
 
-		status := rm.BuildListenerSetStatus(*ls)
+		status := rm.BuildListenerSetStatus(wellknown.ListenerSetGVK, *ls)
 
 		g.Expect(status).NotTo(BeNil())
 		g.Expect(status.Listeners).To(HaveLen(1))
@@ -900,12 +900,12 @@ func TestBuildingListenerSetStatus(t *testing.T) {
 		ls := ls()
 		rm := reports.NewReportMap()
 		r := reports.NewReporter(&rm)
-		r.ListenerSet(ls).SetCondition(reporter.GatewayCondition{
+		r.ListenerSet(wellknown.ListenerSetGVK, ls).SetCondition(reporter.GatewayCondition{
 			Type:   gwv1.GatewayConditionProgrammed,
 			Status: metav1.ConditionFalse,
 			Reason: gwv1.GatewayReasonAddressNotUsable,
 		})
-		status := rm.BuildListenerSetStatus(*ls)
+		status := rm.BuildListenerSetStatus(wellknown.ListenerSetGVK, *ls)
 
 		g.Expect(status).NotTo(BeNil())
 		g.Expect(status.Conditions).To(HaveLen(2))
@@ -921,12 +921,12 @@ func TestBuildingListenerSetStatus(t *testing.T) {
 		ls := ls()
 		rm := reports.NewReportMap()
 		r := reports.NewReporter(&rm)
-		r.ListenerSet(ls).Listener(listener()).SetCondition(reporter.ListenerCondition{
+		r.ListenerSet(wellknown.ListenerSetGVK, ls).Listener(listener()).SetCondition(reporter.ListenerCondition{
 			Type:   gwv1.ListenerConditionResolvedRefs,
 			Status: metav1.ConditionFalse,
 			Reason: gwv1.ListenerReasonInvalidRouteKinds,
 		})
-		status := rm.BuildListenerSetStatus(*ls)
+		status := rm.BuildListenerSetStatus(wellknown.ListenerSetGVK, *ls)
 
 		g.Expect(status).NotTo(BeNil())
 		g.Expect(status.Conditions).To(HaveLen(2))
@@ -944,9 +944,9 @@ func TestBuildingListenerSetStatus(t *testing.T) {
 
 		reporter := reports.NewReporter(&rm)
 		// initialize ListenerSetReporter to mimic translation loop (i.e. report gets initialized for all GWs)
-		reporter.ListenerSet(ls)
+		reporter.ListenerSet(wellknown.ListenerSetGVK, ls)
 
-		status := rm.BuildListenerSetStatus(*ls)
+		status := rm.BuildListenerSetStatus(wellknown.ListenerSetGVK, *ls)
 
 		g.Expect(status).NotTo(BeNil())
 		g.Expect(status.Conditions).To(HaveLen(2))
@@ -957,7 +957,7 @@ func TestBuildingListenerSetStatus(t *testing.T) {
 		oldTransitionTime := acceptedCond.LastTransitionTime
 
 		ls.Status = *status
-		status = rm.BuildListenerSetStatus(*ls)
+		status = rm.BuildListenerSetStatus(wellknown.ListenerSetGVK, *ls)
 
 		g.Expect(status).NotTo(BeNil())
 		g.Expect(status.Conditions).To(HaveLen(2))
@@ -976,18 +976,18 @@ func TestBuildingListenerSetStatus(t *testing.T) {
 
 		r := reports.NewReporter(&rm)
 		// initialize ListenerSetReporter to mimic translation loop (i.e. report gets initialized for all GWs)
-		r.ListenerSet(ls).SetCondition(reporter.GatewayCondition{
+		r.ListenerSet(wellknown.ListenerSetGVK, ls).SetCondition(reporter.GatewayCondition{
 			Type:   gwv1.GatewayConditionAccepted,
 			Status: metav1.ConditionFalse,
 			Reason: gwv1.GatewayConditionReason(gwv1.ListenerSetReasonNotAllowed),
 		})
-		r.ListenerSet(ls).SetCondition(reporter.GatewayCondition{
+		r.ListenerSet(wellknown.ListenerSetGVK, ls).SetCondition(reporter.GatewayCondition{
 			Type:   gwv1.GatewayConditionProgrammed,
 			Status: metav1.ConditionFalse,
 			Reason: gwv1.GatewayConditionReason(gwv1.ListenerSetReasonNotAllowed),
 		})
 
-		status := rm.BuildListenerSetStatus(*ls)
+		status := rm.BuildListenerSetStatus(wellknown.ListenerSetGVK, *ls)
 
 		g.Expect(status).NotTo(BeNil())
 		g.Expect(status.Conditions).To(HaveLen(2))

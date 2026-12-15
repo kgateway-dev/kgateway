@@ -1180,7 +1180,7 @@ func TestQuery(t *testing.T) {
 		irGW := ir.Gateway{
 			Obj: gwWithListener,
 			AllowedListenerSets: map[schema.GroupVersionKind]ir.ListenerSets{
-				wellknown.XListenerSetGVK: []ir.ListenerSet{{Obj: lsWithListener}},
+				wellknown.XListenerSetGVK: []ir.ListenerSet{listenerSetIR(wellknown.XListenerSetGVK, lsWithListener)},
 			},
 		}
 
@@ -1249,7 +1249,7 @@ func TestQuery(t *testing.T) {
 		irGW := ir.Gateway{
 			Obj: gwWithListener,
 			AllowedListenerSets: map[schema.GroupVersionKind]ir.ListenerSets{
-				wellknown.ListenerSetGVK: []ir.ListenerSet{{Obj: lsWithListener}},
+				wellknown.ListenerSetGVK: []ir.ListenerSet{listenerSetIR(wellknown.ListenerSetGVK, lsWithListener)},
 			},
 		}
 
@@ -1455,4 +1455,14 @@ func ls() *gwv1.ListenerSet {
 	}
 	ls.SetGroupVersionKind(wellknown.XListenerSetGVK)
 	return ls
+}
+
+// listenerSetIR builds the IR of a ListenerSet read as the given kind. The object itself carries
+// no TypeMeta, as when it comes from a typed informer.
+func listenerSetIR(gvk schema.GroupVersionKind, ls *gwv1.ListenerSet) ir.ListenerSet {
+	return ir.ListenerSet{
+		ObjectSource: ir.ObjectSource{Group: gvk.Group, Kind: gvk.Kind, Namespace: ls.Namespace, Name: ls.Name},
+		Version:      gvk.Version,
+		Obj:          ls,
+	}
 }

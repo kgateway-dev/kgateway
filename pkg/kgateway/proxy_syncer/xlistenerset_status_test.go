@@ -75,11 +75,11 @@ func newXListenerSetFixture(t *testing.T, ls *gwv1.ListenerSet) xListenerSetFixt
 	// The report comes from the real reporter and is keyed by the object's own GVK, so a
 	// writer reading reports under the promoted GVK would find nothing here.
 	reportMap := reports.NewReportMap()
-	reports.NewReporter(&reportMap).ListenerSet(ls)
+	reports.NewReporter(&reportMap).ListenerSet(wellknown.XListenerSetGVK, ls)
 	nn := types.NamespacedName{Namespace: ls.Namespace, Name: ls.Name}
 	reportCol := krt.NewStaticCollection(nil, []statussync.ResourceReports{{
 		Resource: statussync.Resource{GroupVersionKind: wellknown.XListenerSetGVK, NamespacedName: nn},
-		Report:   reports.StatusReport{ListenerSet: reportMap.ListenerSet(ls)},
+		Report:   reports.StatusReport{ListenerSet: reportMap.ListenerSet(wellknown.XListenerSetGVK, ls)},
 	}}, krtopts.ToOptions("XListenerSetStatusReports")...)
 	objects := krt.NewMutableCollection(nil, []*gwv1.ListenerSet{ls},
 		krtopts.ToOptions("XListenerSets")...)
