@@ -5,6 +5,9 @@ import (
 	"time"
 
 	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
+	envoycompositev3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/composite/v3"
+	envoy_ext_authz_v3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/ext_authz/v3"
+	envoyextprocv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/ext_proc/v3"
 	typev3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -14,11 +17,13 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 	gwv1b1 "sigs.k8s.io/gateway-api/apis/v1beta1"
+	"sigs.k8s.io/yaml"
 
 	apisettings "github.com/kgateway-dev/kgateway/v2/api/settings"
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
 	"github.com/kgateway-dev/kgateway/v2/pkg/krtcollections"
 	sdk "github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk"
+	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/collections"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/krtutil"
 )
@@ -205,4 +210,148 @@ func TestResolveExtHttpServiceSortsHeadersToAdd(t *testing.T) {
 		keys = append(keys, h.GetKey()+"="+h.GetValue())
 	}
 	assert.Equal(t, []string{"x-a=1", "x-b=2", "x-c=3", "x-d=4", "x-e=5"}, keys)
+}
+
+func TestGatewayExtensionGrpcServiceInitialMetadata(t *testing.T) {
+	mock := krttest.NewMock(t, []any{
+		ir.NewBackendObjectIR(ir.ObjectSource{Kind: "Service", Namespace: "default", Name: "ext-svc"}, 9000, "", ""),
+	})
+	col := krttest.GetMockCollection[ir.BackendObjectIR](mock)
+	policies := krtcollections.NewPolicyIndex(krtutil.KrtOptions{}, sdk.ContributesPolicies{}, apisettings.Settings{})
+	refgrants := krtcollections.NewRefGrantIndex(krttest.GetMockCollection[*gwv1b1.ReferenceGrant](mock), apisettings.ReferenceGrantPermissive)
+	backends := krtcollections.NewBackendIndex(krtutil.KrtOptions{}, policies, refgrants)
+	backends.AddBackends(schema.GroupKind{Kind: "Service"}, col)
+	col.WaitUntilSynced(nil)
+	for !backends.HasSynced() {
+		time.Sleep(time.Second / 10)
+	}
+	commoncol := &collections.CommonCollections{BackendIndex: backends}
+
+	tests := []struct {
+		name      string
+		yaml      string
+		grpcSvc   func(*testing.T, *TrafficPolicyGatewayExtensionIR) *envoycorev3.GrpcService
+		wantPairs []string
+	}{
+		{
+			name: "extAuth",
+			yaml: `
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: ext-auth
+  namespace: default
+spec:
+  extAuth:
+    grpcService:
+      backendRef:
+        name: ext-svc
+        port: 9000
+      initialMetadata:
+        - key: user-agent
+          value: kgateway
+        - key: x-empty
+`,
+			grpcSvc: func(t *testing.T, out *TrafficPolicyGatewayExtensionIR) *envoycorev3.GrpcService {
+				t.Helper()
+				require.NotNil(t, out.ExtAuth)
+				svc, ok := out.ExtAuth.GetServices().(*envoy_ext_authz_v3.ExtAuthz_GrpcService)
+				require.True(t, ok)
+				return svc.GrpcService
+			},
+			wantPairs: []string{"user-agent=kgateway", "x-empty="},
+		},
+		{
+			name: "extProc",
+			yaml: `
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: ext-proc
+  namespace: default
+spec:
+  extProc:
+    grpcService:
+      backendRef:
+        name: ext-svc
+        port: 9000
+      initialMetadata:
+        - key: user-agent
+          value: kgateway
+        - key: x-empty
+`,
+			grpcSvc: func(t *testing.T, out *TrafficPolicyGatewayExtensionIR) *envoycorev3.GrpcService {
+				t.Helper()
+				require.NotNil(t, out.ExtProc)
+				matchers := out.ExtProc.GetXdsMatcher().GetMatcherList().GetMatchers()
+				require.Len(t, matchers, 1)
+				action := matchers[0].GetOnMatch().GetAction().GetTypedConfig()
+				require.NotNil(t, action)
+				var execute envoycompositev3.ExecuteFilterAction
+				require.NoError(t, action.UnmarshalTo(&execute))
+				var extProc envoyextprocv3.ExternalProcessor
+				require.NoError(t, execute.GetTypedConfig().GetTypedConfig().UnmarshalTo(&extProc))
+				return extProc.GetGrpcService()
+			},
+			wantPairs: []string{"user-agent=kgateway", "x-empty="},
+		},
+		{
+			name: "rateLimit",
+			yaml: `
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: rate-limit
+  namespace: default
+spec:
+  rateLimit:
+    domain: test-domain
+    grpcService:
+      backendRef:
+        name: ext-svc
+        port: 9000
+      initialMetadata:
+        - key: user-agent
+          value: kgateway
+        - key: x-empty
+`,
+			grpcSvc: func(t *testing.T, out *TrafficPolicyGatewayExtensionIR) *envoycorev3.GrpcService {
+				t.Helper()
+				require.NotNil(t, out.RateLimit)
+				return out.RateLimit.GetRateLimitService().GetGrpcService()
+			},
+			wantPairs: []string{"user-agent=kgateway", "x-empty="},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var cr kgateway.GatewayExtension
+			require.NoError(t, yaml.Unmarshal([]byte(tt.yaml), &cr))
+			gExt := ir.GatewayExtension{
+				ObjectSource: ir.ObjectSource{
+					Group:     "gateway.kgateway.dev",
+					Kind:      "GatewayExtension",
+					Namespace: cr.Namespace,
+					Name:      cr.Name,
+				},
+				ExtAuth:   cr.Spec.ExtAuth,
+				ExtProc:   cr.Spec.ExtProc,
+				RateLimit: cr.Spec.RateLimit,
+				JWT:       cr.Spec.JWT,
+				OAuth2:    cr.Spec.OAuth2,
+			}
+
+			out := gatewayExtensionBuilder(commoncol, nil)(krt.TestingDummyContext{}, gExt)
+			require.NoError(t, out.Err)
+			gotSvc := tt.grpcSvc(t, out)
+			require.NotNil(t, gotSvc)
+
+			var gotPairs []string
+			for _, md := range gotSvc.GetInitialMetadata() {
+				gotPairs = append(gotPairs, md.GetKey()+"="+md.GetValue())
+			}
+			assert.Equal(t, tt.wantPairs, gotPairs)
+		})
+	}
 }

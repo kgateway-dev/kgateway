@@ -1832,6 +1832,13 @@ func (in *ExtGrpcService) DeepCopyInto(out *ExtGrpcService) {
 		*out = new(v1.Duration)
 		**out = **in
 	}
+	if in.InitialMetadata != nil {
+		in, out := &in.InitialMetadata, &out.InitialMetadata
+		*out = make([]HeaderValue, len(*in))
+		for i := range *in {
+			(*in)[i].DeepCopyInto(&(*out)[i])
+		}
+	}
 	if in.Retry != nil {
 		in, out := &in.Retry, &out.Retry
 		*out = new(ExtSvcRetryPolicy)

@@ -152,6 +152,11 @@ type ExtGrpcService struct {
 	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1ms')",message="timeout must be at least 1ms."
 	RequestTimeout *metav1.Duration `json:"requestTimeout,omitempty"`
 
+	// Additional metadata to include in streams initiated to the GrpcService.
+	// This can be used for scenarios in which additional ad hoc authorization headers (e.g. x-foo-bar: baz-key) are to be injected
+	// +optional
+	InitialMetadata []HeaderValue `json:"initialMetadata,omitempty"`
+
 	// Retry specifies the retry policy for gRPC streams associated with the service.
 	// +optional
 	Retry *ExtSvcRetryPolicy `json:"retry,omitempty"`
