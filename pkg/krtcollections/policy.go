@@ -787,8 +787,13 @@ func envoyOwnsParent(kctx krt.HandlerContext, config *GatewayIndexConfig, ls *gw
 // listenerSetIR builds a ListenerSet's listeners with the policies attached to them. Whether the
 // parent Gateway admits the ListenerSet is left to the Gateway transformation, which sets Err.
 func listenerSetIR(kctx krt.HandlerContext, policyIndex *PolicyIndex, ls *gwv1.ListenerSet) *ir.ListenerSet {
+	// Typed informers leave TypeMeta empty, but the translator and status code read the GVK off
+	// the IR's object. ls is shared with every other reader of the informer cache, so never set
+	// it in place: stamp the GVK on a shallow copy instead.
 	if ls.GroupVersionKind().Empty() {
-		ls.SetGroupVersionKind(wellknown.ListenerSetGVK)
+		withGVK := *ls
+		withGVK.SetGroupVersionKind(wellknown.ListenerSetGVK)
+		ls = &withGVK
 	}
 	lsGVK := ls.GroupVersionKind()
 

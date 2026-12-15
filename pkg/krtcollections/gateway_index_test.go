@@ -446,6 +446,44 @@ func TestListenerSetIRSkipsOtherControllers(t *testing.T) {
 	}).Should(Equal([]string{"foreign"}), "moving the Gateway to an Envoy class builds its ListenerSet")
 }
 
+// TestListenerSetIRLeavesInformerObjectUntouched checks that building a ListenerSet's IR does not
+// write to the ListenerSet it was given. That object is shared with every other reader of the
+// informer cache, such as the status reports collection, which reads its GVK concurrently: a write
+// there is a data race that once crashed the controller on a torn string.
+func TestListenerSetIRLeavesInformerObjectUntouched(t *testing.T) {
+	g := NewWithT(t)
+	ls := testListenerSet("ls", "gw")
+
+	// Read the GVK concurrently with the IR build, as the status reports collection does, so
+	// that a write to the shared object is caught under -race.
+	done := make(chan struct{})
+	readerDone := make(chan struct{})
+	go func() {
+		defer close(readerDone)
+		for {
+			select {
+			case <-done:
+				return
+			default:
+				_ = ls.GetObjectKind().GroupVersionKind()
+			}
+		}
+	}()
+	h := newGatewayIndexHarness(t, testGateway("gw"), []*gwv1.ListenerSet{ls})
+	close(done)
+	<-readerDone
+
+	g.Expect(ls.TypeMeta).To(Equal(metav1.TypeMeta{}), "the informer's ListenerSet must not be written to")
+
+	out := h.gatewayIR("gw")
+	g.Expect(out).NotTo(BeNil())
+	sets := out.AllowedListenerSets[wellknown.ListenerSetGVK]
+	g.Expect(sets).To(HaveLen(1), "the ListenerSet is keyed by the ListenerSet GVK")
+	g.Expect(sets[0].Obj.GetObjectKind().GroupVersionKind()).To(Equal(wellknown.ListenerSetGVK), "the IR's object carries the GVK")
+	g.Expect(sets[0].Listeners).To(HaveLen(1))
+	g.Expect(sets[0].Listeners[0].Parent.GetObjectKind().GroupVersionKind()).To(Equal(wellknown.ListenerSetGVK), "the listener's parent carries the GVK")
+}
+
 // gatewayIndexHarness runs the Envoy Gateway transformation over static collections holding
 // one Gateway under test, its ListenerSets and policies, and a barrier Gateway with one
 // ListenerSet and one policy of its own. Writes to the barrier objects re-run only the barrier
