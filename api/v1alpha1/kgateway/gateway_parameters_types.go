@@ -434,7 +434,29 @@ type EnvoyBootstrap struct {
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=9007199254740991
 	MaxDownstreamConnections *int64 `json:"maxDownstreamConnections,omitempty"`
+
+	// XdsTransport selects how the proxy receives its configuration from the
+	// control plane: "SotW" (state of the world) sends every resource of a type
+	// whenever one of them changes, "Delta" (incremental) sends only the
+	// resources that changed. When unset, the control plane's KGW_XDS_DELTA
+	// setting decides, and that defaults to SotW. Set it on one Gateway's
+	// parameters to try Delta on that Gateway only.
+	// This is bootstrap configuration, so changing it restarts the proxy.
+	//
+	// +optional
+	// +kubebuilder:validation:Enum=SotW;Delta
+	XdsTransport *XdsTransport `json:"xdsTransport,omitempty"`
 }
+
+// XdsTransport is the xDS protocol variant a proxy uses.
+type XdsTransport string
+
+const (
+	// XdsTransportSotW is state-of-the-world xDS.
+	XdsTransportSotW XdsTransport = "SotW"
+	// XdsTransportDelta is delta (incremental) xDS.
+	XdsTransportDelta XdsTransport = "Delta"
+)
 
 // LogFormat configures Envoy's application log format. Either JSON or Text must be specified.
 // +kubebuilder:validation:ExactlyOneOf=json;text
@@ -504,6 +526,13 @@ func (in *EnvoyBootstrap) GetMaxDownstreamConnections() *int64 {
 		return nil
 	}
 	return in.MaxDownstreamConnections
+}
+
+func (in *EnvoyBootstrap) GetXdsTransport() *XdsTransport {
+	if in == nil {
+		return nil
+	}
+	return in.XdsTransport
 }
 
 func (in *DnsResolver) GetUdpMaxQueries() *int32 {

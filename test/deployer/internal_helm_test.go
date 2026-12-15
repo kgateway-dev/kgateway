@@ -150,6 +150,12 @@ wIDAQABMA0GCSqGSIb3DQEBCwUAA4IBAQBtestcertdata
 		return nil
 	}
 
+	// Delta override for the KGW_XDS_DELTA=true deployment mode
+	xdsDeltaOverride := func(inputs *pkgdeployer.Inputs) pkgdeployer.HelmValuesGenerator {
+		inputs.CommonCollections.Settings.XdsDelta = true
+		return nil
+	}
+
 	tests := []HelmTestCase{
 		{
 			Name:      "basic gateway with default gatewayclass and no gwparams",
@@ -166,6 +172,8 @@ wIDAQABMA0GCSqGSIb3DQEBCwUAA4IBAQBtestcertdata
 					"envoy bootstrap local cluster should request endpoints over ADS")
 				assert.NotContains(t, outputYaml, "overload_manager:",
 					"envoy bootstrap should not configure a downstream connection limit unless opted in")
+				assert.Contains(t, outputYaml, "api_type: GRPC",
+					"envoy bootstrap should use SotW ADS unless XdsDelta is set")
 				// The readiness and stats listeners must bind the same family as the
 				// translated data-plane listeners. An IPv4 wildcard is unreachable on
 				// the pod address in an IPv6-only cluster, so the kubelet probe never
@@ -192,6 +200,18 @@ wIDAQABMA0GCSqGSIb3DQEBCwUAA4IBAQBtestcertdata
 					"no listener should bind the IPv6 wildcard when ListenerBindIpv6 is disabled")
 				assert.NotContains(t, outputYaml, "ipv4_compat",
 					"ipv4_compat is only valid on an IPv6 bind address")
+			},
+		},
+		{
+			// KGW_XDS_DELTA=true switches the bootstrap's ADS to delta; the
+			// default above stays SotW.
+			Name:                        "gateway with delta xds",
+			InputFile:                   "envoy-xds-delta",
+			HelmValuesGeneratorOverride: xdsDeltaOverride,
+			Validate: func(t *testing.T, outputYaml string) {
+				t.Helper()
+				assert.Contains(t, outputYaml, "api_type: DELTA_GRPC",
+					"the bootstrap should use delta ADS when XdsDelta is set")
 			},
 		},
 		{
@@ -286,6 +306,29 @@ wIDAQABMA0GCSqGSIb3DQEBCwUAA4IBAQBtestcertdata
 				// exponent form (1e+06) from one million up.
 				assert.Contains(t, outputYaml, "max_active_downstream_connections: 1000000",
 					"maxDownstreamConnections from GatewayParameters should be rendered as an integer")
+			},
+		},
+		{
+			// GatewayParameters picks Delta for one gateway while the control
+			// plane's default stays SotW.
+			Name:      "envoy xds transport delta from gatewayparameters",
+			InputFile: "envoy-xds-transport-delta",
+			Validate: func(t *testing.T, outputYaml string) {
+				t.Helper()
+				assert.Contains(t, outputYaml, "api_type: DELTA_GRPC",
+					"xdsTransport Delta should override the SotW default")
+			},
+		},
+		{
+			// GatewayParameters keeps one gateway on SotW while the control
+			// plane's default is Delta.
+			Name:                        "envoy xds transport sotw from gatewayparameters",
+			InputFile:                   "envoy-xds-transport-sotw",
+			HelmValuesGeneratorOverride: xdsDeltaOverride,
+			Validate: func(t *testing.T, outputYaml string) {
+				t.Helper()
+				assert.Contains(t, outputYaml, "api_type: GRPC",
+					"xdsTransport SotW should override the KGW_XDS_DELTA default")
 			},
 		},
 		{

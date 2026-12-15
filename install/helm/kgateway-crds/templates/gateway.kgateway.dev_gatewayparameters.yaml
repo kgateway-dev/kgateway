@@ -316,6 +316,19 @@ spec:
                             maximum: 9007199254740991
                             minimum: 1
                             type: integer
+                          xdsTransport:
+                            description: |-
+                              XdsTransport selects how the proxy receives its configuration from the
+                              control plane: "SotW" (state of the world) sends every resource of a type
+                              whenever one of them changes, "Delta" (incremental) sends only the
+                              resources that changed. When unset, the control plane's KGW_XDS_DELTA
+                              setting decides, and that defaults to SotW. Set it on one Gateway's
+                              parameters to try Delta on that Gateway only.
+                              This is bootstrap configuration, so changing it restarts the proxy.
+                            enum:
+                            - SotW
+                            - Delta
+                            type: string
                         type: object
                       env:
                         description: The container environment variables.
