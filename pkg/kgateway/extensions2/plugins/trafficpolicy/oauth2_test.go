@@ -3,6 +3,7 @@ package trafficpolicy
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	envoyroutev3 "github.com/envoyproxy/go-control-plane/envoy/config/route/v3"
 	envoyoauth2v3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/oauth2/v3"
@@ -85,6 +86,26 @@ func TestRedirectPath(t *testing.T) {
 			want: "/bar/baz",
 		},
 		{
+			uri:  "https://foo.com/bar/baz?tenant=blue&next=/home",
+			want: "/bar/baz",
+		},
+		{
+			uri:  defaultRedictURI + "?tenant=blue",
+			want: "/oauth2/redirect",
+		},
+		{
+			uri:  "https://foo.com/bar%3Fbaz?tenant=blue",
+			want: "/bar%3Fbaz",
+		},
+		{
+			uri:  "https://foo.com/bar/baz?",
+			want: "/bar/baz",
+		},
+		{
+			uri:     "https://foo.com?next=/home",
+			wantErr: "missing path",
+		},
+		{
 			uri:     "foo.com/bar/baz",
 			want:    "",
 			wantErr: "missing scheme",
@@ -107,6 +128,24 @@ func TestRedirectPath(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOAuth2RedirectURIWithQuery(t *testing.T) {
+	redirectURI := "https://app.example.com/oauth2/callback?tenant=blue"
+	ext := oauth2Extension("default", "sso", "")
+	ext.Spec.OAuth2.IssuerURI = nil
+	ext.Spec.OAuth2.TokenEndpoint = new(kgwv1a1.HttpsUri("https://idp.example.com/token"))
+	ext.Spec.OAuth2.AuthorizationEndpoint = new(kgwv1a1.HttpsUri("https://idp.example.com/auth"))
+	ext.Spec.OAuth2.RedirectURI = &redirectURI
+	h := newOIDCHarness(t, nil, append(oauth2Namespace("default"), ext)...)
+
+	require.Eventually(t, func() bool {
+		out := h.get("default", "sso")
+		return out != nil && out.Err == nil && out.OAuth2 != nil
+	}, 5*time.Second, 5*time.Millisecond, "extension should produce OAuth2 config")
+	cfg := h.get("default", "sso").OAuth2.cfg.GetConfig()
+	require.Equal(t, redirectURI, cfg.GetRedirectUri())
+	require.Equal(t, "/oauth2/callback", cfg.GetRedirectPathMatcher().GetPath().GetExact())
 }
 
 func TestHttpFiltersOAuth2(t *testing.T) {
