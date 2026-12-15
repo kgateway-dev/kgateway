@@ -381,9 +381,9 @@ const headOfStageWeight = -2
 // since a filter chain carries one set of decompressors - see the note on Buffer.FilterStage.
 func decompressorStage(p *trafficPolicyPluginGwPass, fcn string) filters.FilterStage[filters.WellKnownFilterStage] {
 	stage := filters.AfterStage(filters.WellKnownFilterStage(filters.CorsStage))
-	buffer := p.bufferInChain[fcn]
-	if buffer == nil || filters.FilterStageComparison(buffer.filterStage(), stage) > 0 {
+	bufferStage, ok := bufferStageInChain(p, fcn)
+	if !ok || filters.FilterStageComparison(bufferStage, stage) > 0 {
 		return stage
 	}
-	return filters.RelativeToStage(buffer.filterStage().RelativeTo, headOfStageWeight)
+	return filters.RelativeToStage(bufferStage.RelativeTo, headOfStageWeight)
 }
