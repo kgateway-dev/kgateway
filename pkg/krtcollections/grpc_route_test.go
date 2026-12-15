@@ -2,6 +2,8 @@ package krtcollections_test
 
 import (
 	"context"
+	"regexp"
+	"slices"
 	"testing"
 	"time"
 
@@ -199,10 +201,98 @@ func TestTransformGRPCRoute(t *testing.T) {
 				match := rule.Matches[0]
 				if match.Path == nil ||
 					*match.Path.Type != gwv1.PathMatchRegularExpression ||
-					*match.Path.Value != "/TestService/.+" {
+					*match.Path.Value != "/(?:TestService)/.+" {
 					return false
 				}
 
+				return true
+			},
+		},
+		{
+			name: "grpc_route_with_regex_alternation",
+			grpcRoute: &gwv1.GRPCRoute{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "test-grpc-route-alternation",
+					Namespace: "default",
+				},
+				Spec: gwv1.GRPCRouteSpec{
+					Rules: []gwv1.GRPCRouteRule{{
+						Matches: []gwv1.GRPCRouteMatch{
+							{Method: &gwv1.GRPCMethodMatch{
+								Type:    new(gwv1.GRPCMethodMatchRegularExpression),
+								Service: new("foo|bar"),
+								Method:  new("Get"),
+							}},
+							{Method: &gwv1.GRPCMethodMatch{
+								Type:    new(gwv1.GRPCMethodMatchRegularExpression),
+								Service: new("Service"),
+								Method:  new("Get|List"),
+							}},
+							{Method: &gwv1.GRPCMethodMatch{
+								Type:    new(gwv1.GRPCMethodMatchRegularExpression),
+								Service: new("foo|bar"),
+							}},
+							{Method: &gwv1.GRPCMethodMatch{
+								Type:   new(gwv1.GRPCMethodMatchRegularExpression),
+								Method: new("Get|List"),
+							}},
+							{Method: &gwv1.GRPCMethodMatch{
+								Type:    new(gwv1.GRPCMethodMatchRegularExpression),
+								Service: new("foo|bar"),
+								Method:  new("Get|List"),
+							}},
+						},
+					}},
+				},
+			},
+			expectedResult: func(httpRouteIR *ir.HttpRouteIR) bool {
+				testCases := []struct {
+					matchingPaths    []string
+					nonMatchingPaths []string
+				}{
+					{
+						matchingPaths:    []string{"/foo/Get", "/bar/Get"},
+						nonMatchingPaths: []string{"/foo", "bar/Get", "/foo/List"},
+					},
+					{
+						matchingPaths:    []string{"/Service/Get", "/Service/List"},
+						nonMatchingPaths: []string{"List", "/Other/Get", "/Service/ListExtra"},
+					},
+					{
+						matchingPaths:    []string{"/foo/Get", "/bar/List"},
+						nonMatchingPaths: []string{"/foo", "bar/Get", "/other/Get"},
+					},
+					{
+						matchingPaths:    []string{"/foo/Get", "/bar/List"},
+						nonMatchingPaths: []string{"/foo/GetExtra", "List", "/foo/Other"},
+					},
+					{
+						matchingPaths:    []string{"/foo/Get", "/foo/List", "/bar/Get", "/bar/List"},
+						nonMatchingPaths: []string{"/foo", "List", "/other/List"},
+					},
+				}
+				if httpRouteIR == nil || len(httpRouteIR.Rules) != 1 || len(httpRouteIR.Rules[0].Matches) != len(testCases) {
+					return false
+				}
+				for i, tc := range testCases {
+					match := httpRouteIR.Rules[0].Matches[i]
+					if match.Path == nil || match.Path.Value == nil || match.Path.Type == nil || *match.Path.Type != gwv1.PathMatchRegularExpression {
+						return false
+					}
+					// Envoy matches the entire path, rather than a substring.
+					pattern, err := regexp.Compile("^(?:" + *match.Path.Value + ")$")
+					if err != nil {
+						return false
+					}
+					for _, path := range tc.matchingPaths {
+						if !pattern.MatchString(path) {
+							return false
+						}
+					}
+					if slices.ContainsFunc(tc.nonMatchingPaths, pattern.MatchString) {
+						return false
+					}
+				}
 				return true
 			},
 		},
