@@ -45,14 +45,16 @@ use serde_json::Value as JsonValue;
 use std::collections::{HashMap, HashSet};
 use std::env;
 
-// These keys are used in a shared scope in the State where we will also put the parsed json body in.
-// So, they needs to be as uniq as possible to minimize collision.
-const STATE_LOOKUP_KEY_BODY: &str = "body.dev.kgateway";
-const STATE_LOOKUP_KEY_CONTEXT: &str = "context.dev.kgateway";
-const STATE_LOOKUP_KEY_HEADERS: &str = "headers.dev.kgateway";
-const STATE_LOOKUP_KEY_REQ_HEADERS: &str = "request_headers.dev.kgateway";
-const STATE_LOOKUP_KEY_COOKIES: &str = "cookies.dev.kgateway";
-const STATE_LOOKUP_KEY_COOKIES_I: &str = "cookies_i.dev.kgateway";
+// Internal state shares a scope with top-level JSON body fields. Reserve this
+// suffix and reject matching fields when merging JSON so clients and upstreams
+// cannot replace the state read by template functions.
+const STATE_LOOKUP_KEY_SUFFIX: &str = "jinja.dev.kgateway";
+const STATE_LOOKUP_KEY_BODY: &str = "body.jinja.dev.kgateway";
+const STATE_LOOKUP_KEY_CONTEXT: &str = "context.jinja.dev.kgateway";
+const STATE_LOOKUP_KEY_HEADERS: &str = "headers.jinja.dev.kgateway";
+const STATE_LOOKUP_KEY_REQ_HEADERS: &str = "request_headers.jinja.dev.kgateway";
+const STATE_LOOKUP_KEY_COOKIES: &str = "cookies.jinja.dev.kgateway";
+const STATE_LOOKUP_KEY_COOKIES_I: &str = "cookies_i.jinja.dev.kgateway";
 
 const REQUEST_BODY_TEMPLATE_LOOKUP_KEY: &str = "request_body_0";
 const RESPONSE_BODY_TEMPLATE_LOOKUP_KEY: &str = "response_body_0";
@@ -65,22 +67,29 @@ static GLOBALS_LOOKUP: Lazy<HashSet<&'static str>> =
 // substring can be called with either two or three arguments --
 // the first argument is the string to be modified, the second is the start position
 // of the substring, and the optional third argument is the length of the substring.
+// Start and length count Unicode scalar values, not bytes or grapheme clusters.
 // If the third argument is not provided or invalid, the substring will extend to
 // the end of the string.
 fn substring(input: &str, start: usize, len: Option<usize>) -> String {
     let input_len = input.len();
-    if start >= input_len {
+    if start >= input_len || len == Some(0) {
         return String::default();
     }
 
-    let mut end = input_len;
-    if let Some(len) = len {
-        if start + len <= input_len {
-            end = start + len
-        }
+    let end = len.map_or(input_len, |len| start.saturating_add(len).min(input_len));
+    // Only the prefix determining the offsets needs to be ASCII. With no
+    // length, the suffix can contain any UTF-8 without changing the start.
+    let prefix_end = if len.is_none() { start } else { end };
+    if input.as_bytes()[..prefix_end].is_ascii() {
+        return input[start..end].to_string();
     }
 
-    input[start..end].to_string()
+    // Treat the input as potentially multibyte UTF-8, counting characters instead of bytes.
+    input
+        .chars()
+        .skip(start)
+        .take(len.unwrap_or(usize::MAX))
+        .collect()
 }
 
 fn lookup_header(headers: Option<minijinja::Value>, key: &str) -> String {
@@ -131,7 +140,8 @@ fn get_cookie(state: &State, name: &str) -> String {
 }
 
 fn get_cookie_i(state: &State, name: &str) -> String {
-    let lower_name = name.to_lowercase();
+    // ASCII-only folding, matching the keys built by parse_cookie_maps().
+    let lower_name = name.to_ascii_lowercase();
     // Pre-parsed map is stored separately with lowercase keys.
     if let Some(cookies_value) = state.lookup(STATE_LOOKUP_KEY_COOKIES_I) {
         if let Ok(cookies) = <HashMap<String, String>>::deserialize(cookies_value) {
@@ -416,6 +426,9 @@ fn add_context_from_json_body(
     }
     if let JsonValue::Object(map) = json_body {
         for (k, v) in map {
+            if k.ends_with(STATE_LOOKUP_KEY_SUFFIX) {
+                continue;
+            }
             m.insert(k, minijinja::Value::from_serialize(&v));
         }
     }
@@ -867,4 +880,107 @@ pub fn create_env_with_templates(
         }
     }
     Ok(env)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn substring_counts_characters() {
+        for (input, start, len, expected) in [
+            ("abcdef", 1, Some(2), "bc"),
+            ("abcdef", 1, None, "bcdef"),
+            ("é€🦀-hello", 1, None, "€🦀-hello"),
+            ("é€🦀-hello", 1, Some(2), "€🦀"),
+            ("éabc", 2, Some(1), "b"),
+            ("abé€🦀z", 1, Some(2), "bé"),
+            ("abcdefé", 1, Some(2), "bc"),
+            ("abcdefé", 1, None, "bcdefé"),
+            ("é€🦀", 0, None, "é€🦀"),
+            ("é€🦀", 1, Some(0), ""),
+            ("é€🦀", 3, None, ""),
+            ("", 0, None, ""),
+            ("abc", usize::MAX, None, ""),
+            ("abc", 1, Some(usize::MAX), "bc"),
+            ("é€🦀", 1, Some(usize::MAX), "€🦀"),
+            ("e\u{301}x", 1, Some(1), "\u{301}"),
+        ] {
+            assert_eq!(
+                substring(input, start, len),
+                expected,
+                "substring({input:?}, {start}, {len:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn json_body_cannot_overwrite_reserved_state() {
+        let mut state = HashMap::new();
+        let mut body = serde_json::Map::new();
+        for key in [
+            STATE_LOOKUP_KEY_BODY,
+            STATE_LOOKUP_KEY_CONTEXT,
+            STATE_LOOKUP_KEY_HEADERS,
+            STATE_LOOKUP_KEY_REQ_HEADERS,
+            STATE_LOOKUP_KEY_COOKIES,
+            STATE_LOOKUP_KEY_COOKIES_I,
+        ] {
+            assert!(key.ends_with(STATE_LOOKUP_KEY_SUFFIX));
+            state.insert(key.to_string(), minijinja::Value::from("original"));
+            body.insert(key.to_string(), json!("forged"));
+        }
+        body.insert("model".to_string(), json!("gpt-4"));
+        body.insert("future.jinja.dev.kgateway".to_string(), json!("forged"));
+        body.insert(STATE_LOOKUP_KEY_SUFFIX.to_string(), json!("forged"));
+
+        assert!(add_context_from_json_body(
+            &mut state,
+            JsonValue::Object(body),
+            ""
+        ));
+        for (key, value) in &state {
+            let expected = if key == "model" { "gpt-4" } else { "original" };
+            assert_eq!(value.as_str(), Some(expected), "state key: {key}");
+        }
+        assert_eq!(state.len(), 7, "only ordinary fields may be added");
+    }
+
+    #[test]
+    fn json_context_preserves_body_without_promoting_reserved_fields() {
+        let body = json!({
+            "model": "gpt-4",
+            "context.jinja.dev.kgateway": {"model": "forged"},
+            "headers.dev.kgateway": "ordinary legacy field",
+            "request_body_0": "ordinary template-name field",
+            "response_body_0": "ordinary template-name field",
+            "nested": {"headers.jinja.dev.kgateway": "ordinary nested field"}
+        });
+        let mut state = HashMap::new();
+
+        assert!(add_context_from_json_body(
+            &mut state,
+            body.clone(),
+            "{{ context() }}"
+        ));
+        assert_eq!(
+            state.get(STATE_LOOKUP_KEY_CONTEXT),
+            Some(&minijinja::Value::from_serialize(&body)),
+            "context() must retain the entire original body, including reserved fields"
+        );
+        for key in [
+            "model",
+            "headers.dev.kgateway",
+            "request_body_0",
+            "response_body_0",
+            "nested",
+        ] {
+            assert_eq!(
+                state.get(key),
+                Some(&minijinja::Value::from_serialize(&body[key])),
+                "ordinary field must remain available: {key}"
+            );
+        }
+    }
 }
