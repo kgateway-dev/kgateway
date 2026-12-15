@@ -3,6 +3,7 @@ Name|Version|License
 [cel.dev/expr](https://cel.dev/expr)|v0.25.3|Apache License 2.0
 [KimMachineGun/automemlimit](https://github.com/KimMachineGun/automemlimit)|v1.0.1|MIT License
 [semver/v3](https://github.com/Masterminds/semver)|v3.5.0|MIT License
+[sprig/v3](https://github.com/Masterminds/sprig)|v3.3.0|MIT License
 [PuerkitoBio/goquery](https://github.com/PuerkitoBio/goquery)|v1.10.1|BSD 3-clause "New" or "Revised" License
 [retry-go/v4](https://github.com/avast/retry-go)|v4.7.0|MIT License
 [aws/aws-sdk-go-v2](https://github.com/aws/aws-sdk-go-v2)|v1.41.12|Apache License 2.0
