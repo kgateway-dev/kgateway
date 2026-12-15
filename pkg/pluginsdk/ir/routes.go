@@ -8,8 +8,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 	gwv1a2 "sigs.k8s.io/gateway-api/apis/v1alpha2"
-
-	"github.com/kgateway-dev/kgateway/v2/pkg/utils/cmputils"
 )
 
 type Route interface {
@@ -167,7 +165,7 @@ func backendsEqual(a, b []BackendRefIR) bool {
 }
 
 // typedVersionEquals is versionEquals for a typed object pointer. Passing a nil
-// *TCPRoute straight to versionEquals wraps it in a non-nil metav1.Object, which
+// pointer (*TCPRoute, *Gateway) straight to versionEquals wraps it in a non-nil metav1.Object, which
 // skips its nil guard and panics on the first getter.
 func typedVersionEquals[P interface {
 	comparable
@@ -180,18 +178,11 @@ func typedVersionEquals[P interface {
 	return versionEquals(a, b)
 }
 
-// parentRefsEqual compares parent references field by field. Producers copy them from
-// the route spec today, but comparing them directly keeps route attachment correct even
-// if a producer later defaults or rewrites them without a generation change.
+// parentRefsEqual compares parent references field by field (parentRefEquals). Producers
+// copy them from the route spec today, but comparing them directly keeps route attachment
+// correct even if a producer later defaults or rewrites them without a generation change.
 func parentRefsEqual(a, b []gwv1.ParentReference) bool {
-	return slices.EqualFunc(a, b, func(x, y gwv1.ParentReference) bool {
-		return x.Name == y.Name &&
-			cmputils.PointerValsEqual(x.Group, y.Group) &&
-			cmputils.PointerValsEqual(x.Kind, y.Kind) &&
-			cmputils.PointerValsEqual(x.Namespace, y.Namespace) &&
-			cmputils.PointerValsEqual(x.SectionName, y.SectionName) &&
-			cmputils.PointerValsEqual(x.Port, y.Port)
-	})
+	return slices.EqualFunc(a, b, parentRefEquals)
 }
 
 var _ Route = &TcpRouteIR{}

@@ -4,7 +4,6 @@ import (
 	"reflect"
 
 	"istio.io/istio/pkg/kube/krt"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
 )
@@ -13,12 +12,6 @@ import (
 type GatewayExtension struct {
 	// ObjectSource identifies the source of this extension.
 	ObjectSource
-
-	// Obj is the GatewayExtension this IR was built from. When both sides set it, Equals
-	// compares its version, which covers every field copied from its spec. An IR built
-	// without it (out-of-tree producers, static fixtures) falls back to comparing those
-	// fields directly.
-	Obj metav1.Object
 
 	// ExtAuth configuration for ExtAuth extension type.
 	ExtAuth *kgateway.ExtAuthProvider
@@ -56,21 +49,20 @@ func (e GatewayExtension) Equals(other GatewayExtension) bool {
 	if e.ObjectSource != other.ObjectSource {
 		return false
 	}
-	if !versionEquals(e.Obj, other.Obj) {
+	if !reflect.DeepEqual(e.ExtAuth, other.ExtAuth) { //nolint:krtequals // deep API type with no protos: DeepEqual can only err toward a needless recompute, a hand-written comparison would miss new fields
 		return false
 	}
-	// versionEquals is true for two nil Objs, which says nothing about the specs, so an IR
-	// built without Obj compares them directly. The provider types are deep API types with
-	// no protos: DeepEqual can only err toward a needless recompute, while a hand-written
-	// comparison would miss fields added later.
-	if e.Obj == nil {
-		if !reflect.DeepEqual(e.ExtAuth, other.ExtAuth) || //nolint:krtequals // see the comment above
-			!reflect.DeepEqual(e.ExtProc, other.ExtProc) || //nolint:krtequals // see the comment above
-			!reflect.DeepEqual(e.RateLimit, other.RateLimit) || //nolint:krtequals // see the comment above
-			!reflect.DeepEqual(e.JWT, other.JWT) || //nolint:krtequals // see the comment above
-			!reflect.DeepEqual(e.OAuth2, other.OAuth2) { //nolint:krtequals // see the comment above
-			return false
-		}
+	if !reflect.DeepEqual(e.ExtProc, other.ExtProc) { //nolint:krtequals // deep API type with no protos: DeepEqual can only err toward a needless recompute, a hand-written comparison would miss new fields
+		return false
+	}
+	if !reflect.DeepEqual(e.RateLimit, other.RateLimit) { //nolint:krtequals // deep API type with no protos: DeepEqual can only err toward a needless recompute, a hand-written comparison would miss new fields
+		return false
+	}
+	if !reflect.DeepEqual(e.JWT, other.JWT) { //nolint:krtequals // deep API type with no protos: DeepEqual can only err toward a needless recompute, a hand-written comparison would miss new fields
+		return false
+	}
+	if !reflect.DeepEqual(e.OAuth2, other.OAuth2) { //nolint:krtequals // deep API type with no protos: DeepEqual can only err toward a needless recompute, a hand-written comparison would miss new fields
+		return false
 	}
 	if e.PrecedenceWeight != other.PrecedenceWeight {
 		return false

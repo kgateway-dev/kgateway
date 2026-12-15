@@ -471,13 +471,46 @@ func TestEndpointAddressSwapChangesEquality(t *testing.T) {
 		return row
 	}
 
-	// Without the finalizer in hashEndpoints, these address pairs have the same sum of raw digests.
-	before := endpoints("10.0.0.1", "10.0.0.4")
-	after := endpoints("10.0.0.2", "10.0.0.3")
+	// Without the finalizer in hashEndpoints, these address pairs have the same sum of raw
+	// digests. Assert that first, so a change to the raw digest layout cannot quietly turn
+	// this into a test that passes with the finalizer deleted.
+	raw := func(address string) uint64 {
+		return rawEndpointDigest(PodLocality{}, EndpointWithMd{LbEndpoint: testLbEndpoint(address, 80)})
+	}
+	if raw("10.0.0.2")+raw("10.0.0.7") != raw("10.0.0.4")+raw("10.0.0.5") {
+		t.Fatal("precondition: the raw digests of {.2, .7} and {.4, .5} must sum to the same total; pick a new colliding pair")
+	}
+
+	before := endpoints("10.0.0.2", "10.0.0.7")
+	after := endpoints("10.0.0.4", "10.0.0.5")
 	if before.LbEpsEqualityHash == after.LbEpsEqualityHash || before.Equals(*after) {
 		t.Error("replacing both endpoint addresses must change the endpoint version and row equality")
 	}
-	if !before.Equals(*endpoints("10.0.0.4", "10.0.0.1")) {
+	if !before.Equals(*endpoints("10.0.0.7", "10.0.0.2")) {
 		t.Error("reordering endpoints must preserve row equality")
+	}
+}
+
+// TestEndpointLocalityFieldBoundariesChangeEquality pins the separators between the
+// locality fields in the endpoint digest: without them, {r1, z} and {r, 1z} hash alike.
+func TestEndpointLocalityFieldBoundariesChangeEquality(t *testing.T) {
+	endpoints := func(l PodLocality) *EndpointsForBackend {
+		row := NewEndpointsForBackend(epsBackend("svc"))
+		row.Add(l, EndpointWithMd{LbEndpoint: testLbEndpoint("10.0.0.1", 80)})
+		return row
+	}
+	for _, tc := range []struct {
+		name string
+		a, b PodLocality
+	}{
+		{"region/zone", PodLocality{Region: "r1", Zone: "z"}, PodLocality{Region: "r", Zone: "1z"}},
+		{"zone/subzone", PodLocality{Zone: "z1", Subzone: "s"}, PodLocality{Zone: "z", Subzone: "1s"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, b := endpoints(tc.a), endpoints(tc.b)
+			if a.LbEpsEqualityHash == b.LbEpsEqualityHash || a.Equals(*b) {
+				t.Errorf("localities %+v and %+v must not compare equal", tc.a, tc.b)
+			}
+		})
 	}
 }

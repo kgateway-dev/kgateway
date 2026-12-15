@@ -447,10 +447,19 @@ func TestHarnessTlsRouteIREquals(t *testing.T) {
 	)
 }
 
-// TestTypedRouteIREqualsNilSourceObject pins that a TCP or TLS route IR with no
-// SourceObject compares without panicking: a nil *TCPRoute passed as a
-// metav1.Object is a non-nil interface, so versionEquals' own nil guard misses it.
-func TestTypedRouteIREqualsNilSourceObject(t *testing.T) {
+// TestTypedIREqualsNilObject pins that IRs holding a typed object pointer (TCP and TLS
+// routes, Gateway) compare without panicking when it is unset: a nil *TCPRoute passed as
+// a metav1.Object is a non-nil interface, so versionEquals' own nil guard misses it.
+func TestTypedIREqualsNilObject(t *testing.T) {
+	gwUnset := baseHarnessGateway()
+	gwUnset.Obj = nil
+	if !gwUnset.Equals(gwUnset) {
+		t.Error("Gateway with a nil Obj must equal itself")
+	}
+	if gwUnset.Equals(baseHarnessGateway()) || baseHarnessGateway().Equals(gwUnset) {
+		t.Error("Gateway with a nil Obj must differ from one with an Obj")
+	}
+
 	tcpUnset := baseHarnessTcpRouteIR()
 	tcpUnset.SourceObject = nil
 	if !tcpUnset.Equals(tcpUnset) {

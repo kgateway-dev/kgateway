@@ -305,6 +305,11 @@ func (e *EndpointsForBackend) FoldVersion(extra uint64) {
 }
 
 func hashEndpoints(l PodLocality, emd EndpointWithMd) uint64 {
+	return finalizeEndpointDigest(rawEndpointDigest(l, emd))
+}
+
+// rawEndpointDigest is the FNV-1a digest of one endpoint's locality, labels and LbEndpoint.
+func rawEndpointDigest(l PodLocality, emd EndpointWithMd) uint64 {
 	hasher := fnv.New64a()
 	// Zero bytes between fields, so {r1, z} and {r, 1z} do not collide.
 	hasher.Write([]byte(l.Region))
@@ -316,11 +321,14 @@ func hashEndpoints(l PodLocality, emd EndpointWithMd) uint64 {
 
 	utils.HashUint64(hasher, utils.HashLabels(emd.EndpointMd.Labels))
 	utils.HashProtoWithHasher(hasher, emd.LbEndpoint)
+	return hasher.Sum64()
+}
 
-	// The digests are summed (see addWithEndpointHash), and FNV-1a ends with a multiply, so
-	// the raw digests of nearby addresses can sum to the same total ({.1, .4} and {.2, .3}).
-	// The SplitMix64 finalizer spreads every input bit across the digest first.
-	digest := hasher.Sum64()
+// finalizeEndpointDigest applies the SplitMix64 finalizer. The digests are summed (see
+// addWithEndpointHash), and FNV-1a ends with a multiply, so the raw digests of nearby
+// addresses can sum to the same total (TestEndpointAddressSwapChangesEquality pins a pair).
+// The finalizer spreads every input bit across the digest first.
+func finalizeEndpointDigest(digest uint64) uint64 {
 	digest = (digest ^ (digest >> 30)) * 0xbf58476d1ce4e5b9
 	digest = (digest ^ (digest >> 27)) * 0x94d049bb133111eb
 	return digest ^ (digest >> 31)

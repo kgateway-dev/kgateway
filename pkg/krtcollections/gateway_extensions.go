@@ -38,7 +38,6 @@ func NewGatewayExtensionsCollection(
 				Namespace: cr.Namespace,
 				Name:      cr.Name,
 			},
-			Obj:              cr,
 			ExtAuth:          cr.Spec.ExtAuth,
 			ExtProc:          cr.Spec.ExtProc,
 			RateLimit:        cr.Spec.RateLimit,
