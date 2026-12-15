@@ -206,6 +206,9 @@ func (d *Deployer) GetObjsToDeploy(ctx context.Context, obj client.Object) ([]cl
 	if err != nil {
 		return nil, fmt.Errorf("failed to get objects to deploy %s.%s: %w", obj.GetNamespace(), obj.GetName(), err)
 	}
+	if err := checkRenderedNamespaces(objs, rns); err != nil {
+		return nil, fmt.Errorf("failed to get objects to deploy %s.%s: %w", obj.GetNamespace(), obj.GetName(), err)
+	}
 
 	// Apply post-processing if the HelmValuesGenerator implements ObjectPostProcessor
 	if postProcessor, ok := d.helmValues.(ObjectPostProcessor); ok {
@@ -217,6 +220,21 @@ func (d *Deployer) GetObjsToDeploy(ctx context.Context, obj client.Object) ([]cl
 	}
 
 	return objs, nil
+}
+
+// checkRenderedNamespaces returns an error if a rendered object names a namespace other
+// than the release namespace. Charts either leave metadata.namespace empty or set it to
+// the release namespace, so any other value means the rendered manifest is not what the
+// chart is meant to produce, and applying it would write outside the owner's namespace.
+func checkRenderedNamespaces(objs []client.Object, releaseNamespace string) error {
+	var errs []error
+	for _, obj := range objs {
+		if ns := obj.GetNamespace(); ns != "" && ns != releaseNamespace {
+			errs = append(errs, fmt.Errorf("rendered %s %s/%s is outside the release namespace %q",
+				obj.GetObjectKind().GroupVersionKind().Kind, ns, obj.GetName(), releaseNamespace))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Deprecated: use SetNamespaceAndOwnerWithGVK
