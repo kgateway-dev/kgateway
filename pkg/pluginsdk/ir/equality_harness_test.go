@@ -447,9 +447,67 @@ func TestHarnessGatewayExtensionEquals(t *testing.T) {
 		cases,
 		[]string{
 			"Group", "Kind", "Namespace", "Name", // embedded ObjectSource fields, covered by the "ObjectSource" case
-			// Copied from Obj's spec: a spec change bumps Obj's generation, which the "Obj" case covers.
+			// Copied from Obj's spec: a spec change bumps Obj's generation, which the "Obj" case
+			// covers. TestHarnessGatewayExtensionEqualsWithoutObj covers them when Obj is unset.
 			"ExtAuth", "ExtProc", "RateLimit", "JWT", "OAuth2",
 		},
+	)
+}
+
+// TestHarnessGatewayExtensionEqualsWithoutObj covers IRs built without Obj (out-of-tree
+// producers, static fixtures). versionEquals is true for two nil Objs, so Equals must
+// fall back to the provider specs, or a spec change would be dropped silently.
+func TestHarnessGatewayExtensionEqualsWithoutObj(t *testing.T) {
+	base := func() GatewayExtension {
+		e := baseHarnessGatewayExtension()
+		e.Obj = nil
+		return e
+	}
+	cases := []equalstest.Case[GatewayExtension]{
+		{
+			Field:  "ObjectSource",
+			Mutate: func(e *GatewayExtension) { e.ObjectSource.Name = "other-extension" },
+		},
+		{
+			Field: "Obj",
+			Mutate: func(e *GatewayExtension) {
+				e.Obj = &metav1.ObjectMeta{Name: "my-extension", Namespace: "default", UID: "uid-1", Generation: 1}
+			},
+		},
+		{
+			Field: "ExtAuth",
+			Mutate: func(e *GatewayExtension) {
+				e.ExtAuth.GrpcService.BackendRef.Name = "other-svc"
+			},
+		},
+		{
+			Field:  "ExtProc",
+			Mutate: func(e *GatewayExtension) { e.ExtProc = &kgateway.ExtProcProvider{FailOpen: true} },
+		},
+		{
+			Field:  "RateLimit",
+			Mutate: func(e *GatewayExtension) { e.RateLimit.Domain = "other-domain" },
+		},
+		{
+			Field:  "JWT",
+			Mutate: func(e *GatewayExtension) { e.JWT = &kgateway.JWT{} },
+		},
+		{
+			Field:  "OAuth2",
+			Mutate: func(e *GatewayExtension) { e.OAuth2 = &kgateway.OAuth2Provider{} },
+		},
+		{
+			Field:  "PrecedenceWeight",
+			Mutate: func(e *GatewayExtension) { e.PrecedenceWeight = 99 },
+		},
+	}
+
+	equalstest.Run(
+		t,
+		base,
+		func(a, b GatewayExtension) bool { return a.Equals(b) },
+		cases,
+		[]string{"Group", "Kind", "Namespace", "Name"}, // embedded ObjectSource fields, covered by the "ObjectSource" case
 	)
 }
 

@@ -209,6 +209,15 @@ func TestHarnessHttpRouteIREquals(t *testing.T) {
 			},
 		},
 		{
+			// ParentRefs: compared field by field, not left to the source object's generation.
+			Field:  "ParentRefs",
+			Mutate: func(r *HttpRouteIR) { r.ParentRefs[0].SectionName = new(gwv1.SectionName("https")) },
+		},
+		{
+			Field:  "Hostnames",
+			Mutate: func(r *HttpRouteIR) { r.Hostnames = []string{"other.example.com"} },
+		},
+		{
 			Field: "AttachedPolicies",
 			Mutate: func(r *HttpRouteIR) {
 				r.AttachedPolicies.Policies[gk] = []PolicyAtt{baseHarnessPolicyAtt()}
@@ -237,9 +246,7 @@ func TestHarnessHttpRouteIREquals(t *testing.T) {
 		baseHarnessHttpRouteIR,
 		func(a, b HttpRouteIR) bool { return a.Equals(b) },
 		cases,
-		// ParentRefs and Hostnames are copied from the route spec: a change to them bumps
-		// the route's generation, which the "SourceObject" case covers.
-		append(slices.Clone(embeddedObjectSourceFields), "ParentRefs", "Hostnames"),
+		embeddedObjectSourceFields,
 	)
 }
 
@@ -339,6 +346,11 @@ func TestHarnessTcpRouteIREquals(t *testing.T) {
 			},
 		},
 		{
+			// ParentRefs: compared field by field, not left to the source object's generation.
+			Field:  "ParentRefs",
+			Mutate: func(r *TcpRouteIR) { r.ParentRefs[0].SectionName = new(gwv1.SectionName("https")) },
+		},
+		{
 			Field: "AttachedPolicies",
 			Mutate: func(r *TcpRouteIR) {
 				r.AttachedPolicies.Policies[gk] = []PolicyAtt{baseHarnessPolicyAtt()}
@@ -355,8 +367,7 @@ func TestHarnessTcpRouteIREquals(t *testing.T) {
 		baseHarnessTcpRouteIR,
 		func(a, b TcpRouteIR) bool { return a.Equals(b) },
 		cases,
-		// ParentRefs is copied from the route spec, covered by the "SourceObject" case.
-		append(slices.Clone(embeddedObjectSourceFields), "ParentRefs"),
+		embeddedObjectSourceFields,
 	)
 }
 
@@ -407,6 +418,15 @@ func TestHarnessTlsRouteIREquals(t *testing.T) {
 			},
 		},
 		{
+			// ParentRefs: compared field by field, not left to the source object's generation.
+			Field:  "ParentRefs",
+			Mutate: func(r *TlsRouteIR) { r.ParentRefs[0].SectionName = new(gwv1.SectionName("https")) },
+		},
+		{
+			Field:  "Hostnames",
+			Mutate: func(r *TlsRouteIR) { r.Hostnames = []string{"other.example.com"} },
+		},
+		{
 			Field: "AttachedPolicies",
 			Mutate: func(r *TlsRouteIR) {
 				r.AttachedPolicies.Policies[gk] = []PolicyAtt{baseHarnessPolicyAtt()}
@@ -423,9 +443,31 @@ func TestHarnessTlsRouteIREquals(t *testing.T) {
 		baseHarnessTlsRouteIR,
 		func(a, b TlsRouteIR) bool { return a.Equals(b) },
 		cases,
-		// ParentRefs and Hostnames are copied from the route spec, covered by the "SourceObject" case.
-		append(slices.Clone(embeddedObjectSourceFields), "ParentRefs", "Hostnames"),
+		embeddedObjectSourceFields,
 	)
+}
+
+// TestTypedRouteIREqualsNilSourceObject pins that a TCP or TLS route IR with no
+// SourceObject compares without panicking: a nil *TCPRoute passed as a
+// metav1.Object is a non-nil interface, so versionEquals' own nil guard misses it.
+func TestTypedRouteIREqualsNilSourceObject(t *testing.T) {
+	tcpUnset := baseHarnessTcpRouteIR()
+	tcpUnset.SourceObject = nil
+	if !tcpUnset.Equals(tcpUnset) {
+		t.Error("TcpRouteIR with a nil SourceObject must equal itself")
+	}
+	if tcpUnset.Equals(baseHarnessTcpRouteIR()) || baseHarnessTcpRouteIR().Equals(tcpUnset) {
+		t.Error("TcpRouteIR with a nil SourceObject must differ from one with a SourceObject")
+	}
+
+	tlsUnset := baseHarnessTlsRouteIR()
+	tlsUnset.SourceObject = nil
+	if !tlsUnset.Equals(tlsUnset) {
+		t.Error("TlsRouteIR with a nil SourceObject must equal itself")
+	}
+	if tlsUnset.Equals(baseHarnessTlsRouteIR()) || baseHarnessTlsRouteIR().Equals(tlsUnset) {
+		t.Error("TlsRouteIR with a nil SourceObject must differ from one with a SourceObject")
+	}
 }
 
 func baseHarnessSecretObj() *corev1.Secret {

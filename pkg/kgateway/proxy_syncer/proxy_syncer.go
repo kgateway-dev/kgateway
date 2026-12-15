@@ -3,6 +3,7 @@ package proxy_syncer
 import (
 	"context"
 	"fmt"
+	"hash/fnv"
 	"slices"
 	"strconv"
 	"sync/atomic"
@@ -84,7 +85,7 @@ type ProxySyncer struct {
 type GatewayXdsResources struct {
 	types.NamespacedName
 	// Clusters are items in the CDS response payload.
-	// +noKrtEquals ClustersHash is the content hash of Clusters (sliceToResourcesHash), and Equals compares it
+	// +noKrtEquals ClustersHash is the order-independent content hash of Clusters (sliceToResourcesHash), and Equals compares it
 	Clusters     []envoycachetypes.ResourceWithTTL
 	ClustersHash uint64
 
@@ -152,16 +153,25 @@ func (r gatewayTranslationOutput) Equals(other gatewayTranslationOutput) bool {
 }
 
 func sliceToResourcesHash[T proto.Message](slice []T) ([]envoycachetypes.ResourceWithTTL, uint64) {
-	var slicePb []envoycachetypes.ResourceWithTTL
-	var resourcesHash uint64
-	for _, r := range slice {
-		var m proto.Message = r
-		hash := utils.HashProto(r)
-		slicePb = append(slicePb, envoycachetypes.ResourceWithTTL{Resource: m})
-		resourcesHash ^= hash
+	if len(slice) == 0 {
+		return nil, 0
 	}
 
-	return slicePb, resourcesHash
+	resources := make([]envoycachetypes.ResourceWithTTL, len(slice))
+	digests := make([]uint64, len(slice))
+	for i, r := range slice {
+		resources[i] = envoycachetypes.ResourceWithTTL{Resource: r}
+		digests[i] = utils.HashProto(r)
+	}
+
+	// Hash the sorted digests: resource order does not move the version, and unlike
+	// an XOR, a duplicated resource does not cancel itself out.
+	slices.Sort(digests)
+	hasher := fnv.New64a()
+	for _, digest := range digests {
+		utils.HashUint64(hasher, digest)
+	}
+	return resources, hasher.Sum64()
 }
 
 func sliceToResources[T proto.Message](slice []T) envoycache.Resources {

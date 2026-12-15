@@ -202,12 +202,16 @@ mod-tidy: ## Tidy the go mod file
 
 .PHONY: analyze
 analyze: $(CUSTOM_GOLANGCI_LINT_BIN)  ## Run repository lint checks. Override golangci-lint options with ANALYZE_ARGS.
-	$(MAKE) --no-print-directory fmt-yaml
-	$(CUSTOM_GOLANGCI_LINT_RUN) $(ANALYZE_ARGS) ./...
 	@# krtequals treats +krtEqualsTodo as an ignore marker with no reason attached. Every field
 	@# either participates in Equals or carries a +noKrtEquals saying what covers it.
-	@if git grep -n -i -e '+krtequalstodo' -- '*.go'; then \
-		echo "+krtEqualsTodo is not allowed: compare the field in Equals, or mark it +noKrtEquals with the reason it is safe to skip"; exit 1; fi
+	@# Plain grep, not git grep: it sees untracked files and does not depend on git working.
+	@# Hidden directories are skipped so nested worktrees (.claude/worktrees) do not count.
+	@rc=0; grep -rniF --include='*.go' --exclude-dir='.?*' --exclude-dir=_output --exclude-dir=vendor -e '+krtequalstodo' . || rc=$$?; \
+	if [ $$rc -eq 0 ]; then \
+		echo "+krtEqualsTodo is not allowed: compare the field in Equals, or mark it +noKrtEquals with the reason it is safe to skip"; exit 1; \
+	elif [ $$rc -gt 1 ]; then echo "+krtEqualsTodo check failed: grep exited $$rc"; exit 1; fi
+	$(MAKE) --no-print-directory fmt-yaml
+	$(CUSTOM_GOLANGCI_LINT_RUN) $(ANALYZE_ARGS) ./...
 
 $(CUSTOM_GOLANGCI_LINT_BIN): go.mod go.sum tools/go.mod tools/go.sum .custom-gcl.yml
 	GOTOOLCHAIN=$(GOTOOLCHAIN) $(GOLANGCI_LINT) custom

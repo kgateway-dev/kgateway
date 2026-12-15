@@ -183,9 +183,11 @@ type EndpointsForBackend struct {
 	BackendLabels map[string]string
 
 	// AttachedPolicies carries the policy attachment view already resolved for
-	// the backend. LbEpsEqualityHash includes backend policy versioning, so this
-	// field does not need to participate in equality directly.
-	// +noKrtEquals
+	// the backend. NewEndpointsForBackend copies it without hashing it. Only
+	// FinalBackendEndpoints (proxy_syncer) folds the attached-policy hash into
+	// LbEpsEqualityHash, via FoldVersion, so only its rows observe a policy change
+	// through Equals; it reads the policies from the backend, not from this field.
+	// +noKrtEquals FinalBackendEndpoints folds the policy hash into LbEpsEqualityHash (FoldVersion); see above
 	AttachedPolicies AttachedPolicies
 
 	// LbEps is summarized by epsEqualityHash, the wrapping sum of each endpoint's finalized
@@ -286,7 +288,7 @@ func (e EndpointsForBackend) EmptyCopy() EndpointsForBackend {
 
 // FoldVersion mixes an extra input into this row's equality hash. Use it for
 // state that changes what these endpoints translate into without changing the
-// endpoints themselves — newFinalBackendEndpoints folds in the attached-policy
+// endpoints themselves — FinalBackendEndpoints folds in the attached-policy
 // hash for exactly that reason.
 //
 // Folded versions are tracked separately from endpoint content. EmptyCopy
@@ -304,9 +306,13 @@ func (e *EndpointsForBackend) FoldVersion(extra uint64) {
 
 func hashEndpoints(l PodLocality, emd EndpointWithMd) uint64 {
 	hasher := fnv.New64a()
+	// Zero bytes between fields, so {r1, z} and {r, 1z} do not collide.
 	hasher.Write([]byte(l.Region))
+	hasher.Write([]byte{0})
 	hasher.Write([]byte(l.Zone))
+	hasher.Write([]byte{0})
 	hasher.Write([]byte(l.Subzone))
+	hasher.Write([]byte{0})
 
 	utils.HashUint64(hasher, utils.HashLabels(emd.EndpointMd.Labels))
 	utils.HashProtoWithHasher(hasher, emd.LbEndpoint)

@@ -1,11 +1,15 @@
 package ir
 
 import (
+	"slices"
+
 	"istio.io/istio/pkg/kube/krt"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 	gwv1a2 "sigs.k8s.io/gateway-api/apis/v1alpha2"
+
+	"github.com/kgateway-dev/kgateway/v2/pkg/utils/cmputils"
 )
 
 type Route interface {
@@ -26,10 +30,8 @@ var _ Route = &HttpRouteIR{}
 type HttpRouteIR struct {
 	ObjectSource `json:",inline"`
 	SourceObject metav1.Object
-	// +noKrtEquals copied from the route spec, which versionEquals(SourceObject) covers
-	ParentRefs []gwv1.ParentReference
+	ParentRefs   []gwv1.ParentReference
 
-	// +noKrtEquals copied from the route spec, which versionEquals(SourceObject) covers
 	Hostnames        []string
 	AttachedPolicies AttachedPolicies
 	// +noKrtEquals rulesEqual compares the parts resolved from other objects (backends, policies, extension refs, errors); Matches and Name come from the spec, which versionEquals covers
@@ -74,6 +76,8 @@ func (c HttpRouteIR) Equals(in HttpRouteIR) bool {
 	// note - if we stop setting cluster to black whole here (and always set it to the expect cluster name) we can remove the backend equality check.
 	return c.ObjectSource == in.ObjectSource &&
 		versionEquals(c.SourceObject, in.SourceObject) &&
+		parentRefsEqual(c.ParentRefs, in.ParentRefs) &&
+		slices.Equal(c.Hostnames, in.Hostnames) &&
 		c.AttachedPolicies.Equals(in.AttachedPolicies) &&
 		c.rulesEqual(in) &&
 		c.PrecedenceWeight == in.PrecedenceWeight &&
@@ -122,9 +126,8 @@ func (c HttpRouteIR) rulesEqual(in HttpRouteIR) bool {
 var _ Route = &HttpRouteIR{}
 
 type TcpRouteIR struct {
-	ObjectSource `json:",inline"`
-	SourceObject *gwv1a2.TCPRoute
-	// +noKrtEquals copied from the route spec, which versionEquals(SourceObject) covers
+	ObjectSource     `json:",inline"`
+	SourceObject     *gwv1a2.TCPRoute
 	ParentRefs       []gwv1.ParentReference
 	AttachedPolicies AttachedPolicies
 	Backends         []BackendRefIR
@@ -144,7 +147,8 @@ func (c TcpRouteIR) ResourceName() string {
 
 func (c TcpRouteIR) Equals(in TcpRouteIR) bool {
 	return c.ObjectSource == in.ObjectSource &&
-		versionEquals(c.SourceObject, in.SourceObject) &&
+		typedVersionEquals(c.SourceObject, in.SourceObject) &&
+		parentRefsEqual(c.ParentRefs, in.ParentRefs) &&
 		c.AttachedPolicies.Equals(in.AttachedPolicies) &&
 		backendsEqual(c.Backends, in.Backends)
 }
@@ -162,15 +166,41 @@ func backendsEqual(a, b []BackendRefIR) bool {
 	return true
 }
 
+// typedVersionEquals is versionEquals for a typed object pointer. Passing a nil
+// *TCPRoute straight to versionEquals wraps it in a non-nil metav1.Object, which
+// skips its nil guard and panics on the first getter.
+func typedVersionEquals[P interface {
+	comparable
+	metav1.Object
+}](a, b P) bool {
+	var zero P
+	if a == zero || b == zero {
+		return a == b
+	}
+	return versionEquals(a, b)
+}
+
+// parentRefsEqual compares parent references field by field. Producers copy them from
+// the route spec today, but comparing them directly keeps route attachment correct even
+// if a producer later defaults or rewrites them without a generation change.
+func parentRefsEqual(a, b []gwv1.ParentReference) bool {
+	return slices.EqualFunc(a, b, func(x, y gwv1.ParentReference) bool {
+		return x.Name == y.Name &&
+			cmputils.PointerValsEqual(x.Group, y.Group) &&
+			cmputils.PointerValsEqual(x.Kind, y.Kind) &&
+			cmputils.PointerValsEqual(x.Namespace, y.Namespace) &&
+			cmputils.PointerValsEqual(x.SectionName, y.SectionName) &&
+			cmputils.PointerValsEqual(x.Port, y.Port)
+	})
+}
+
 var _ Route = &TcpRouteIR{}
 
 type TlsRouteIR struct {
 	ObjectSource `json:",inline"`
 	SourceObject *gwv1a2.TLSRoute
-	// +noKrtEquals copied from the route spec, which versionEquals(SourceObject) covers
-	ParentRefs []gwv1.ParentReference
+	ParentRefs   []gwv1.ParentReference
 
-	// +noKrtEquals copied from the route spec, which versionEquals(SourceObject) covers
 	Hostnames        []string
 	AttachedPolicies AttachedPolicies
 	Backends         []BackendRefIR
@@ -190,7 +220,9 @@ func (c TlsRouteIR) ResourceName() string {
 
 func (c TlsRouteIR) Equals(in TlsRouteIR) bool {
 	return c.ObjectSource == in.ObjectSource &&
-		versionEquals(c.SourceObject, in.SourceObject) &&
+		typedVersionEquals(c.SourceObject, in.SourceObject) &&
+		parentRefsEqual(c.ParentRefs, in.ParentRefs) &&
+		slices.Equal(c.Hostnames, in.Hostnames) &&
 		c.AttachedPolicies.Equals(in.AttachedPolicies) &&
 		backendsEqual(c.Backends, in.Backends)
 }

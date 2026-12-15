@@ -281,6 +281,41 @@ func TestGatewayXdsResourcesEqualsObservesClusterChangeViaHash(t *testing.T) {
 	if orig.Equals(added) {
 		t.Error("Equals returned true after a cluster was added to the CDS payload")
 	}
+
+	// A pair of duplicates must not cancel out of the hash. The per-client snapshot
+	// dedups clusters by name, so a duplicate never reaches Envoy, but ClustersHash
+	// still feeds the CDS version.
+	duplicated := baseGatewayXdsResources()
+	duplicated.Clusters, duplicated.ClustersHash = sliceToResourcesHash([]*envoyclusterv3.Cluster{
+		{Name: "extra-cluster"},
+		{Name: "dup-cluster", ConnectTimeout: durationSeconds(1)},
+		{Name: "dup-cluster", ConnectTimeout: durationSeconds(1)},
+	})
+	if orig.Equals(duplicated) {
+		t.Error("Equals returned true after a duplicated pair of clusters was added to the CDS payload")
+	}
+
+	// A content change in both copies of a duplicated pair must move the hash.
+	duplicatedChanged := baseGatewayXdsResources()
+	duplicatedChanged.Clusters, duplicatedChanged.ClustersHash = sliceToResourcesHash([]*envoyclusterv3.Cluster{
+		{Name: "extra-cluster"},
+		{Name: "dup-cluster", ConnectTimeout: durationSeconds(2)},
+		{Name: "dup-cluster", ConnectTimeout: durationSeconds(2)},
+	})
+	if duplicated.Equals(duplicatedChanged) {
+		t.Error("Equals returned true after both copies of a duplicated cluster changed")
+	}
+
+	// Reordering must not.
+	reordered := baseGatewayXdsResources()
+	reordered.Clusters, reordered.ClustersHash = sliceToResourcesHash([]*envoyclusterv3.Cluster{
+		{Name: "dup-cluster", ConnectTimeout: durationSeconds(1)},
+		{Name: "extra-cluster"},
+		{Name: "dup-cluster", ConnectTimeout: durationSeconds(1)},
+	})
+	if !duplicated.Equals(reordered) {
+		t.Error("Equals returned false after only reordering the CDS payload")
+	}
 }
 
 func TestGatewayXdsResourcesEqualsObservesDirectResponseBodyChange(t *testing.T) {

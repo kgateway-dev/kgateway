@@ -25,7 +25,7 @@ import (
 )
 
 type directResponse struct {
-	// +noKrtEquals
+	// +noKrtEquals creationTimestamp is immutable, so it never differs between two versions of the same policy
 	ct   time.Time
 	spec kgateway.DirectResponseSpec
 }
