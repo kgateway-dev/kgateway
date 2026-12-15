@@ -507,6 +507,9 @@ jobs:
     # Mandatory gate on the release path: conformance must pass against the staged
     # artifacts before publish. Every workflow_dispatch sets needs_release=true.
     if: ${{ needs.setup.outputs.needs_release == 'true' }}
+    permissions:
+      contents: read
+      actions: read
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-22.04-arm' || 'ubuntu-22.04' }}
     strategy:
       fail-fast: false
@@ -553,6 +556,9 @@ jobs:
     # Advisory: runs for every release against staged artifacts, but does NOT gate publish.
     needs: [setup, helm, stage]
     if: ${{ needs.setup.outputs.needs_release == 'true' }}
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -859,6 +865,10 @@ jobs:
     # Uses the vanity alias for the official repo, or the fork's own ghcr.io/<owner> for forks.
     needs: [setup, publish]
     if: ${{ needs.setup.outputs.needs_release == 'true' }}
+    permissions:
+      contents: read
+      actions: read
+      packages: read
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
