@@ -740,7 +740,7 @@ func GatewaysForEnvoyTransformationFunc(config *GatewayIndexConfig) func(kctx kr
 		for _, ls := range listenerSets {
 			// A copy, since Err is set per Gateway.
 			lsIR := *ls.ListenerSet
-			lsGVK := lsIR.Obj.GetObjectKind().GroupVersionKind()
+			lsGVK := wellknown.ListenerParentGVK(lsIR.Obj)
 
 			// A denied ListenerSet is kept so its status can be set to rejected during validation.
 			if denial := attachment.Denial(kctx, lsIR.Namespace); denial != nil {
@@ -787,10 +787,7 @@ func envoyOwnsParent(kctx krt.HandlerContext, config *GatewayIndexConfig, ls *gw
 // listenerSetIR builds a ListenerSet's listeners with the policies attached to them. Whether the
 // parent Gateway admits the ListenerSet is left to the Gateway transformation, which sets Err.
 func listenerSetIR(kctx krt.HandlerContext, policyIndex *PolicyIndex, ls *gwv1.ListenerSet) *ir.ListenerSet {
-	if ls.GroupVersionKind().Empty() {
-		ls.SetGroupVersionKind(wellknown.ListenerSetGVK)
-	}
-	lsGVK := ls.GroupVersionKind()
+	lsGVK := wellknown.ListenerParentGVK(ls)
 
 	lsIR := &ir.ListenerSet{
 		ObjectSource: ir.ObjectSource{

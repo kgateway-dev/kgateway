@@ -3,6 +3,7 @@ package wellknown
 import (
 	apiextv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 	gwv1a2 "sigs.k8s.io/gateway-api/apis/v1alpha2"
@@ -207,6 +208,22 @@ var (
 		Resource: "xlistenersets",
 	}
 )
+
+// ListenerParentGVK preserves explicit kinds, including legacy XListenerSets.
+// Typed informers may omit TypeMeta on Gateways and promoted ListenerSets.
+func ListenerParentGVK(parent runtime.Object) schema.GroupVersionKind {
+	gvk := parent.GetObjectKind().GroupVersionKind()
+	if !gvk.Empty() {
+		return gvk
+	}
+	switch parent.(type) {
+	case *gwv1.Gateway:
+		return GatewayGVK
+	case *gwv1.ListenerSet:
+		return ListenerSetGVK
+	}
+	return gvk
+}
 
 func IsListenerSetGVK(gvk schema.GroupVersionKind) bool {
 	return gvk == ListenerSetGVK || gvk == XListenerSetGVK
