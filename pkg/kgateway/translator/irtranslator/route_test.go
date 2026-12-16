@@ -392,6 +392,37 @@ func TestComputeRouteConfigurationStrictBatchesFullRouteValidation(t *testing.T)
 	assert.Equal(t, []int{2}, routeCounts)
 }
 
+func TestComputeRouteConfigurationMisdirectedRequestVirtualHost(t *testing.T) {
+	v := &routeMockValidator{validateFunc: func(context.Context, *envoybootstrapv3.Bootstrap) error {
+		return nil
+	}}
+	h := testHTTPRouteTranslator(v, apisettings.ValidationStrict)
+
+	cfg := h.ComputeRouteConfiguration(context.Background(), []*ir.VirtualHost{
+		{
+			Name:     "https~example_com",
+			Hostname: "example.com",
+			Rules:    []ir.HttpRouteRuleMatchIR{testRouteIR(0, "/", "cluster-one")},
+		},
+		{
+			Name:               "https~admin_example_com",
+			Hostname:           "admin.example.com",
+			MisdirectedRequest: true,
+		},
+	})
+
+	require.Len(t, cfg.GetVirtualHosts(), 2, "expected both virtual hosts")
+	misdirected := cfg.GetVirtualHosts()[1]
+	assert.Equal(t, []string{"admin.example.com"}, misdirected.GetDomains(), "the misdirected virtual host should keep its hostname")
+	require.Len(t, misdirected.GetRoutes(), 1, "the misdirected virtual host should have a single route")
+	route := misdirected.GetRoutes()[0]
+	assert.Equal(t, "https~admin_example_com-misdirected-request", route.GetName())
+	assert.Equal(t, "/", route.GetMatch().GetPrefix(), "the misdirected route should match every path")
+	assert.Equal(t, uint32(421), route.GetDirectResponse().GetStatus(), "the misdirected route should answer 421")
+	require.Len(t, cfg.GetVirtualHosts()[0].GetRoutes(), 1, "the other virtual host should keep its route")
+	assert.NotNil(t, cfg.GetVirtualHosts()[0].GetRoutes()[0].GetRoute(), "the other virtual host should still route to its backend")
+}
+
 func TestComputeRouteConfigurationStrictIsolatesInvalidRouteAfterBatchFailure(t *testing.T) {
 	calls := 0
 	var routeCounts []int

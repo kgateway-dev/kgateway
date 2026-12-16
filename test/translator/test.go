@@ -277,9 +277,17 @@ type ExtraPluginsFn func(ctx context.Context, commoncol *collections.CommonColle
 // before translation.
 type ExtraStatusSyncerOptionsFn func(ctx context.Context, commoncol *collections.CommonCollections) []proxy_syncer.StatusSyncerOption
 
+// ExtraCommonCollectionsOptionsFn returns the options an extension passes to the common
+// collections, given the settings the test case runs with. Runs before the fake client starts,
+// so informer-backed collections it builds from the client are synced before translation.
+type ExtraCommonCollectionsOptionsFn func(ctx context.Context, client apiclient.Client, settings apisettings.Settings) []collections.Option
+
 type ExtraConfig struct {
 	NewClientFn func(*testing.T, ...client.Object) apiclient.Client
 	PluginsFn   ExtraPluginsFn
+	// CommonCollectionsOptionsFn lets the harness build the same IR as the controller when
+	// an extension changes it.
+	CommonCollectionsOptionsFn ExtraCommonCollectionsOptionsFn
 	// StatusSyncerOptionsFn supplies the extension's status pipeline options. The harness
 	// honors the policy target resolvers among them (proxy_syncer.WithPolicyTargetResolver),
 	// so policies targeting a missing object of an extension kind report TargetNotFound as
@@ -900,12 +908,17 @@ func (tc TestCase) Run(
 		opt(settings)
 	}
 
+	var commonColOpts []collections.Option
+	if extraConfig.CommonCollectionsOptionsFn != nil {
+		commonColOpts = extraConfig.CommonCollectionsOptionsFn(ctx, fakeClient, *settings)
+	}
 	commoncol, err := collections.NewCommonCollections(
 		ctx,
 		krtOpts,
 		fakeClient,
 		wellknown.DefaultGatewayControllerName,
 		*settings,
+		commonColOpts...,
 	)
 	if err != nil {
 		return nil, err

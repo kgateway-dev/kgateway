@@ -78,16 +78,16 @@ data:
           {{- /* as only one of the lists is not empty, so concat them to save on a helm template block */ -}}
           {{- range $statsMatcherLists }}
               {{- if .exact }}
-            - exact: {{ .exact }}
+            - exact: {{ .exact | quote }}
               {{- else if .prefix }}
-            - prefix: {{ .prefix }}
+            - prefix: {{ .prefix | quote }}
               {{- else if .contains }}
-            - contains: {{ .contains }}
+            - contains: {{ .contains | quote }}
               {{- else if .suffix }}
-            - suffix: {{ .suffix }}
+            - suffix: {{ .suffix | quote }}
               {{- else if .safeRegex }}
             - safe_regex:
-                regex: {{ .safeRegex }}
+                regex: {{ .safeRegex | quote }}
               {{- end }}
               {{- if .ignoreCase }}
               ignore_case: {{ .ignoreCase }}
@@ -181,7 +181,7 @@ data:
                                 string_match:
                                   exact: GET
                           route:
-                            prefix_rewrite: {{ $statsConfig.routePrefixRewrite }}
+                            prefix_rewrite: {{ $statsConfig.routePrefixRewrite | quote }}
                             cluster: admin_port_cluster
                       {{- if $statsConfig.enableStatsRoute}}
                         - match:
@@ -191,7 +191,7 @@ data:
                                 string_match:
                                   exact: GET
                           route:
-                            prefix_rewrite: {{ $statsConfig.statsPrefixRewrite }}
+                            prefix_rewrite: {{ $statsConfig.statsPrefixRewrite | quote }}
                             cluster: admin_port_cluster
                       {{- end }}
                 http_filters:
