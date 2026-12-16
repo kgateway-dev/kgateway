@@ -115,6 +115,7 @@ spec:
     statusOnError: 400
     clearRouteCache: true
     statPrefix: my_prefix
+    percentEnabled: 50
     withRequestBody:
       maxRequestBytes: 420000
       allowPartialMessage: true

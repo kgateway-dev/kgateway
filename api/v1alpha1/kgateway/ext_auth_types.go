@@ -149,4 +149,15 @@ type ExtAuthProvider struct {
 	// +optional
 	// +kubebuilder:validation:MinLength=1
 	StatPrefix *string `json:"statPrefix,omitempty"`
+
+	// PercentEnabled specifies the percentage of requests, on routes that use this provider,
+	// for which the ext auth filter calls the auth service. Requests outside this percentage
+	// skip the filter entirely and are allowed through without authorization, so values below
+	// 100 are meant for gradual rollouts, not for protecting routes.
+	// Defaults to 100 (the filter runs on every request) if not set.
+	// See [envoy docs](https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/filters/http/ext_authz/v3/ext_authz.proto#envoy-v3-api-field-extensions-filters-http-ext-authz-v3-extauthz-filter-enabled) for more info.
+	// +optional
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=100
+	PercentEnabled *int32 `json:"percentEnabled,omitempty"`
 }

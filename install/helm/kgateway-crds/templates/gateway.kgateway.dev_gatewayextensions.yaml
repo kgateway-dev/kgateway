@@ -450,6 +450,18 @@ spec:
                     required:
                     - backendRef
                     type: object
+                  percentEnabled:
+                    description: |-
+                      PercentEnabled specifies the percentage of requests, on routes that use this provider,
+                      for which the ext auth filter calls the auth service. Requests outside this percentage
+                      skip the filter entirely and are allowed through without authorization, so values below
+                      100 are meant for gradual rollouts, not for protecting routes.
+                      Defaults to 100 (the filter runs on every request) if not set.
+                      See [envoy docs](https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/filters/http/ext_authz/v3/ext_authz.proto#envoy-v3-api-field-extensions-filters-http-ext-authz-v3-extauthz-filter-enabled) for more info.
+                    format: int32
+                    maximum: 100
+                    minimum: 0
+                    type: integer
                   statPrefix:
                     description: |-
                       StatPrefix is an optional prefix to include when emitting stats from the extauthz filter,

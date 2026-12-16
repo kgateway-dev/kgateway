@@ -206,3 +206,55 @@ func TestResolveExtHttpServiceSortsHeadersToAdd(t *testing.T) {
 	}
 	assert.Equal(t, []string{"x-a=1", "x-b=2", "x-c=3", "x-d=4", "x-e=5"}, keys)
 }
+
+func TestBuildExtAuthFilterEnabled(t *testing.T) {
+	tests := []struct {
+		name           string
+		percentEnabled *int32
+		wantUnset      bool
+		wantNumerator  uint32
+	}{
+		{
+			name:      "unset leaves FilterEnabled nil so the filter runs on every request",
+			wantUnset: true,
+		},
+		{
+			name:           "zero disables the filter for every request",
+			percentEnabled: new(int32(0)),
+			wantNumerator:  0,
+		},
+		{
+			name:           "partial rollout",
+			percentEnabled: new(int32(25)),
+			wantNumerator:  25,
+		},
+		{
+			name:           "explicit 100",
+			percentEnabled: new(int32(100)),
+			wantNumerator:  100,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := buildExtAuthFilterEnabled("default/my-extauth", tt.percentEnabled)
+			if tt.wantUnset {
+				assert.Nil(t, got, "nil PercentEnabled must leave FilterEnabled unset")
+				return
+			}
+			require.NotNil(t, got)
+			assert.Equal(t, "ext_authz.default.my-extauth.filter_enabled", got.RuntimeKey)
+			assert.Equal(t, tt.wantNumerator, got.DefaultValue.Numerator)
+			assert.Equal(t, typev3.FractionalPercent_HUNDRED, got.DefaultValue.Denominator)
+		})
+	}
+}
+
+func TestBuildExtAuthFilterEnabledRuntimeKeyIsScopedByProvider(t *testing.T) {
+	a := buildExtAuthFilterEnabled("ns-a/extauth", new(int32(10)))
+	b := buildExtAuthFilterEnabled("ns-b/extauth", new(int32(10)))
+	require.NotNil(t, a)
+	require.NotNil(t, b)
+	assert.NotEqual(t, a.RuntimeKey, b.RuntimeKey,
+		"providers with the same name in different namespaces must get distinct runtime keys")
+}

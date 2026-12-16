@@ -208,6 +208,7 @@ func gatewayExtensionBuilder(
 			if len(gExt.ExtAuth.HeadersToForward) > 0 {
 				p.ExtAuth.AllowedHeaders = buildStringListMatcher(gExt.ExtAuth.HeadersToForward)
 			}
+			p.ExtAuth.FilterEnabled = buildExtAuthFilterEnabled(p.Name, gExt.ExtAuth.PercentEnabled)
 
 		case gExt.ExtProc != nil:
 			envoyGrpcService, err := ResolveExtGrpcService(krtctx, commoncol.BackendIndex, gExt.ObjectSource, &gExt.ExtProc.GrpcService)
@@ -445,6 +446,21 @@ func buildStringListMatcher(headers []string) *envoymatcherv3.ListStringMatcher 
 
 	return &envoymatcherv3.ListStringMatcher{
 		Patterns: patterns,
+	}
+}
+
+// buildExtAuthFilterEnabled returns nil when percentEnabled is unset so Envoy keeps running the
+// filter on every request. providerName is the unique (namespace/name) resource name of the
+// owning GatewayExtension; it scopes the runtime key so ext auth providers on the same proxy can
+// be overridden independently.
+func buildExtAuthFilterEnabled(providerName string, percentEnabled *int32) *envoycorev3.RuntimeFractionalPercent {
+	percent := toFractionalPercent(percentEnabled)
+	if percent == nil {
+		return nil
+	}
+	return &envoycorev3.RuntimeFractionalPercent{
+		RuntimeKey:   fmt.Sprintf("ext_authz.%s.filter_enabled", strings.ReplaceAll(providerName, "/", ".")),
+		DefaultValue: percent,
 	}
 }
 
