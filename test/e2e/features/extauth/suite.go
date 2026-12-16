@@ -51,6 +51,9 @@ func NewTestingSuite(ctx context.Context, testInst *e2e.TestInstallation) suite.
 		"TestGatewayExtensionStatus": {
 			Manifests: []string{invalidExtensionManifest},
 		},
+		"TestDisableRequestBodyBuffering": {
+			Manifests: []string{bufferingOptOutManifest},
+		},
 	}
 	return &testingSuite{
 		BaseTestingSuite: base.NewBaseTestingSuite(ctx, testInst, setup, testCases),
@@ -282,4 +285,31 @@ func (s *testingSuite) TestGatewayExtensionStatus() {
 	assertions := s.TestInstallation.AssertionsT(s.T())
 	assertions.EventuallyGatewayExtensionCondition(s.Ctx, "basic-extauth", "kgateway-base", "Accepted", metav1.ConditionTrue)
 	assertions.EventuallyGatewayExtensionCondition(s.Ctx, "missing-backend-extauth", "kgateway-base", "Accepted", metav1.ConditionFalse)
+}
+
+// TestDisableRequestBodyBuffering checks that a route can opt out of provider-level
+// buffering without disabling authorization or changing buffering on sibling routes.
+func (s *testingSuite) TestDisableRequestBodyBuffering() {
+	s.sendBufferedRequests([]bufferedRequest{
+		{
+			name:           "provider buffering rejects an oversized body",
+			hostname:       "provider-buffered.com",
+			headers:        map[string]string{"x-ext-authz": "allow"},
+			bodySize:       1500,
+			expectedStatus: http.StatusRequestEntityTooLarge,
+		},
+		{
+			name:           "opted-out route accepts an oversized body",
+			hostname:       "buffering-opt-out.com",
+			headers:        map[string]string{"x-ext-authz": "allow"},
+			bodySize:       1500,
+			expectedStatus: http.StatusOK,
+		},
+		{
+			name:           "opted-out route still enforces authorization",
+			hostname:       "buffering-opt-out.com",
+			bodySize:       1500,
+			expectedStatus: http.StatusForbidden,
+		},
+	})
 }

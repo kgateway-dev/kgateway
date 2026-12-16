@@ -23,6 +23,7 @@ var (
 	bufferedRouteDefaultStageManifest = getTestFile("buffered-route-default-stage.yaml")
 	// an extension whose backend does not exist
 	invalidExtensionManifest = getTestFile("invalid-extension.yaml")
+	bufferingOptOutManifest  = getTestFile("buffering-opt-out.yaml")
 )
 
 func getTestFile(filename string) string {

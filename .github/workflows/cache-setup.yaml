@@ -25,6 +25,12 @@ on:
 env:
   CGO_ENABLED: '0'
 
+# Declared so this workflow does not depend on the repository's default
+# GITHUB_TOKEN permissions. actions: read is for prep-go-runner's cancel step.
+permissions:
+  contents: read
+  actions: read
+
 jobs:
   setup-go-caches:
     name: Setup Go Caches

@@ -151,21 +151,23 @@ if anything was miscategorized.
 The Release workflow runs `make release-notes` automatically and the publish job wraps the output with
 the welcome header and installation/quickstart footer (from `hack/release-notes/`) before creating the
 GitHub release, so no manual step is required when cutting a release. Under the hood it invokes
-[`hack/generate-release-notes.sh`](../../hack/generate-release-notes.sh), which:
+[`hack/utils/releasenotes`](../../hack/utils/releasenotes), which:
 
 - Finds all PR numbers from commit messages between the previous tag and the new release
 - Fetches PR details via the GitHub API
 - Extracts content from `release-note` code blocks in PR descriptions
-- Categorizes entries by `kind/` labels (breaking_change, feature, fix, deprecation, documentation, cleanup, install, bump)
+- Categorizes entries by the `/kind` lines in the PR description, falling back to `kind/` labels when the description names none
+  (breaking_change, feature, fix, deprecation, documentation, cleanup, install, bump). Notes from PRs whose only kinds are
+  design, flake or test are left out, and a note with no kind at all goes under "Other Changes".
 
 To preview release notes locally — for example to sanity-check what an upcoming release will include —
-you can invoke the script directly:
+you can run it directly:
 
 ```bash
-GITHUB_TOKEN=<your_token> ./hack/generate-release-notes.sh -p v2.0.3 -c v2.1.0
+GITHUB_TOKEN=<your_token> go run ./hack/utils/releasenotes generate -p v2.0.3 -c v2.1.0
 ```
 
-This writes `_output/RELEASE_NOTES.md`. Run `./hack/generate-release-notes.sh --help` for all options.
+This writes `_output/RELEASE_NOTES.md`. Run `go run ./hack/utils/releasenotes generate -h` for all options.
 
 ## Verification
 
@@ -218,10 +220,3 @@ git push $FORK
 
 Submit a pull request to merge the changes from your fork to the kgateway.dev upstream.
 
-## Update Downstreams
-
-The following projects consume Kgateway and should be updated or an issue created to reference
-the new release (not required for a patch release):
-
-- Create an issue and submit a pull request to [llm-d-infra](https://github.com/llm-d-incubation/llm-d-infra) to bump the Kgateway version.
-  See [PR 146](https://github.com/llm-d-incubation/llm-d-infra/pull/146) as an example. **Note** The [quickstart](https://github.com/llm-d-incubation/llm-d-infra/tree/main/quickstart) guide should be tested with the new Kgateway version before submitting the PR.
