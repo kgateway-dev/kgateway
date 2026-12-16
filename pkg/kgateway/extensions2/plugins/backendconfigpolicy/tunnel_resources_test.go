@@ -1,6 +1,7 @@
 package backendconfigpolicy
 
 import (
+	"strings"
 	"testing"
 
 	envoyclusterv3 "github.com/envoyproxy/go-control-plane/envoy/config/cluster/v3"
@@ -42,6 +43,13 @@ func TestTunnelHookAttributesErrorsToItsPolicy(t *testing.T) {
 		Namespace: tunnelPolicySource.Namespace,
 		Name:      tunnelPolicySource.Name,
 	}, resources.Policy, "the error must be attributed to the tunnel's policy")
+}
+
+// TestTunnelSocket checks that Backend names chosen to collide under FNV-64a get
+// their own sockets, and that a path fits Envoy's 108-byte limit.
+func TestTunnelSocket(t *testing.T) {
+	assert.NotEqual(t, tunnelSocket("backend_tenant-b_api_0"), tunnelSocket("backend_tenant-a_agmdwqhnleb9bx_0"), "two clusters must not share a socket")
+	assert.LessOrEqual(t, len(tunnelSocket(strings.Repeat("a", 512))), 108, "the path must fit a Unix socket address")
 }
 
 // TestTunnelSecretNames checks that a credential rotation keeps a header's
