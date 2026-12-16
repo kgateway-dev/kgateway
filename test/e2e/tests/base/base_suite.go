@@ -108,6 +108,12 @@ var (
 		GwApiChannelStandard:     &GwApiV1_6_0,
 	}
 
+	// For tests whose manifests use the v1 TCPRoute API, which is only served from 1.6.0.
+	GwApiRequireTcpRoutesV1 = map[GwApiChannel]*GwApiVersion{
+		GwApiChannelExperimental: &GwApiV1_6_0,
+		GwApiChannelStandard:     &GwApiV1_6_0,
+	}
+
 	GwApiRequireSessionPersistence = map[GwApiChannel]*GwApiVersion{
 		GwApiChannelExperimental: &GwApiV1_1_0,
 	}
