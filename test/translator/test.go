@@ -72,6 +72,8 @@ type translationResult struct {
 	Endpoints     []*envoyendpointv3.ClusterLoadAssignment
 	Secrets       []*envoytlsv3.Secret
 	Statuses      *Statuses
+	// RouteTable is set only for test cases that turn the route table on.
+	RouteTable *ir.GatewayRouteTable
 }
 
 func (tr *translationResult) MarshalJSON() ([]byte, error) {
@@ -134,6 +136,11 @@ func (tr *translationResult) MarshalJSON() ([]byte, error) {
 	// Add statuses if they exist
 	if tr.Statuses != nil {
 		result["Statuses"] = tr.Statuses
+	}
+
+	// Add the route table if it was recorded
+	if tr.RouteTable != nil {
+		result["RouteTable"] = tr.RouteTable
 	}
 
 	// Marshal the result map to JSON
@@ -250,6 +257,14 @@ func (tr *translationResult) UnmarshalJSON(data []byte) error {
 		}
 	}
 
+	// Unmarshal the route table if it exists
+	if routeTableData, ok := result["RouteTable"]; ok {
+		tr.RouteTable = &ir.GatewayRouteTable{}
+		if err := json.Unmarshal(routeTableData, tr.RouteTable); err != nil {
+			return err
+		}
+	}
+
 	return nil
 }
 
@@ -352,6 +367,7 @@ func TestTranslationWithExtraPlugins(
 		Endpoints:     result.Endpoints,
 		Secrets:       result.Proxy.Secrets,
 		Statuses:      buildStatusesFromReports(result.ReportsMap, result.Gateways, result.ListenerSets),
+		RouteTable:    result.Proxy.RouteTable,
 	}
 	outputYaml, err := testutils.MarshalAnyYaml(output)
 	r.NoErrorf(err, "error marshaling output to YAML; actual result: %s", outputYaml)
@@ -422,6 +438,7 @@ func compareProxy(expected *translationResult, actualProxy *irtranslator.Transla
 		Listeners:     expected.Listeners,
 		ExtraClusters: expected.ExtraClusters,
 		Secrets:       expected.Secrets,
+		RouteTable:    expected.RouteTable,
 	}
 
 	// Sort credentials by client name to ensure deterministic comparison
@@ -429,7 +446,7 @@ func compareProxy(expected *translationResult, actualProxy *irtranslator.Transla
 		return x.Client < y.Client
 	}
 
-	return cmp.Diff(sortProxy(expectedProxy), sortProxy(actualProxy), protocmp.Transform(), protocmp.SortRepeated(credentialSortFn), cmpopts.EquateNaNs())
+	return cmp.Diff(sortProxy(expectedProxy), sortProxy(actualProxy), protocmp.Transform(), protocmp.SortRepeated(credentialSortFn), cmpopts.EquateNaNs(), cmpopts.EquateEmpty())
 }
 
 func sortProxy(proxy *irtranslator.TranslationResult) *irtranslator.TranslationResult {

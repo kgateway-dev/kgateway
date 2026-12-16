@@ -9,6 +9,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/tools/cache"
 
+	apisettings "github.com/kgateway-dev/kgateway/v2/api/settings"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/endpoints"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/query"
 	gwtranslator "github.com/kgateway-dev/kgateway/v2/pkg/kgateway/translator/gateway"
@@ -38,6 +39,10 @@ type CombinedTranslator struct {
 	backendTranslator *irtranslator.BackendTranslator
 	endpointPlugins   []irtranslator.EndpointPlugin
 
+	// recordAllRoutes records every HTTPRoute in the route table, whatever the
+	// RouteTableMode setting says.
+	recordAllRoutes bool
+
 	logger *slog.Logger
 }
 
@@ -66,8 +71,19 @@ func NewCombinedTranslator(
 	}
 }
 
+// RecordAllRoutes makes TranslateGateway return a route table that covers every
+// HTTPRoute. It must be called before Init.
+func (s *CombinedTranslator) RecordAllRoutes() {
+	s.recordAllRoutes = true
+}
+
 func (s *CombinedTranslator) Init(ctx context.Context) {
 	queries := query.NewData(s.commonCols)
+
+	routeTableMode := s.commonCols.Settings.RouteTableMode
+	if s.recordAllRoutes {
+		routeTableMode = apisettings.RouteTableAll
+	}
 
 	listenerTranslatorConfig := gwtranslator.TranslatorConfig{
 		ListenerTranslatorConfig: listener.ListenerTranslatorConfig{
@@ -82,6 +98,7 @@ func (s *CombinedTranslator) Init(ctx context.Context) {
 		ValidationLevel:           s.commonCols.Settings.ValidationMode,
 		Validator:                 s.validator,
 		EnableRouteSourceMetadata: s.commonCols.Settings.EnableRouteSourceMetadata,
+		RouteTableMode:            routeTableMode,
 	}
 	s.backendTranslator = &irtranslator.BackendTranslator{
 		ContributedBackends: make(map[schema.GroupKind]ir.BackendInit),

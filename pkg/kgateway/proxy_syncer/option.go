@@ -1,14 +1,32 @@
 package proxy_syncer
 
 import (
+	"istio.io/istio/pkg/kube/krt"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
+	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/statussync"
 )
 
 type statusSyncerConfig struct {
 	statusRegistrations   []StatusRegistration
 	policyTargetResolvers policyTargetResolvers
+	routeTableConsumers   []RouteTableConsumer
+}
+
+// RouteTableConsumer receives the collection of per-Gateway route tables during
+// controller setup. It runs on every replica; a consumer that writes to the cluster
+// gates its own writes on leadership.
+type RouteTableConsumer func(tables krt.Collection[ir.GatewayRouteTable])
+
+// WithRouteTableConsumer hands the per-Gateway route tables to consumer. Registering a
+// consumer records every HTTPRoute, whatever the RouteTableMode setting says.
+func WithRouteTableConsumer(consumer RouteTableConsumer) StatusSyncerOption {
+	return func(cfg *statusSyncerConfig) {
+		if consumer != nil {
+			cfg.routeTableConsumers = append(cfg.routeTableConsumers, consumer)
+		}
+	}
 }
 
 // StatusSyncerOption configures the status pipeline. The same options are passed to both

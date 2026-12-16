@@ -166,6 +166,10 @@ spec:
             - name: KGW_ENABLE_ROUTE_SOURCE_METADATA
               value: "true"
             {{- end }}
+            {{- if .Values.routeTableMode }}
+            - name: KGW_ROUTE_TABLE_MODE
+              value: {{ .Values.routeTableMode | quote }}
+            {{- end }}
             - name: KGW_ENABLE_AWS_EC2_DISCOVERY
               value: {{ .Values.controller.enableAwsEc2Discovery | quote }}
             - name: KGW_AWS_EC2_REFRESH_INTERVAL

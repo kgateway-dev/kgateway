@@ -151,17 +151,31 @@ func FilterDelegatedRuleMatches(
 	ruleMatches []gwv1.HTTPRouteMatch,
 	inheritMatcher bool,
 ) []gwv1.HTTPRouteMatch {
+	validMatches, _ := FilterDelegatedRuleMatchesWithIndexes(parentMatch, ruleMatches, inheritMatcher)
+	return validMatches
+}
+
+// FilterDelegatedRuleMatchesWithIndexes does what FilterDelegatedRuleMatches does and
+// also returns, for each surviving match, its position in ruleMatches. An inherited
+// parent match of a rule with no matches is at position 0.
+func FilterDelegatedRuleMatchesWithIndexes(
+	parentMatch gwv1.HTTPRouteMatch,
+	ruleMatches []gwv1.HTTPRouteMatch,
+	inheritMatcher bool,
+) ([]gwv1.HTTPRouteMatch, []int) {
 	// We use validMatches to store the matches in the child rule that are valid
 	// with respect to the parent matcher.
 	var validMatches []gwv1.HTTPRouteMatch
+	var indexes []int
 
 	// If the child route opts to inherit the parent's matcher and it does not specify its own matcher,
 	// simply inherit the parent's matcher.
 	if inheritMatcher && len(ruleMatches) == 0 {
 		validMatches = append(validMatches, parentMatch)
+		indexes = append(indexes, 0)
 	}
 
-	for _, match := range ruleMatches {
+	for i, match := range ruleMatches {
 		match := *match.DeepCopy()
 		if inheritMatcher {
 			// When inheriting the parent's matcher, all matches are valid.
@@ -169,14 +183,16 @@ func FilterDelegatedRuleMatches(
 			// the parent's matcher with the child's.
 			MergeParentChildRouteMatch(&parentMatch, &match)
 			validMatches = append(validMatches, match)
+			indexes = append(indexes, i)
 		} else if ok := IsDelegatedRouteMatch(parentMatch, match); ok {
 			// Non-inherited matcher delegation requires matching child matcher to parent matcher
 			// to delegate from the parent route to the child.
 			validMatches = append(validMatches, match)
+			indexes = append(indexes, i)
 		}
 	}
 
-	return validMatches
+	return validMatches, indexes
 }
 
 // MergeParentChildRouteMatch is called only when inherit-parent-matcher is set.

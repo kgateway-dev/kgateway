@@ -339,3 +339,13 @@ validation:
 # Default is false (disabled).
 # Note: This feature is experimental and subject to breaking changes in future releases.
 enableRouteSourceMetadata: false
+
+# -- Select which HTTPRoutes the controller records in its in-memory route table.
+# The route table shows, for each route rule, the listeners and hostnames it is served on,
+# its delegation chain, its action and the policies applied to it. It is included in the
+# admin server's /snapshots/krt output.
+# Allowed values are "OFF", "ANNOTATED" (only routes with the annotation
+# kgateway.dev/route-table: "true", and the routes they delegate to) and "ALL".
+# When unset, the controller default (OFF) applies.
+# Note: This feature is experimental and subject to breaking changes in future releases.
+routeTableMode: ""

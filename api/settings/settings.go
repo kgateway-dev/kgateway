@@ -135,6 +135,31 @@ func (r *ReferenceGrantMode) Decode(value string) error {
 	}
 }
 
+// RouteTableMode selects which HTTPRoutes the controller records a route table for.
+type RouteTableMode string
+
+const (
+	// RouteTableOff records nothing.
+	RouteTableOff RouteTableMode = "OFF"
+	// RouteTableAnnotated records an HTTPRoute when it, or a route that delegates to
+	// it, has the kgateway.dev/route-table annotation set to "true".
+	RouteTableAnnotated RouteTableMode = "ANNOTATED"
+	// RouteTableAll records every HTTPRoute.
+	RouteTableAll RouteTableMode = "ALL"
+)
+
+// Decode implements envconfig.Decoder.
+func (m *RouteTableMode) Decode(value string) error {
+	mode := RouteTableMode(strings.ToUpper(value))
+	switch mode {
+	case RouteTableOff, RouteTableAnnotated, RouteTableAll:
+		*m = mode
+		return nil
+	default:
+		return fmt.Errorf("invalid route table mode: %q", value)
+	}
+}
+
 // DnsLookupFamily controls the DNS lookup family for all static clusters created via Backend resources.
 type DnsLookupFamily string
 
@@ -410,6 +435,15 @@ type Settings struct {
 	//
 	// Note: This feature is experimental and subject to breaking changes in future releases.
 	EnableRouteSourceMetadata bool `split_words:"true" default:"false"`
+
+	// RouteTableMode selects which HTTPRoutes get a route table entry. The route table
+	// is kept in memory and shows, for each route rule, the listeners and hostnames it
+	// is served on, its delegation chain, its action and the policies applied to it.
+	// It is included in the admin server's /snapshots/krt output.
+	// Allowed values are OFF, ANNOTATED and ALL. Default is OFF.
+	//
+	// Note: This feature is experimental and subject to breaking changes in future releases.
+	RouteTableMode RouteTableMode `split_words:"true" default:"OFF"`
 
 	// GatewayClassParametersRefs configures the GatewayParameters references to set on the default GatewayClasses.
 	// Format: JSON map where keys are GatewayClass names and values are objects with "name" (required),

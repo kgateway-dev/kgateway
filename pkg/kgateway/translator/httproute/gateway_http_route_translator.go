@@ -111,6 +111,15 @@ func translateGatewayHTTPRouteRule(
 		// HTTPRoute name.namespace.
 		uniqueRouteName := gwroute.UniqueRouteName(ruleIdx, idx, rule.Name)
 
+		// A rule copied for a delegating parent records where it came from in the spec.
+		specRuleIdx, specMatchIdx := ruleIdx, idx
+		if rule.SpecIndexes != nil {
+			specRuleIdx = rule.SpecIndexes.Rule
+			if idx < len(rule.SpecIndexes.Matches) {
+				specMatchIdx = rule.SpecIndexes.Matches[idx]
+			}
+		}
+
 		outputRoute := ir.HttpRouteRuleMatchIR{
 			ExtensionRefs:        rule.ExtensionRefs,
 			AttachedPolicies:     rule.AttachedPolicies,
@@ -122,6 +131,8 @@ func translateGatewayHTTPRouteRule(
 			RuleName:             rule.Name,
 			Backends:             nil,
 			MatchIndex:           idx,
+			SpecRuleIndex:        specRuleIdx,
+			SpecMatchIndex:       specMatchIdx,
 			Match:                match,
 			DelegatingParent:     delegatingParent,
 			PrecedenceWeight:     parent.PrecedenceWeight,

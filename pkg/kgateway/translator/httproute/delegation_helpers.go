@@ -60,12 +60,13 @@ func filterDelegatedChildren(
 		// returned by this function.
 		var validRules []ir.HttpRouteRuleIR
 		for i, rule := range child.Rules {
-			validMatches := delegationutils.FilterDelegatedRuleMatches(parentMatch, rule.Matches, inheritMatcher)
+			validMatches, matchIndexes := delegationutils.FilterDelegatedRuleMatchesWithIndexes(parentMatch, rule.Matches, inheritMatcher)
 
 			// if there were any valid matches, store this rule as a valid rule
 			if len(validMatches) > 0 {
 				validRule := child.Rules[i]
 				validRule.Matches = validMatches
+				validRule.SpecIndexes = &ir.RuleSpecIndexes{Rule: i, Matches: matchIndexes}
 				validRules = append(validRules, validRule)
 			}
 		}

@@ -45,6 +45,10 @@ type httpRouteConfigurationTranslator struct {
 	validator                 validator.Validator
 	enableRouteSourceMetadata bool
 
+	// recorder records this route configuration for the Gateway's route table. It is
+	// nil when the route table is off.
+	recorder *routeConfigRecorder
+
 	// backendObjectPolicyAppliers caches the plugin passes implementing ir.BackendObjectPolicyApplier,
 	// computed on first use. See runBackendObjectPolicies.
 	backendObjectPolicyAppliers []backendObjectPolicyApplier
@@ -101,6 +105,7 @@ func (h *httpRouteConfigurationTranslator) ComputeRouteConfiguration(
 			continue
 		}
 		policies, mergeOrigins := mergePolicies(pass, pols)
+		h.recorder.addPolicies(pols, mergeOrigins)
 		reportPolicyAcceptanceStatus(h.reporter, h.listener.PolicyAncestorRef, pols...)
 		reportRouteConfigPolicyErrors(h.reporter, h.gw, h.listener, h.fc, pols...)
 		for _, pol := range policies {
@@ -127,14 +132,17 @@ func (h *httpRouteConfigurationTranslator) ComputeRouteConfiguration(
 		h.logger.Error("error applying route config plugins", "error", joined)
 		incRouteReplacementMetric(h.gw, joined)
 		cfg.VirtualHosts = []*envoyroutev3.VirtualHost{setFallBackConfig("default", "*")}
+		h.recorder.replace(joined.Error())
 		// Validate the fallback that will be returned, including retained shared
 		// settings, without isolating or reporting routes that were discarded.
 		h.validateRouteConfiguration(ctx, cfg, validationCtx)
+		h.recorder.finish(cfg)
 		return cfg
 	}
 	cfg.TypedPerFilterConfig = typedPerFilterConfigRoute.ToAnyMap()
 
 	h.validateRouteConfiguration(ctx, cfg, validationCtx)
+	h.recorder.finish(cfg)
 
 	return cfg
 }
@@ -168,6 +176,7 @@ func (h *httpRouteConfigurationTranslator) computeVirtualHost(
 	virtualHost *ir.VirtualHost,
 ) computedVirtualHost {
 	sanitizedName := utils.SanitizeForEnvoy(ctx, virtualHost.Name, "virtual host")
+	h.recorder.beginVhost(virtualHost)
 
 	var envoyRoutes []*envoyroutev3.Route
 	var computedRoutes []computedHTTPRoute
@@ -178,7 +187,9 @@ func (h *httpRouteConfigurationTranslator) computeVirtualHost(
 			routeReport = h.reporter.Route(route.Parent.SourceObject).ParentRef(&route.ParentRef)
 		}
 		generatedName := fmt.Sprintf("%s-route-%d", virtualHost.Name, i)
+		h.recorder.beginRoute(route)
 		computedRoute := h.envoyRoutes(routeReport, route, generatedName)
+		h.recorder.endRoute(computedRoute)
 		if computedRoute != nil {
 			envoyRoutes = append(envoyRoutes, computedRoute)
 			computedRoutes = append(computedRoutes, computedHTTPRoute{
@@ -217,10 +228,12 @@ func (h *httpRouteConfigurationTranslator) computeVirtualHost(
 			Reason:  reportssdk.ListenerReplacedReason,
 			Message: err.Error(),
 		})
+		h.recorder.replaceVhost(err.Error())
 		// replace the computed vhost with a fallback that preserves the original vhost identity
 		return computedVirtualHost{in: virtualHost, out: setFallBackConfig(sanitizedName, domains[0])}
 	}
 	out.TypedPerFilterConfig = typedPerFilterConfigRoute.ToAnyMap()
+	h.recorder.endVhost(out)
 
 	return computedVirtualHost{in: virtualHost, out: out, routes: computedRoutes}
 }
@@ -453,6 +466,7 @@ func (h *httpRouteConfigurationTranslator) finalizeRoute(
 			Reason:  reportssdk.RouteRuleDroppedReason,
 			Message: fmt.Sprintf("Dropped Rule (%d): %s", in.MatchIndex, acceptanceMsg),
 		})
+		h.recorder.routeDropped(out, acceptanceMsg)
 		return nil
 	}
 
@@ -474,6 +488,7 @@ func (h *httpRouteConfigurationTranslator) finalizeRoute(
 
 		if h.validationLevel == apisettings.ValidationStandard || h.validationLevel == apisettings.ValidationStrict {
 			incRouteReplacementMetric(h.gw, routeReplacementErr)
+			h.recorder.routeReplaced(out, summarizeRuleErrors(routeReplacementErr))
 			return replaceRouteWithDirectResponse(out)
 		}
 	}
@@ -612,7 +627,9 @@ func (h *httpRouteConfigurationTranslator) replaceInvalidRouteConfiguration(cfg 
 		affected = append(affected, cvh.in)
 	}
 	policies := h.appliedPolicyNames(h.attachedPolicies, h.gw.AttachedHttpPolicies)
-	h.reportListenerReplacement(affected, replacementMessage(fmt.Sprintf("route configuration %q", h.routeConfigName), policies, err))
+	message := replacementMessage(fmt.Sprintf("route configuration %q", h.routeConfigName), policies, err)
+	h.reportListenerReplacement(affected, message)
+	h.recorder.replace(message)
 	// Invalid shared fields must not survive the fallback.
 	proto.Reset(cfg)
 	cfg.Name = h.routeConfigName
@@ -670,10 +687,12 @@ func (h *httpRouteConfigurationTranslator) finalizeValidatedRoute(
 	}
 	if errors.Is(routeValidationErr, ErrInvalidMatcher) {
 		h.logger.Info("invalid matcher on route without reporter metadata", "route", route.GetName(), "error", routeValidationErr)
+		h.recorder.routeDropped(route, routeValidationErr.Error())
 		return nil
 	}
 	h.logger.Debug("invalid route without reporter metadata", "route", route.GetName(), "error", routeValidationErr)
 	incRouteReplacementMetric(h.gw, routeValidationErr)
+	h.recorder.routeReplaced(route, routeValidationErr.Error())
 	return replaceRouteWithDirectResponse(route)
 }
 
@@ -698,6 +717,7 @@ func (h *httpRouteConfigurationTranslator) replaceInvalidVirtualHost(virtualHost
 	}
 	message := replacementMessage(fmt.Sprintf("virtual host %q", out.GetName()), h.appliedPolicyNames(sets...), err)
 	h.reportListenerReplacement([]*ir.VirtualHost{virtualHost}, message)
+	h.recorder.replaceValidatedVhost(virtualHost, message)
 	fallback := setFallBackConfig(out.GetName(), "*")
 	if len(out.GetDomains()) > 0 {
 		fallback.Domains = append([]string(nil), out.GetDomains()...)
@@ -819,6 +839,7 @@ func (h *httpRouteConfigurationTranslator) runVhostPlugins(
 		}
 		reportPolicyAcceptanceStatus(h.reporter, ancestorRef, pols...)
 		policies, mergeOrigins := mergePolicies(pass, pols)
+		h.recorder.addVhostPolicies(pols, mergeOrigins)
 		for _, pol := range policies {
 			if len(pol.Errors) > 0 {
 				errs = append(errs, ir.WrapPolicyErrors(pol.PolicyRef, pol.Errors)...)
@@ -888,6 +909,7 @@ func (h *httpRouteConfigurationTranslator) runRoutePlugins(
 		ancestorRef := routeAncestorRef(in, h.listener.PolicyAncestorRef)
 		reportPolicyAcceptanceStatus(h.reporter, ancestorRef, pols...)
 		policies, mergeOrigins := mergePolicies(pass, pols)
+		h.recorder.addRoutePolicies(pols, mergeOrigins)
 		for _, pol := range policies {
 			// Builtin policies use InheritedPolicyPriority
 			pctx.InheritedPolicyPriority = pol.InheritedPolicyPriority

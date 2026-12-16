@@ -4499,6 +4499,65 @@ func TestValidation(t *testing.T) {
 	}
 }
 
+func TestRouteTable(t *testing.T) {
+	test := func(t *testing.T, mode apisettings.RouteTableMode, inputFile, outputFile string) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		dir := fsutils.MustGetThisDir()
+
+		// Reuse the delegation fixtures and their Gateway.
+		inputFiles := []string{
+			filepath.Join(dir, "testutils/inputs/delegation/common.yaml"),
+			filepath.Join(dir, "testutils/inputs", inputFile),
+		}
+		gwNN := types.NamespacedName{
+			Namespace: "infra",
+			Name:      "example-gateway",
+		}
+		settingOpt := func(s *apisettings.Settings) {
+			s.EnableExperimentalGatewayAPIFeatures = true
+			s.EnableAuthMetadata = true
+			s.RouteTableMode = mode
+		}
+
+		// The golden output includes the route table.
+		translatortest.TestTranslation(t, ctx, inputFiles, filepath.Join(dir, "testutils/outputs/route-table", outputFile), gwNN, settingOpt)
+	}
+
+	t.Run("Annotated mode records the annotated route and its delegatees", func(t *testing.T) {
+		test(t, apisettings.RouteTableAnnotated, "route-table/annotated.yaml", "annotated.yaml")
+	})
+
+	t.Run("All mode records every route", func(t *testing.T) {
+		test(t, apisettings.RouteTableAll, "route-table/annotated.yaml", "all.yaml")
+	})
+
+	t.Run("Child matches that do not match the parent are not recorded", func(t *testing.T) {
+		test(t, apisettings.RouteTableAll, "delegation/discard_invalid_child_matches.yaml", "discard_invalid_child_matches.yaml")
+	})
+
+	t.Run("Multi-level delegation with multiple parents", func(t *testing.T) {
+		test(t, apisettings.RouteTableAll, "delegation/multi_level_multiple_parents.yaml", "multi_level_multiple_parents.yaml")
+	})
+
+	t.Run("Deep-merged policies list every contributor", func(t *testing.T) {
+		test(t, apisettings.RouteTableAll, "delegation/policy_deep_merge.yaml", "policy_deep_merge.yaml")
+	})
+
+	t.Run("Shallow-merged policies list the policy that supplied each field", func(t *testing.T) {
+		test(t, apisettings.RouteTableAll, "delegation/traffic_policy_filter_override_merge.yaml", "traffic_policy_filter_override_merge.yaml")
+	})
+
+	t.Run("URL rewrite on a child that inherits the parent matcher", func(t *testing.T) {
+		test(t, apisettings.RouteTableAll, "delegation/url_rewrite_inherit_parent_matcher.yaml", "url_rewrite_inherit_parent_matcher.yaml")
+	})
+
+	t.Run("Delegating rules with no resolved child are not recorded", func(t *testing.T) {
+		test(t, apisettings.RouteTableAll, "delegation/unresolved_ref.yaml", "unresolved_ref.yaml")
+	})
+}
+
 func TestRouteDelegation(t *testing.T) {
 	test := func(t *testing.T, inputFile string) {
 		t.Parallel()

@@ -30,6 +30,8 @@ type Translator struct {
 	ValidationLevel           apisettings.ValidationMode
 	Validator                 validator.Validator
 	EnableRouteSourceMetadata bool
+	// RouteTableMode selects which HTTPRoutes are recorded in TranslationResult.RouteTable.
+	RouteTableMode apisettings.RouteTableMode
 }
 
 type TranslationPassPlugins map[schema.GroupKind]*TranslationPass
@@ -39,15 +41,19 @@ type TranslationResult struct {
 	Listeners     []*envoylistenerv3.Listener
 	ExtraClusters []*envoyclusterv3.Cluster
 	Secrets       []*envoytlsv3.Secret
+	// RouteTable describes what was programmed for each recorded HTTPRoute rule. It is
+	// nil when the route table is off.
+	RouteTable *ir.GatewayRouteTable
 }
 
 // Translate IR to gateway. IR is self contained, so no need for krt context
 func (t *Translator) Translate(ctx context.Context, gw ir.GatewayIR, reporter sdkreporter.Reporter) TranslationResult {
 	pass := t.newPass(reporter)
 	var res TranslationResult
+	recorder := newRouteTableRecorder(gw, t.RouteTableMode)
 
 	for _, l := range gw.Listeners {
-		outListener, routes := t.ComputeListener(ctx, pass, gw, l, reporter)
+		outListener, routes := t.computeListener(ctx, pass, gw, l, reporter, recorder)
 		// Envoy rejects listeners with no filter chains; skip adding such listeners.
 		if outListener == nil || len(outListener.GetFilterChains()) == 0 {
 			originalListenerName := findOriginalListenerName(gw, l)
@@ -65,6 +71,7 @@ func (t *Translator) Translate(ctx context.Context, gw ir.GatewayIR, reporter sd
 			res.Secrets = append(res.Secrets, r.Secrets...)
 		}
 	}
+	res.RouteTable = recorder.build()
 
 	return res
 }
@@ -97,6 +104,19 @@ func (t *Translator) ComputeListener(
 	gw ir.GatewayIR,
 	lis ir.ListenerIR,
 	reporter sdkreporter.Reporter,
+) (*envoylistenerv3.Listener, []*envoyroutev3.RouteConfiguration) {
+	return t.computeListener(ctx, pass, gw, lis, reporter, nil)
+}
+
+// computeListener translates one listener. A non-nil recorder records its route
+// configurations for the Gateway's route table.
+func (t *Translator) computeListener(
+	ctx context.Context,
+	pass TranslationPassPlugins,
+	gw ir.GatewayIR,
+	lis ir.ListenerIR,
+	reporter sdkreporter.Reporter,
+	recorder *routeTableRecorder,
 ) (*envoylistenerv3.Listener, []*envoyroutev3.RouteConfiguration) {
 	gwreporter := reporter.Gateway(gw.SourceObject.Obj)
 	listenerAddress, err := computeListenerAddress(lis.BindAddress, lis.BindPort, gwreporter)
@@ -140,6 +160,7 @@ func (t *Translator) ComputeListener(
 			validationLevel:           t.ValidationLevel,
 			validator:                 t.Validator,
 			enableRouteSourceMetadata: t.EnableRouteSourceMetadata,
+			recorder:                  recorder.routeConfig(hfc.FilterChainName, hfc.FilterChainCommon.Listener),
 		}
 		rc := hr.ComputeRouteConfiguration(ctx, hfc.Vhosts)
 		if rc != nil {

@@ -280,6 +280,20 @@ type HttpRouteRuleIR struct {
 	// Err contains any error encountered during the construction of this HttpRouteRuleIR
 	// that should be propagated through to translation to any derived ir.HttpRouteRuleMatchIRs
 	Err error
+
+	// SpecIndexes is set on the copy of a rule made for one delegating parent, where
+	// rules and matches that do not match the parent are removed. When nil, the rule
+	// and its matches are at their spec positions.
+	SpecIndexes *RuleSpecIndexes
+}
+
+// RuleSpecIndexes records where a rule and its remaining matches are in the HTTPRoute spec.
+type RuleSpecIndexes struct {
+	// Rule is the position of the rule in the route's spec.
+	Rule int
+	// Matches holds, for each entry of HttpRouteRuleIR.Matches, its position in the
+	// rule's spec.
+	Matches []int
 }
 
 type HttpBackendOrDelegate struct {

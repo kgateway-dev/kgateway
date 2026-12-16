@@ -46,6 +46,12 @@ type HttpRouteRuleMatchIR struct {
 	// route stat prefix template.
 	RuleName string
 
+	// SpecRuleIndex and SpecMatchIndex are the positions of the rule and the match in
+	// the HTTPRoute spec. They differ from RuleIndex and MatchIndex for a delegated
+	// route when delegation filtered out some of its rules or matches.
+	SpecRuleIndex  int
+	SpecMatchIndex int
+
 	// PrecedenceWeight specifies the weight of this route rule relative to other route rules.
 	// Higher weight means higher priority, and are evaluated before routes with lower weight
 	PrecedenceWeight int32

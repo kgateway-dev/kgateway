@@ -1,0 +1,104 @@
+# The route table mode is ANNOTATED.
+#
+# Input:
+# - Parent infra/annotated-route has the kgateway.dev/route-table annotation:
+#   - Delegate /a to routes in "a" namespace
+#   - /direct goes to infra/example-svc
+#   - /missing goes to infra/missing-svc, which does not exist
+# - Child a/route-a has no annotation:
+#   - /a/skipped does not match the parent and is discarded
+#   - /a/1 goes to a/svc-a, with the path prefix replaced by /v1
+# - infra/other-route has no annotation:
+#   - /other goes to infra/example-svc
+#
+# Expected route table:
+# - infra/annotated-route rule 1 (/direct)
+# - infra/annotated-route rule 2 (/missing), with an error on its backend
+# - a/route-a rule 1 (/a/1), with a chain through infra/annotated-route rule 0
+# - infra/other-route is not recorded
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: annotated-route
+  namespace: infra
+  annotations:
+    kgateway.dev/route-table: "true"
+spec:
+  parentRefs:
+  - name: example-gateway
+  hostnames:
+  - "example.com"
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /a
+    backendRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: "*"
+      namespace: a
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /direct
+    backendRefs:
+    - name: example-svc
+      port: 80
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /missing
+    backendRefs:
+    - name: missing-svc
+      port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: route-a
+  namespace: a
+spec:
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /skipped
+    backendRefs:
+    - name: svc-a
+      port: 8080
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /other-skipped
+    - path:
+        type: PathPrefix
+        value: /a/1
+    filters:
+    - type: URLRewrite
+      urlRewrite:
+        path:
+          type: ReplacePrefixMatch
+          replacePrefixMatch: /v1
+    backendRefs:
+    - name: svc-a
+      port: 8080
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: other-route
+  namespace: infra
+spec:
+  parentRefs:
+  - name: example-gateway
+  hostnames:
+  - "example.com"
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /other
+    backendRefs:
+    - name: example-svc
+      port: 80

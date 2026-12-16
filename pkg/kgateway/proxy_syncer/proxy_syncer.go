@@ -19,6 +19,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 
+	apisettings "github.com/kgateway-dev/kgateway/v2/api/settings"
 	"github.com/kgateway-dev/kgateway/v2/pkg/apiclient"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/query"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/translator"
@@ -74,6 +75,9 @@ type ProxySyncer struct {
 
 	// extraPolicyTargetResolvers are the resolvers registered with WithPolicyTargetResolver.
 	extraPolicyTargetResolvers policyTargetResolvers
+
+	// routeTableConsumers are the consumers registered with WithRouteTableConsumer.
+	routeTableConsumers []RouteTableConsumer
 
 	waitForSync []cache.InformerSynced
 	ready       atomic.Bool
@@ -139,6 +143,8 @@ func (r GatewayStatusSnapshot) Equals(other GatewayStatusSnapshot) bool {
 type gatewayTranslationOutput struct {
 	Xds    GatewayXdsResources
 	Status GatewayStatusSnapshot
+	// RouteTable is nil when the route table is off.
+	RouteTable *ir.GatewayRouteTable
 }
 
 func (r gatewayTranslationOutput) ResourceName() string {
@@ -146,7 +152,14 @@ func (r gatewayTranslationOutput) ResourceName() string {
 }
 
 func (r gatewayTranslationOutput) Equals(other gatewayTranslationOutput) bool {
-	return r.Xds.Equals(other.Xds) && r.Status.Equals(other.Status)
+	return r.Xds.Equals(other.Xds) && r.Status.Equals(other.Status) && routeTablesEqual(r.RouteTable, other.RouteTable)
+}
+
+func routeTablesEqual(a, b *ir.GatewayRouteTable) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Equals(*b)
 }
 
 func sliceToResourcesHash[T proto.Message](slice []T) ([]envoycachetypes.ResourceWithTTL, uint64) {
@@ -178,6 +191,7 @@ func toTranslationOutput(gw ir.Gateway, xdsSnap irtranslator.TranslationResult, 
 		Name:      gw.Obj.GetName(),
 	}
 	return &gatewayTranslationOutput{
+		RouteTable: xdsSnap.RouteTable,
 		Xds: GatewayXdsResources{
 			NamespacedName:     nn,
 			ClustersHash:       ch,
@@ -219,6 +233,10 @@ func NewProxySyncer(
 		logger.Warn("no xDS client state wired; every reconnecting proxy is treated as a new one, so a deferred first publish to a proxy still serving config is not withheld past the first-publish budget, a returning proxy is answered from its previous connection's snapshot until the next publish to it, and departed proxies' snapshots are never reclaimed")
 	}
 	scoping := clusterScopingFrom(commonCols.Settings, mergedPlugins.ContributesPolicies)
+	combinedTranslator := translator.NewCombinedTranslator(ctx, mergedPlugins, commonCols, validator)
+	if len(optCfg.routeTableConsumers) > 0 {
+		combinedTranslator.RecordAllRoutes()
+	}
 	return &ProxySyncer{
 		controllerName: controllerName,
 		commonCols:     commonCols,
@@ -228,9 +246,10 @@ func NewProxySyncer(
 		scoping:                    scoping,
 		uniqueClients:              uniqueClients,
 		clientState:                xdsClientState,
-		translator:                 translator.NewCombinedTranslator(ctx, mergedPlugins, commonCols, validator),
+		translator:                 combinedTranslator,
 		plugins:                    mergedPlugins,
 		extraPolicyTargetResolvers: optCfg.policyTargetResolvers,
+		routeTableConsumers:        optCfg.routeTableConsumers,
 	}
 }
 
@@ -364,6 +383,17 @@ func (s *ProxySyncer) Init(ctx context.Context, krtopts krtutil.KrtOptions) {
 	s.mostXdsSnapshots = krt.NewCollection(translationOutputs, func(_ krt.HandlerContext, output gatewayTranslationOutput) *GatewayXdsResources {
 		return &output.Xds
 	}, krtopts.ToOptions("MostXdsSnapshots")...)
+
+	// Publish the route tables when the setting or a consumer asks for them.
+	routeTableMode := s.commonCols.Settings.RouteTableMode
+	if len(s.routeTableConsumers) > 0 || routeTableMode == apisettings.RouteTableAnnotated || routeTableMode == apisettings.RouteTableAll {
+		routeTables := krt.NewCollection(translationOutputs, func(_ krt.HandlerContext, output gatewayTranslationOutput) *ir.GatewayRouteTable {
+			return output.RouteTable
+		}, krtopts.ToOptions("GatewayRouteTables")...)
+		for _, consume := range s.routeTableConsumers {
+			consume(routeTables)
+		}
+	}
 	epPerClient := NewPerClientEnvoyEndpoints(
 		krtopts,
 		s.uniqueClients,
