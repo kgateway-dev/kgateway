@@ -1296,8 +1296,9 @@ spec:
                                       type: integer
                                   type: object
                                 timeout:
-                                  description: Timeout for fetching the remote JWKS.
-                                    If not specified, defaults to 5s.
+                                  description: |-
+                                    Timeout for the whole remote JWKS fetch, including any retries that RetryPolicy
+                                    configures. If not specified, defaults to 5s.
                                   maxLength: 32
                                   type: string
                                   x-kubernetes-validations:
