@@ -99,8 +99,10 @@ var (
 		GwApiChannelExperimental: &GwApiV0_3_0,
 	}
 
+	// TCPRoute is served as v1alpha2 in experimental before 1.6.0; suites must apply
+	// v1alpha2 manifests there (see tcproute.tcpRouteManifestForVersion).
 	GwApiRequireTcpRoutes = map[GwApiChannel]*GwApiVersion{
-		GwApiChannelExperimental: &GwApiV1_6_0,
+		GwApiChannelExperimental: &GwApiV0_3_0,
 		GwApiChannelStandard:     &GwApiV1_6_0,
 	}
 
@@ -794,6 +796,12 @@ func (s *BaseTestingSuite) detectAndCacheGwApiInfo() {
 // getCurrentGwApiChannel returns the cached Gateway API channel
 func (s *BaseTestingSuite) getCurrentGwApiChannel() GwApiChannel {
 	return s.gwApiChannel
+}
+
+// CurrentGwApiVersion returns the Gateway API version detected for this suite.
+// It is only valid once SetupSuite has run.
+func (s *BaseTestingSuite) CurrentGwApiVersion() GwApiVersion {
+	return s.getCurrentGwApiVersion()
 }
 
 // getCurrentGwApiVersion returns the cached Gateway API version

@@ -3,8 +3,10 @@
 package tcproute
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"os"
 
 	"github.com/stretchr/testify/suite"
 	appsv1 "k8s.io/api/apps/v1"
@@ -220,7 +222,7 @@ func (s *testingSuite) TestConfigureTCPRouteBackingDestinations() {
 			)
 
 			// Apply TCPRoute manifest
-			s.applyManifests(tc.gtwNs, tc.tcpRouteManifest)
+			s.applyTCPRouteManifest(tc.gtwNs, tc.tcpRouteManifest)
 
 			// Set the expected status conditions based on the test case
 			expected := metav1.ConditionTrue
@@ -294,6 +296,28 @@ func (s *testingSuite) applyManifests(ns string, manifests ...string) {
 		err := s.TestInstallation.Actions.Kubectl().ApplyFile(s.Ctx, manifest, "-n", ns)
 		s.Require().NoError(err, fmt.Sprintf("Failed to apply manifest %s", manifest))
 	}
+}
+
+// applyTCPRouteManifest applies a TCPRoute manifest at the TCPRoute API version
+// the installed Gateway API CRDs serve. The testdata is written against v1, which
+// is only served from Gateway API 1.6.0; older experimental CRDs serve v1alpha2.
+func (s *testingSuite) applyTCPRouteManifest(ns, manifest string) {
+	content, err := os.ReadFile(manifest)
+	s.Require().NoError(err, fmt.Sprintf("Failed to read manifest %s", manifest))
+	content = tcpRouteManifestForVersion(content, s.CurrentGwApiVersion())
+	err = s.TestInstallation.Actions.Kubectl().Apply(s.Ctx, content, "-n", ns)
+	s.Require().NoError(err, fmt.Sprintf("Failed to apply manifest %s", manifest))
+}
+
+// tcpRouteManifestForVersion rewrites v1 TCPRoutes to v1alpha2 when the Gateway
+// API version predates the TCPRoute v1 promotion.
+func tcpRouteManifestForVersion(content []byte, version base.GwApiVersion) []byte {
+	if !version.LessThan(&base.GwApiV1_6_0.Version) {
+		return content
+	}
+	return bytes.ReplaceAll(content,
+		[]byte("apiVersion: gateway.networking.k8s.io/v1\nkind: TCPRoute"),
+		[]byte("apiVersion: gateway.networking.k8s.io/v1alpha2\nkind: TCPRoute"))
 }
 
 func (s *testingSuite) deleteManifests(manifests ...string) {
