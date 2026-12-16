@@ -53,6 +53,20 @@ func registerTypes() {
 			return c.GatewayAPI().GatewayV1().TCPRoutes(namespace)
 		},
 	)
+	// Istio only knows the v1 TCPRoute, so register v1alpha2 for clusters with a pre-v1 TCPRoute CRD.
+	kubeclient.Register(
+		wellknown.TCPRouteGVR,
+		wellknown.TCPRouteGVK,
+		func(ctx context.Context, c kubeclient.ClientGetter, namespace string, o metav1.ListOptions) (runtime.Object, error) {
+			return c.GatewayAPI().GatewayV1alpha2().TCPRoutes(namespace).List(ctx, o)
+		},
+		func(ctx context.Context, c kubeclient.ClientGetter, namespace string, o metav1.ListOptions) (watch.Interface, error) {
+			return c.GatewayAPI().GatewayV1alpha2().TCPRoutes(namespace).Watch(ctx, o)
+		},
+		func(c kubeclient.ClientGetter, namespace string) kubetypes.WriteAPI[*gwv1a2.TCPRoute] {
+			return c.GatewayAPI().GatewayV1alpha2().TCPRoutes(namespace)
+		},
+	)
 	kubeclient.Register(
 		wellknown.TLSRouteGVR,
 		wellknown.TLSRouteGVK,

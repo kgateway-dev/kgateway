@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"istio.io/istio/pkg/config/schema/gvr"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apiextensionsfake "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset/fake"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -15,6 +14,14 @@ import (
 
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/wellknown"
 )
+
+// v1alpha2TCPRouteGVR is spelled out rather than taken from a shared constant so
+// that a dependency bump cannot silently change the version this test expects.
+var v1alpha2TCPRouteGVR = schema.GroupVersionResource{
+	Group:    "gateway.networking.k8s.io",
+	Version:  "v1alpha2",
+	Resource: "tcproutes",
+}
 
 func TestGetServedTCPRouteVersions(t *testing.T) {
 	t.Run("returns both versions when both are served", func(t *testing.T) {
@@ -100,14 +107,14 @@ func TestPreV1TCPRouteWatchGVRs(t *testing.T) {
 	})
 
 	t.Run("returns the pre-v1 watch when promoted v1 is not served", func(t *testing.T) {
-		require.Equal(t, []schema.GroupVersionResource{gvr.TCPRoute}, preV1TCPRouteWatchGVRs(servedTCPRouteVersions{
+		require.Equal(t, []schema.GroupVersionResource{v1alpha2TCPRouteGVR}, preV1TCPRouteWatchGVRs(servedTCPRouteVersions{
 			PreV1:         true,
 			Authoritative: true,
 		}))
 	})
 
 	t.Run("returns the pre-v1 fallback when discovery is non-authoritative", func(t *testing.T) {
-		require.Equal(t, []schema.GroupVersionResource{gvr.TCPRoute}, preV1TCPRouteWatchGVRs(servedTCPRouteVersions{
+		require.Equal(t, []schema.GroupVersionResource{v1alpha2TCPRouteGVR}, preV1TCPRouteWatchGVRs(servedTCPRouteVersions{
 			Promoted: true,
 			PreV1:    true,
 		}))

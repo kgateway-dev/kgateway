@@ -31,7 +31,7 @@ var AllCRDs = []schema.GroupVersionResource{
 	gvr.GatewayClass,
 	gvr.HTTPRoute,
 	gvr.GRPCRoute,
-	gvr.TCPRoute,
+	wellknown.TCPRouteGVR,
 	wellknown.TCPRouteV1GVR,
 	gvr.TLSRoute,
 	wellknown.TLSRouteV1Alpha3GVR,

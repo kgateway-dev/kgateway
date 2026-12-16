@@ -3,7 +3,6 @@ package collections
 import (
 	"context"
 
-	"istio.io/istio/pkg/config/schema/gvr"
 	apiextensionsclient "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -36,7 +35,9 @@ func preV1TCPRouteWatchGVRs(versions servedTCPRouteVersions) []schema.GroupVersi
 	if !versions.PreV1 || (versions.Authoritative && versions.Promoted) {
 		return nil
 	}
-	return []schema.GroupVersionResource{gvr.TCPRoute}
+	// Use kgateway's own v1alpha2 GVR: Istio's gvr.TCPRoute follows the version
+	// Istio watches, which moved to v1 in Istio 1.31.
+	return []schema.GroupVersionResource{wellknown.TCPRouteGVR}
 }
 
 // getServedTCPRouteVersions resolves which TCPRoute API versions are currently
