@@ -68,6 +68,11 @@ Listeners:
               - openid
               - email
               authorizationEndpoint: https://auth.example.com/auth
+              cookieConfigs:
+                codeVerifierCookieConfig:
+                  path: /callback
+                oauthNonceCookieConfig:
+                  path: /callback
               credentials:
                 clientId: client-id
                 cookieNames:
