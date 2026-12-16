@@ -3,18 +3,14 @@
 package transformation
 
 import (
-	"context"
-	"crypto/tls"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/onsi/gomega"
-	"golang.org/x/net/http2"
 
 	"github.com/kgateway-dev/kgateway/v2/pkg/utils/kubeutils/portforward"
 	"github.com/kgateway-dev/kgateway/v2/test/testutils"
@@ -37,12 +33,10 @@ func (s *testingSuite) TestTransformationWithTrailers() {
 
 	// HTTP/2 supports downstream request trailers without enabling HTTP/1
 	// trailers on the listener. curl cannot send request trailers.
-	transport := &http2.Transport{
-		AllowHTTP: true,
-		DialTLSContext: func(ctx context.Context, network, addr string, _ *tls.Config) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, network, addr)
-		},
-	}
+	// Prior-knowledge h2c: speak HTTP/2 over cleartext without an upgrade.
+	protocols := new(http.Protocols)
+	protocols.SetUnencryptedHTTP2(true)
+	transport := &http.Transport{Protocols: protocols}
 	testutils.Cleanup(s.T(), transport.CloseIdleConnections)
 	client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
 

@@ -3,11 +3,8 @@
 package transformation
 
 import (
-	"context"
-	"crypto/tls"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -15,7 +12,6 @@ import (
 	"time"
 
 	"github.com/onsi/gomega"
-	"golang.org/x/net/http2"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/kgateway-dev/kgateway/v2/pkg/utils/kubeutils/portforward"
@@ -75,12 +71,10 @@ func (s *testingSuite) startH2CGatewayClient() (string, *http.Client) {
 		pf.WaitForStop()
 	})
 
-	transport := &http2.Transport{
-		AllowHTTP: true,
-		DialTLSContext: func(ctx context.Context, network, addr string, _ *tls.Config) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, network, addr)
-		},
-	}
+	// Prior-knowledge h2c: speak HTTP/2 over cleartext without an upgrade.
+	protocols := new(http.Protocols)
+	protocols.SetUnencryptedHTTP2(true)
+	transport := &http.Transport{Protocols: protocols}
 	testutils.Cleanup(s.T(), transport.CloseIdleConnections)
 	return pf.Address(), &http.Client{Transport: transport, Timeout: 10 * time.Second}
 }
