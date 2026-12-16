@@ -167,7 +167,7 @@ fmt-go:
 
 .PHONY: fmt-go-changed
 fmt-go-changed:
-	git status -s -uno | awk '{print $$2}' | grep '.*.go$$' | xargs -r -I{} bash -lc '[ -f "{}" ] && $(CUSTOM_GOLANGCI_LINT_FMT) "{}" || true'
+	git diff --name-only -z --diff-filter=d HEAD -- '*.go' | xargs -0 sh -c 'if [ "$$#" -gt 0 ]; then exec $(CUSTOM_GOLANGCI_LINT_FMT) "$$@"; fi' sh
 
 YAMLFMT ?= go tool -modfile tools/go.mod yamlfmt
 YAML_PATHSPEC = '*.[Yy][Mm][Ll]' '*.[Yy][Aa][Mm][Ll]'
