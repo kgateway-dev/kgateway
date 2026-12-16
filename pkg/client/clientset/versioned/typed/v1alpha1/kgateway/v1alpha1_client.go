@@ -18,6 +18,7 @@ type GatewayKgatewayInterface interface {
 	GatewayExtensionsGetter
 	GatewayParametersGetter
 	ListenerPoliciesGetter
+	RouteTableRecordsGetter
 	TrafficPoliciesGetter
 }
 
@@ -48,6 +49,10 @@ func (c *GatewayKgatewayClient) GatewayParameters(namespace string) GatewayParam
 
 func (c *GatewayKgatewayClient) ListenerPolicies(namespace string) ListenerPolicyInterface {
 	return newListenerPolicies(c, namespace)
+}
+
+func (c *GatewayKgatewayClient) RouteTableRecords(namespace string) RouteTableRecordInterface {
+	return newRouteTableRecords(c, namespace)
 }
 
 func (c *GatewayKgatewayClient) TrafficPolicies(namespace string) TrafficPolicyInterface {

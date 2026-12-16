@@ -36,6 +36,10 @@ func (c *FakeGatewayKgateway) ListenerPolicies(namespace string) kgateway.Listen
 	return newFakeListenerPolicies(c, namespace)
 }
 
+func (c *FakeGatewayKgateway) RouteTableRecords(namespace string) kgateway.RouteTableRecordInterface {
+	return newFakeRouteTableRecords(c, namespace)
+}
+
 func (c *FakeGatewayKgateway) TrafficPolicies(namespace string) kgateway.TrafficPolicyInterface {
 	return newFakeTrafficPolicies(c, namespace)
 }

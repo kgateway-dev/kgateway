@@ -83,7 +83,8 @@ RouteTable:
           value: /a/1
       matchIndex: 0
       servers:
-      - listener~80~listener~80~example_com
+      - name: listener~80~listener~80~example_com
+        order: 0
     route:
       group: gateway.networking.k8s.io
       kind: HTTPRoute

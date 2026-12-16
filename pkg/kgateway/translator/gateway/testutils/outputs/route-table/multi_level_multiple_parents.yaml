@@ -103,7 +103,8 @@ RouteTable:
         pathType: ReplacePrefixMatch
         pathValue: /
       servers:
-      - listener~80~listener~80~api_example_com
+      - name: listener~80~listener~80~api_example_com
+        order: 0
     policies:
     - ref:
         group: builtin
@@ -147,7 +148,8 @@ RouteTable:
         pathType: ReplacePrefixMatch
         pathValue: /
       servers:
-      - listener~80~listener~80~api_example_com
+      - name: listener~80~listener~80~api_example_com
+        order: 1
     policies:
     - ref:
         group: builtin

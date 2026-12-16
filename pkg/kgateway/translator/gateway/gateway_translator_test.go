@@ -4833,7 +4833,7 @@ func TestValidation(t *testing.T) {
 }
 
 func TestRouteTable(t *testing.T) {
-	test := func(t *testing.T, mode apisettings.RouteTableMode, inputFile, outputFile string) {
+	test := func(t *testing.T, mode apisettings.RouteTableMode, inputFile, outputFile string, settingOpts ...translatortest.SettingsOpts) {
 		t.Parallel()
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
@@ -4848,14 +4848,18 @@ func TestRouteTable(t *testing.T) {
 			Namespace: "infra",
 			Name:      "example-gateway",
 		}
-		settingOpt := func(s *apisettings.Settings) {
+		settingOpts = append([]translatortest.SettingsOpts{func(s *apisettings.Settings) {
 			s.EnableExperimentalGatewayAPIFeatures = true
 			s.EnableAuthMetadata = true
 			s.RouteTableMode = mode
-		}
+		}}, settingOpts...)
 
 		// The golden output includes the route table.
-		translatortest.TestTranslation(t, ctx, inputFiles, filepath.Join(dir, "testutils/outputs/route-table", outputFile), gwNN, settingOpt)
+		translatortest.TestTranslation(t, ctx, inputFiles, filepath.Join(dir, "testutils/outputs/route-table", outputFile), gwNN, settingOpts...)
+	}
+	// Routes with a route weight are evaluated before routes with a lower weight.
+	weighted := func(s *apisettings.Settings) {
+		s.WeightedRoutePrecedence = true
 	}
 
 	t.Run("Annotated mode records the annotated route and its delegatees", func(t *testing.T) {
@@ -4888,6 +4892,26 @@ func TestRouteTable(t *testing.T) {
 
 	t.Run("Delegating rules with no resolved child are not recorded", func(t *testing.T) {
 		test(t, apisettings.RouteTableAll, "delegation/unresolved_ref.yaml", "unresolved_ref.yaml")
+	})
+
+	t.Run("Identical match on an older route shadows the newer route", func(t *testing.T) {
+		test(t, apisettings.RouteTableAll, "route-table/shadowed_identical_match.yaml", "shadowed_identical_match.yaml")
+	})
+
+	t.Run("Prefix that is evaluated first shadows the paths under it", func(t *testing.T) {
+		test(t, apisettings.RouteTableAll, "route-table/shadowed_prefix_covers_exact.yaml", "shadowed_prefix_covers_exact.yaml", weighted)
+	})
+
+	t.Run("Match with no method that is evaluated first shadows a match with a method", func(t *testing.T) {
+		test(t, apisettings.RouteTableAll, "route-table/shadowed_method_after_no_method.yaml", "shadowed_method_after_no_method.yaml", weighted)
+	})
+
+	t.Run("Matches that use a regular expression are not marked as shadowed", func(t *testing.T) {
+		test(t, apisettings.RouteTableAll, "route-table/shadowed_regex_not_marked.yaml", "shadowed_regex_not_marked.yaml")
+	})
+
+	t.Run("Annotated mode marks a match shadowed by a route that is not recorded", func(t *testing.T) {
+		test(t, apisettings.RouteTableAnnotated, "route-table/shadowed_by_unannotated.yaml", "shadowed_by_unannotated.yaml")
 	})
 }
 

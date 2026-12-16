@@ -1,0 +1,662 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+  labels:
+    app: kgateway
+    app.kubernetes.io/name: kgateway
+  name: routetablerecords.gateway.kgateway.dev
+spec:
+  group: gateway.kgateway.dev
+  names:
+    categories:
+    - kgateway
+    kind: RouteTableRecord
+    listKind: RouteTableRecordList
+    plural: routetablerecords
+    shortNames:
+    - rtr
+    singular: routetablerecord
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - description: The route the record describes.
+      jsonPath: .spec.routeRef.name
+      name: Route
+      type: string
+    - description: The namespace of the Gateway the route is served on.
+      jsonPath: .spec.gatewayRef.namespace
+      name: Gateway Namespace
+      type: string
+    - description: The Gateway the route is served on.
+      jsonPath: .spec.gatewayRef.name
+      name: Gateway
+      type: string
+    - description: The age of the record.
+      jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          RouteTableRecord describes what the controller programmed on one Gateway for one
+          route: the listeners and hostnames the route is served on, the action of each match,
+          the order the proxy tries the matches in, and the policies that apply.
+
+          The controller writes one RouteTableRecord per Gateway and route, in the route's
+          namespace, when the route table mode is ANNOTATED or ALL. Users do not write it.
+          Changes made by anyone else are overwritten.
+
+          Note: This API is experimental and subject to breaking changes in future releases.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: RouteTableRecordSpec is the record of one route on one Gateway.
+            properties:
+              gatewayRef:
+                description: GatewayRef is the Gateway the route is served on.
+                properties:
+                  group:
+                    description: Group is the API group of the object. It is omitted
+                      for the core group.
+                    type: string
+                  kind:
+                    description: Kind is the kind of the object.
+                    type: string
+                  name:
+                    description: |-
+                      Name is the name of the object. It is omitted for a policy that has no object,
+                      such as a Gateway API filter written inline in a route rule.
+                    type: string
+                  namespace:
+                    description: Namespace is the namespace of the object.
+                    type: string
+                  sectionName:
+                    description: SectionName is the name of a section of the object,
+                      such as a listener.
+                    type: string
+                type: object
+              routeRef:
+                description: RouteRef is the route the record describes. It is in
+                  the record's namespace.
+                properties:
+                  group:
+                    description: Group is the API group of the object. It is omitted
+                      for the core group.
+                    type: string
+                  kind:
+                    description: Kind is the kind of the object.
+                    type: string
+                  name:
+                    description: |-
+                      Name is the name of the object. It is omitted for a policy that has no object,
+                      such as a Gateway API filter written inline in a route rule.
+                    type: string
+                  namespace:
+                    description: Namespace is the namespace of the object.
+                    type: string
+                  sectionName:
+                    description: SectionName is the name of a section of the object,
+                      such as a listener.
+                    type: string
+                type: object
+              rules:
+                description: |-
+                  Rules lists the rules of the route that reach the Gateway, directly or through
+                  delegation.
+                items:
+                  description: RouteTableRule is one rule of the route.
+                  properties:
+                    name:
+                      description: Name is the name of the rule, when it has one.
+                      type: string
+                    paths:
+                      description: |-
+                        Paths holds one entry per delegation chain the rule is reached through. A route
+                        attached directly to the Gateway has one entry with no chain.
+                      items:
+                        description: RouteTablePath is a rule reached through one
+                          delegation chain.
+                        properties:
+                          backends:
+                            description: Backends are the backends of the rule.
+                            items:
+                              description: RouteTableBackend is one backend of a rule.
+                              properties:
+                                error:
+                                  description: Error says why the backend could not
+                                    be resolved.
+                                  type: string
+                                port:
+                                  description: Port is the backend port.
+                                  format: int32
+                                  maximum: 2147483647
+                                  minimum: -2147483648
+                                  type: integer
+                                ref:
+                                  description: Ref is the backend object. It is omitted
+                                    when the backend could not be resolved.
+                                  properties:
+                                    group:
+                                      description: Group is the API group of the object.
+                                        It is omitted for the core group.
+                                      type: string
+                                    kind:
+                                      description: Kind is the kind of the object.
+                                      type: string
+                                    name:
+                                      description: |-
+                                        Name is the name of the object. It is omitted for a policy that has no object,
+                                        such as a Gateway API filter written inline in a route rule.
+                                      type: string
+                                    namespace:
+                                      description: Namespace is the namespace of the
+                                        object.
+                                      type: string
+                                    sectionName:
+                                      description: SectionName is the name of a section
+                                        of the object, such as a listener.
+                                      type: string
+                                  type: object
+                                weight:
+                                  description: Weight is the weight of the backend
+                                    in the rule.
+                                  format: int32
+                                  maximum: 2147483647
+                                  minimum: -2147483648
+                                  type: integer
+                              required:
+                              - weight
+                              type: object
+                            type: array
+                          chain:
+                            description: |-
+                              Chain lists the delegating parent rules, starting from the route attached to the
+                              listener. It is empty for a route that is not delegated to.
+                            items:
+                              description: RouteTableHop is one delegating parent
+                                rule match.
+                              properties:
+                                matchIndex:
+                                  description: MatchIndex is the position of the delegating
+                                    match in the rule's spec.
+                                  format: int32
+                                  maximum: 2147483647
+                                  minimum: -2147483648
+                                  type: integer
+                                route:
+                                  description: Route is the delegating route.
+                                  properties:
+                                    group:
+                                      description: Group is the API group of the object.
+                                        It is omitted for the core group.
+                                      type: string
+                                    kind:
+                                      description: Kind is the kind of the object.
+                                      type: string
+                                    name:
+                                      description: |-
+                                        Name is the name of the object. It is omitted for a policy that has no object,
+                                        such as a Gateway API filter written inline in a route rule.
+                                      type: string
+                                    namespace:
+                                      description: Namespace is the namespace of the
+                                        object.
+                                      type: string
+                                    sectionName:
+                                      description: SectionName is the name of a section
+                                        of the object, such as a listener.
+                                      type: string
+                                  type: object
+                                ruleIndex:
+                                  description: RuleIndex is the position of the delegating
+                                    rule in the route's spec.
+                                  format: int32
+                                  maximum: 2147483647
+                                  minimum: -2147483648
+                                  type: integer
+                                ruleName:
+                                  description: RuleName is the name of the delegating
+                                    rule, when it has one.
+                                  type: string
+                              required:
+                              - matchIndex
+                              - route
+                              - ruleIndex
+                              type: object
+                            type: array
+                          matches:
+                            description: Matches are the matches of the rule and what
+                              the proxy does with each.
+                            items:
+                              description: |-
+                                RouteTableMatch is one match of a rule and what the proxy does with it. A match with
+                                different outcomes on different servers has one entry per outcome.
+                              properties:
+                                action:
+                                  description: Action says what the proxy does with
+                                    requests for the match.
+                                  enum:
+                                  - Forward
+                                  - Redirect
+                                  - DirectResponse
+                                  - Replaced
+                                  - Dropped
+                                  - Shadowed
+                                  type: string
+                                match:
+                                  description: |-
+                                    Match is the match as programmed. For a delegated route that inherits its parent's
+                                    matcher, the parent's matcher is merged in.
+                                  properties:
+                                    headers:
+                                      description: Headers lists the headers the request
+                                        must have.
+                                      items:
+                                        description: RouteTableValueMatch is a header
+                                          or query parameter condition of a match.
+                                        properties:
+                                          name:
+                                            description: Name is the name of the header
+                                              or query parameter.
+                                            type: string
+                                          type:
+                                            description: 'Type is the Gateway API
+                                              match type: Exact or RegularExpression.'
+                                            type: string
+                                          value:
+                                            description: |-
+                                              Value is the value or regular expression. It is omitted when the header or query
+                                              parameter only has to be present.
+                                            type: string
+                                        required:
+                                        - name
+                                        - type
+                                        type: object
+                                      type: array
+                                    method:
+                                      description: |-
+                                        Method is the HTTP method the request must have. It is omitted when the match
+                                        accepts every method.
+                                      type: string
+                                    path:
+                                      description: Path is the path the request must
+                                        have.
+                                      properties:
+                                        type:
+                                          description: 'Type is the Gateway API path
+                                            match type: Exact, PathPrefix or RegularExpression.'
+                                          type: string
+                                        value:
+                                          description: Value is the path, prefix or
+                                            regular expression.
+                                          type: string
+                                      required:
+                                      - type
+                                      - value
+                                      type: object
+                                    queryParams:
+                                      description: QueryParams lists the query parameters
+                                        the request must have.
+                                      items:
+                                        description: RouteTableValueMatch is a header
+                                          or query parameter condition of a match.
+                                        properties:
+                                          name:
+                                            description: Name is the name of the header
+                                              or query parameter.
+                                            type: string
+                                          type:
+                                            description: 'Type is the Gateway API
+                                              match type: Exact or RegularExpression.'
+                                            type: string
+                                          value:
+                                            description: |-
+                                              Value is the value or regular expression. It is omitted when the header or query
+                                              parameter only has to be present.
+                                            type: string
+                                        required:
+                                        - name
+                                        - type
+                                        type: object
+                                      type: array
+                                  required:
+                                  - path
+                                  type: object
+                                matchIndex:
+                                  description: MatchIndex is the position of the match
+                                    in the rule's spec.
+                                  format: int32
+                                  maximum: 2147483647
+                                  minimum: -2147483648
+                                  type: integer
+                                message:
+                                  description: Message says why the match was replaced,
+                                    dropped or shadowed.
+                                  type: string
+                                rewrite:
+                                  description: Rewrite is set when a forwarded request
+                                    has its path or host rewritten.
+                                  properties:
+                                    hostname:
+                                      description: Hostname is the replacement Host
+                                        header, when it is rewritten to a fixed value.
+                                      type: string
+                                    pathType:
+                                      description: |-
+                                        PathType says how the path is rewritten. It is omitted when the path is not
+                                        rewritten.
+                                      enum:
+                                      - ReplacePrefixMatch
+                                      - ReplaceFullPath
+                                      - RegexReplace
+                                      type: string
+                                    pathValue:
+                                      description: PathValue is the replacement for
+                                        ReplacePrefixMatch and ReplaceFullPath.
+                                      type: string
+                                    regexPattern:
+                                      description: RegexPattern is the pattern for
+                                        RegexReplace.
+                                      type: string
+                                    regexSubstitution:
+                                      description: RegexSubstitution is the substitution
+                                        for RegexReplace.
+                                      type: string
+                                  type: object
+                                servers:
+                                  description: Servers lists the servers this entry
+                                    applies to.
+                                  items:
+                                    description: RouteTableMatchServer is one server
+                                      a match is served on.
+                                    properties:
+                                      name:
+                                        description: Name is the name of an entry
+                                          in spec.servers.
+                                        type: string
+                                      order:
+                                        description: |-
+                                          Order is the position of the match in the server's route list. The proxy tries
+                                          the routes of a server in ascending order and uses the first that matches the
+                                          request. To get the evaluation order for a server, sort the matches of every
+                                          record of the Gateway that names the server. Positions are not contiguous. Order
+                                          is omitted when the match is not programmed on the server.
+                                        format: int32
+                                        maximum: 2147483647
+                                        minimum: -2147483648
+                                        type: integer
+                                    required:
+                                    - name
+                                    type: object
+                                  minItems: 1
+                                  type: array
+                                shadowedBy:
+                                  description: |-
+                                    ShadowedBy is set when action is Shadowed. It identifies an earlier match on the
+                                    same servers that matches every request this match would. The controller reports
+                                    only the shadowing it can prove, so a match without this field can still be one
+                                    that never gets a request.
+                                  properties:
+                                    matchIndex:
+                                      description: MatchIndex is the position of the
+                                        match in the rule's spec.
+                                      format: int32
+                                      maximum: 2147483647
+                                      minimum: -2147483648
+                                      type: integer
+                                    route:
+                                      description: Route is the route that has the
+                                        match.
+                                      properties:
+                                        group:
+                                          description: Group is the API group of the
+                                            object. It is omitted for the core group.
+                                          type: string
+                                        kind:
+                                          description: Kind is the kind of the object.
+                                          type: string
+                                        name:
+                                          description: |-
+                                            Name is the name of the object. It is omitted for a policy that has no object,
+                                            such as a Gateway API filter written inline in a route rule.
+                                          type: string
+                                        namespace:
+                                          description: Namespace is the namespace
+                                            of the object.
+                                          type: string
+                                        sectionName:
+                                          description: SectionName is the name of
+                                            a section of the object, such as a listener.
+                                          type: string
+                                      type: object
+                                    ruleIndex:
+                                      description: RuleIndex is the position of the
+                                        rule in the route's spec.
+                                      format: int32
+                                      maximum: 2147483647
+                                      minimum: -2147483648
+                                      type: integer
+                                  required:
+                                  - matchIndex
+                                  - route
+                                  - ruleIndex
+                                  type: object
+                              required:
+                              - action
+                              - match
+                              - matchIndex
+                              - servers
+                              type: object
+                            type: array
+                          policies:
+                            description: |-
+                              Policies are the policies applied at route scope, highest priority first,
+                              including those inherited from the delegation chain.
+                            items:
+                              description: RouteTablePolicy is one policy that applies
+                                to a route or server.
+                              properties:
+                                error:
+                                  description: Error is the policy's own error, if
+                                    it has one.
+                                  type: string
+                                fields:
+                                  description: |-
+                                    Fields lists the top-level policy fields this policy supplied to the merged
+                                    result. It is empty for policy kinds that are not merged, where the whole policy
+                                    applies.
+                                  items:
+                                    type: string
+                                  type: array
+                                ref:
+                                  description: |-
+                                    Ref identifies the policy. Only group and kind are set for a policy that has no
+                                    object, such as a Gateway API filter written inline in a route rule.
+                                  properties:
+                                    group:
+                                      description: Group is the API group of the object.
+                                        It is omitted for the core group.
+                                      type: string
+                                    kind:
+                                      description: Kind is the kind of the object.
+                                      type: string
+                                    name:
+                                      description: |-
+                                        Name is the name of the object. It is omitted for a policy that has no object,
+                                        such as a Gateway API filter written inline in a route rule.
+                                      type: string
+                                    namespace:
+                                      description: Namespace is the namespace of the
+                                        object.
+                                      type: string
+                                    sectionName:
+                                      description: SectionName is the name of a section
+                                        of the object, such as a listener.
+                                      type: string
+                                  type: object
+                              required:
+                              - ref
+                              type: object
+                            type: array
+                        required:
+                        - matches
+                        type: object
+                      minItems: 1
+                      type: array
+                    ruleIndex:
+                      description: RuleIndex is the position of the rule in the route's
+                        spec.
+                      format: int32
+                      maximum: 2147483647
+                      minimum: -2147483648
+                      type: integer
+                  required:
+                  - paths
+                  - ruleIndex
+                  type: object
+                type: array
+              servers:
+                description: Servers lists the listener hostnames that a match of
+                  the route is served on.
+                items:
+                  description: RouteTableServer is one hostname on one listener.
+                  properties:
+                    hostname:
+                      description: Hostname is the hostname the server answers for.
+                        "*" matches every host.
+                      type: string
+                    listener:
+                      description: |-
+                        Listener is the Gateway or ListenerSet that owns the listener, with the listener
+                        name in sectionName.
+                      properties:
+                        group:
+                          description: Group is the API group of the object. It is
+                            omitted for the core group.
+                          type: string
+                        kind:
+                          description: Kind is the kind of the object.
+                          type: string
+                        name:
+                          description: |-
+                            Name is the name of the object. It is omitted for a policy that has no object,
+                            such as a Gateway API filter written inline in a route rule.
+                          type: string
+                        namespace:
+                          description: Namespace is the namespace of the object.
+                          type: string
+                        sectionName:
+                          description: SectionName is the name of a section of the
+                            object, such as a listener.
+                          type: string
+                      type: object
+                    message:
+                      description: Message says why the server was replaced.
+                      type: string
+                    name:
+                      description: |-
+                        Name identifies the server in the Gateway. Matches refer to it. Records of other
+                        routes on the same Gateway use the same name for the same server.
+                      type: string
+                    policies:
+                      description: |-
+                        Policies are the policies applied at listener and Gateway scope, highest priority
+                        first. They are not merged with route policies: for each proxy filter, the most
+                        specific scope that configures it wins.
+                      items:
+                        description: RouteTablePolicy is one policy that applies to
+                          a route or server.
+                        properties:
+                          error:
+                            description: Error is the policy's own error, if it has
+                              one.
+                            type: string
+                          fields:
+                            description: |-
+                              Fields lists the top-level policy fields this policy supplied to the merged
+                              result. It is empty for policy kinds that are not merged, where the whole policy
+                              applies.
+                            items:
+                              type: string
+                            type: array
+                          ref:
+                            description: |-
+                              Ref identifies the policy. Only group and kind are set for a policy that has no
+                              object, such as a Gateway API filter written inline in a route rule.
+                            properties:
+                              group:
+                                description: Group is the API group of the object.
+                                  It is omitted for the core group.
+                                type: string
+                              kind:
+                                description: Kind is the kind of the object.
+                                type: string
+                              name:
+                                description: |-
+                                  Name is the name of the object. It is omitted for a policy that has no object,
+                                  such as a Gateway API filter written inline in a route rule.
+                                type: string
+                              namespace:
+                                description: Namespace is the namespace of the object.
+                                type: string
+                              sectionName:
+                                description: SectionName is the name of a section
+                                  of the object, such as a listener.
+                                type: string
+                            type: object
+                        required:
+                        - ref
+                        type: object
+                      type: array
+                    port:
+                      description: Port is the Gateway API listener port.
+                      format: int32
+                      maximum: 2147483647
+                      minimum: -2147483648
+                      type: integer
+                    protocol:
+                      description: Protocol is the Gateway API listener protocol.
+                      type: string
+                    replaced:
+                      description: |-
+                        Replaced is true when every request to this server gets a 500 response because
+                        the listener or hostname configuration was invalid.
+                      type: boolean
+                  required:
+                  - hostname
+                  - listener
+                  - name
+                  - port
+                  - protocol
+                  type: object
+                type: array
+            required:
+            - gatewayRef
+            - routeRef
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources: {}

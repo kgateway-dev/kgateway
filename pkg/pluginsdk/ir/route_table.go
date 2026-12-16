@@ -20,7 +20,13 @@ const (
 	RouteTableActionReplaced = "Replaced"
 	// RouteTableActionDropped means the match is not programmed on the proxy.
 	RouteTableActionDropped = "Dropped"
+	// RouteTableActionShadowed means the match is programmed but gets no requests: an
+	// earlier match on the same server matches every request this match would.
+	RouteTableActionShadowed = "Shadowed"
 )
+
+// RouteTableShadowedMessage is the message of a shadowed match.
+const RouteTableShadowedMessage = "an earlier match on the same server matches every request this match would"
 
 // Path rewrite types a RouteTableRewrite can report.
 const (
@@ -86,6 +92,8 @@ type RouteTableServer struct {
 // RouteTableRoute is one rule of an HTTPRoute, reached through one delegation chain.
 type RouteTableRoute struct {
 	Route RouteTableObjectRef `json:"route"`
+	// RouteUID is the UID of the route object.
+	RouteUID types.UID `json:"routeUID,omitempty"`
 	// RuleIndex is the position of the rule in the route's spec.
 	RuleIndex int    `json:"ruleIndex"`
 	RuleName  string `json:"ruleName,omitempty"`
@@ -123,14 +131,36 @@ type RouteTableMatch struct {
 	// Match is the match as programmed. For a delegated route that inherits its
 	// parent's matcher, the parent's matcher is merged in.
 	Match gwv1.HTTPRouteMatch `json:"match"`
-	// Servers names the RouteTableServers this entry applies to.
-	Servers []string `json:"servers"`
+	// Servers lists the RouteTableServers this entry applies to.
+	Servers []RouteTableMatchServer `json:"servers"`
 	// Action is one of the RouteTableAction constants.
 	Action string `json:"action"`
-	// Message says why the match was replaced or dropped.
+	// Message says why the match was replaced, dropped or shadowed.
 	Message string `json:"message,omitempty"`
+	// ShadowedBy is set when Action is Shadowed. It identifies an earlier match on the
+	// same servers that matches every request this match would.
+	ShadowedBy *RouteTableMatchRef `json:"shadowedBy,omitempty"`
 	// Rewrite is set when a forwarded request has its path or host rewritten.
 	Rewrite *RouteTableRewrite `json:"rewrite,omitempty"`
+}
+
+// RouteTableMatchServer is one server a match is served on.
+type RouteTableMatchServer struct {
+	// Name is the RouteTableServer.Name.
+	Name string `json:"name"`
+	// Order is the position of the match in the server's route list. The proxy tries
+	// the routes of a server in ascending order and uses the first that matches the
+	// request. Positions are not contiguous: routes that are not recorded also have
+	// one. Order is nil when the match is not programmed on the server.
+	Order *int `json:"order,omitempty"`
+}
+
+// RouteTableMatchRef identifies one match of a route rule.
+type RouteTableMatchRef struct {
+	Route RouteTableObjectRef `json:"route"`
+	// RuleIndex and MatchIndex are positions in the route's spec.
+	RuleIndex  int `json:"ruleIndex"`
+	MatchIndex int `json:"matchIndex"`
 }
 
 // RouteTableRewrite is the URL rewrite applied to a forwarded request.

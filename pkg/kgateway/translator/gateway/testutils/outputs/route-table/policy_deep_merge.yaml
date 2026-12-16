@@ -93,7 +93,8 @@ RouteTable:
           value: /a/1
       matchIndex: 0
       servers:
-      - listener~80~listener~80~example_com
+      - name: listener~80~listener~80~example_com
+        order: 0
     policies:
     - fields:
       - transformation
@@ -140,7 +141,8 @@ RouteTable:
           value: /a/2
       matchIndex: 0
       servers:
-      - listener~80~listener~80~example_com
+      - name: listener~80~listener~80~example_com
+        order: 1
     policies:
     - fields:
       - transformation
@@ -179,7 +181,8 @@ RouteTable:
           value: /b/1
       matchIndex: 0
       servers:
-      - listener~80~listener~80~foo_com
+      - name: listener~80~listener~80~foo_com
+        order: 0
     policies:
     - fields:
       - transformation
@@ -226,7 +229,8 @@ RouteTable:
           value: /b/2
       matchIndex: 0
       servers:
-      - listener~80~listener~80~foo_com
+      - name: listener~80~listener~80~foo_com
+        order: 1
     policies:
     - fields:
       - transformation

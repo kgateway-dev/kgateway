@@ -28,6 +28,7 @@ var (
 	TrafficPolicyGVK       = buildKgatewayGvk("TrafficPolicy")
 	ListenerPolicyGVK      = buildKgatewayGvk("ListenerPolicy")
 	BackendConfigPolicyGVK = buildKgatewayGvk("BackendConfigPolicy")
+	RouteTableRecordGVK    = buildKgatewayGvk("RouteTableRecord")
 	GatewayParametersGVR   = GatewayParametersGVK.GroupVersion().WithResource("gatewayparameters")
 	GatewayExtensionGVR    = GatewayExtensionGVK.GroupVersion().WithResource("gatewayextensions")
 	DirectResponseGVR      = DirectResponseGVK.GroupVersion().WithResource("directresponses")
@@ -35,6 +36,7 @@ var (
 	TrafficPolicyGVR       = TrafficPolicyGVK.GroupVersion().WithResource("trafficpolicies")
 	ListenerPolicyGVR      = ListenerPolicyGVK.GroupVersion().WithResource("listenerpolicies")
 	BackendConfigPolicyGVR = BackendConfigPolicyGVK.GroupVersion().WithResource("backendconfigpolicies")
+	RouteTableRecordGVR    = RouteTableRecordGVK.GroupVersion().WithResource("routetablerecords")
 )
 
 // GVKToGVR maps a known kgateway GVK to its corresponding GVR
@@ -66,6 +68,8 @@ func GVKToGVR(gvk schema.GroupVersionKind) (schema.GroupVersionResource, error) 
 		return ListenerPolicyGVR, nil
 	case BackendConfigPolicyGVK:
 		return BackendConfigPolicyGVR, nil
+	case RouteTableRecordGVK:
+		return RouteTableRecordGVR, nil
 	case VerticalPodAutoscalerGVK:
 		return VerticalPodAutoscalerGVR, nil
 	default:

@@ -861,7 +861,7 @@ func (h *httpRouteConfigurationTranslator) runVhostPlugins(
 	// first in the merge, which misattributes status for every other parent sharing
 	// the port. virtualHost.ParentRef is the listener that actually won this vhost.
 	errs := applyPolicies(h.pluginPass, &virtualHost.AttachedPolicies, &policyApplyOptions{
-		reporter:    h.reporter,
+		reporter:     h.reporter,
 		ancestorRef:  virtualHost.ParentRef.PolicyAncestorRef,
 		skipErrored:  true,
 		metadata:     &out.Metadata,
@@ -914,7 +914,7 @@ func (h *httpRouteConfigurationTranslator) runRoutePlugins(
 	var pctx *ir.RouteContext
 	var pctxPass *TranslationPass
 	errs := applyPolicies(h.pluginPass, &attachedPolicies, &policyApplyOptions{
-		reporter:    h.reporter,
+		reporter:     h.reporter,
 		ancestorRef:  routeAncestorRef(in, h.listener.PolicyAncestorRef),
 		skipErrored:  true,
 		metadata:     &out.Metadata,

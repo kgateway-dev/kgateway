@@ -1,0 +1,80 @@
+# The route table mode is ALL and weighted route precedence is on.
+#
+# Input:
+# - infra/any-method-route has route weight 10, so its matches are evaluated before
+#   the matches of routes with no weight:
+#   - rule 0: PathPrefix /items, any method
+#   - rule 1: PathPrefix /reports, method GET
+# - infra/method-route has no weight:
+#   - rule 0, match 0: PathPrefix /items, method GET
+#   - rule 0, match 1: PathPrefix /items, method POST, header x-env: prod
+#   - rule 1: PathPrefix /reports, any method
+#
+# Expected route table:
+# - infra/any-method-route rules 0 and 1 are forwarded
+# - infra/method-route rule 0, matches 0 and 1 are shadowed by infra/any-method-route
+#   rule 0
+# - infra/method-route rule 1 (/reports) is forwarded: the earlier match takes only
+#   its GET requests
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: any-method-route
+  namespace: infra
+  annotations:
+    kgateway.dev/route-weight: "10"
+spec:
+  parentRefs:
+  - name: example-gateway
+  hostnames:
+  - "example.com"
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /items
+    backendRefs:
+    - name: example-svc
+      port: 80
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /reports
+      method: GET
+    backendRefs:
+    - name: example-svc
+      port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: method-route
+  namespace: infra
+spec:
+  parentRefs:
+  - name: example-gateway
+  hostnames:
+  - "example.com"
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /items
+      method: GET
+    - path:
+        type: PathPrefix
+        value: /items
+      method: POST
+      headers:
+      - name: x-env
+        value: prod
+    backendRefs:
+    - name: example-svc
+      port: 80
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /reports
+    backendRefs:
+    - name: example-svc
+      port: 80

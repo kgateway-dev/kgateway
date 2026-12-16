@@ -80,6 +80,8 @@ type ProxySyncer struct {
 
 	// routeTableConsumers are the consumers registered with WithRouteTableConsumer.
 	routeTableConsumers []RouteTableConsumer
+	// routeTables is nil when the route table is off and no consumer is registered.
+	routeTables krt.Collection[ir.GatewayRouteTable]
 
 	waitForSync []cache.InformerSynced
 	ready       atomic.Bool
@@ -390,11 +392,11 @@ func (s *ProxySyncer) Init(ctx context.Context, krtopts krtutil.KrtOptions) {
 	// Publish the route tables when the setting or a consumer asks for them.
 	routeTableMode := s.commonCols.Settings.RouteTableMode
 	if len(s.routeTableConsumers) > 0 || routeTableMode == apisettings.RouteTableAnnotated || routeTableMode == apisettings.RouteTableAll {
-		routeTables := krt.NewCollection(translationOutputs, func(_ krt.HandlerContext, output gatewayTranslationOutput) *ir.GatewayRouteTable {
+		s.routeTables = krt.NewCollection(translationOutputs, func(_ krt.HandlerContext, output gatewayTranslationOutput) *ir.GatewayRouteTable {
 			return output.RouteTable
 		}, krtopts.ToOptions("GatewayRouteTables")...)
 		for _, consume := range s.routeTableConsumers {
-			consume(routeTables)
+			consume(s.routeTables)
 		}
 	}
 	epPerClient := NewPerClientEnvoyEndpoints(
@@ -623,6 +625,12 @@ func (s *ProxySyncer) StatusContributionsByTarget() krt.Index[reports.StatusKey,
 // WaitForSync returns a list of functions that can be used to determine if all its informers have synced.
 // This is useful for determining if caches have synced.
 // It must be called only after `Init()`.
+// RouteTables returns the per-Gateway route tables. It is nil until Init has run, and
+// when the route table is off and no consumer is registered.
+func (s *ProxySyncer) RouteTables() krt.Collection[ir.GatewayRouteTable] {
+	return s.routeTables
+}
+
 func (s *ProxySyncer) CacheSyncs() []cache.InformerSynced {
 	return s.waitForSync
 }

@@ -1,0 +1,70 @@
+# The route table mode is ALL and weighted route precedence is on.
+#
+# Input:
+# - infra/broad-route has route weight 10, so its match is evaluated before the
+#   matches of routes with no weight:
+#   - PathPrefix /api
+# - infra/narrow-route has no weight:
+#   - rule 0: Exact /api/users
+#   - rule 1: PathPrefix /api/orders
+#   - rule 2: Exact /apiv2
+#
+# Expected route table:
+# - infra/broad-route rule 0 (/api) is forwarded and has order 0
+# - infra/narrow-route rule 0 (/api/users) is shadowed by infra/broad-route rule 0
+# - infra/narrow-route rule 1 (/api/orders) is shadowed by infra/broad-route rule 0
+# - infra/narrow-route rule 2 (/apiv2) is forwarded: /api does not match it, because
+#   a prefix matches whole path segments
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: broad-route
+  namespace: infra
+  annotations:
+    kgateway.dev/route-weight: "10"
+spec:
+  parentRefs:
+  - name: example-gateway
+  hostnames:
+  - "example.com"
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /api
+    backendRefs:
+    - name: example-svc
+      port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: narrow-route
+  namespace: infra
+spec:
+  parentRefs:
+  - name: example-gateway
+  hostnames:
+  - "example.com"
+  rules:
+  - matches:
+    - path:
+        type: Exact
+        value: /api/users
+    backendRefs:
+    - name: example-svc
+      port: 80
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /api/orders
+    backendRefs:
+    - name: example-svc
+      port: 80
+  - matches:
+    - path:
+        type: Exact
+        value: /apiv2
+    backendRefs:
+    - name: example-svc
+      port: 80

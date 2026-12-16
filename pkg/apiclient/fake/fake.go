@@ -126,6 +126,7 @@ func filterObjects(objects ...client.Object) (istio []client.Object, kgw []clien
 			*kgateway.GatewayExtension,
 			*kgateway.GatewayParameters,
 			*kgateway.ListenerPolicy,
+			*kgateway.RouteTableRecord,
 			*kgateway.TrafficPolicy:
 			kgw = append(kgw, obj)
 		default:
@@ -270,6 +271,8 @@ func kindForSeededCRD(resource schema.GroupVersionResource) string {
 		return wellknown.GatewayExtensionGVK.Kind
 	case wellknown.GatewayParametersGVR:
 		return wellknown.GatewayParametersGVK.Kind
+	case wellknown.RouteTableRecordGVR:
+		return wellknown.RouteTableRecordGVK.Kind
 	default:
 		return resource.Resource
 	}

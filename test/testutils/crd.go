@@ -58,6 +58,7 @@ var AllCRDs = []schema.GroupVersionResource{
 	wellknown.DirectResponseGVR,
 	wellknown.GatewayExtensionGVR,
 	wellknown.GatewayParametersGVR,
+	wellknown.RouteTableRecordGVR,
 }
 
 const (

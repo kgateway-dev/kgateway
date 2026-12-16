@@ -1,0 +1,61 @@
+# The route table mode is ANNOTATED.
+#
+# Input:
+# - infra/unannotated-older has no annotation. It is older: the test sets creation
+#   times in file order.
+#   - PathPrefix /t
+# - infra/annotated-newer has the kgateway.dev/route-table annotation and the same
+#   hostname:
+#   - rule 0: PathPrefix /t
+#   - rule 1: PathPrefix /u
+#
+# Expected route table:
+# - infra/annotated-newer rule 0 (/t) is shadowed by infra/unannotated-older rule 0
+# - infra/annotated-newer rule 1 (/u) is forwarded
+# - infra/unannotated-older is not recorded
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: unannotated-older
+  namespace: infra
+spec:
+  parentRefs:
+  - name: example-gateway
+  hostnames:
+  - "example.com"
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /t
+    backendRefs:
+    - name: example-svc
+      port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: annotated-newer
+  namespace: infra
+  annotations:
+    kgateway.dev/route-table: "true"
+spec:
+  parentRefs:
+  - name: example-gateway
+  hostnames:
+  - "example.com"
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /t
+    backendRefs:
+    - name: example-svc
+      port: 80
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /u
+    backendRefs:
+    - name: example-svc
+      port: 80

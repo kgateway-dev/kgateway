@@ -176,7 +176,8 @@ RouteTable:
           value: /a/1
       matchIndex: 0
       servers:
-      - listener~80~listener~80~example_com
+      - name: listener~80~listener~80~example_com
+        order: 0
     policies:
     - fields:
       - extProc
@@ -217,7 +218,8 @@ RouteTable:
       match: {}
       matchIndex: 0
       servers:
-      - listener~80~listener~80~example_com
+      - name: listener~80~listener~80~example_com
+        order: 1
     policies:
     - fields:
       - rateLimit.local

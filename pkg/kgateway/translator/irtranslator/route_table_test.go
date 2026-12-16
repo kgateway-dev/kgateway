@@ -89,22 +89,69 @@ func TestRouteTableMatchAction(t *testing.T) {
 	}}
 	server := ir.RouteTableServer{Name: "server"}
 
+	// One route is shadowed by rule 2, match 1 of default/earlier.
+	shadowing := &recordedRoute{
+		in: ir.HttpRouteRuleMatchIR{
+			Parent: &ir.HttpRouteIR{ObjectSource: ir.ObjectSource{
+				Group:     "gateway.networking.k8s.io",
+				Kind:      "HTTPRoute",
+				Namespace: "default",
+				Name:      "earlier",
+			}},
+			SpecRuleIndex:  2,
+			SpecMatchIndex: 1,
+		},
+		out: forward,
+	}
+	shadowedBy := &ir.RouteTableMatchRef{
+		Route:      ir.RouteTableObjectRef{Group: "gateway.networking.k8s.io", Kind: "HTTPRoute", Namespace: "default", Name: "earlier"},
+		RuleIndex:  2,
+		MatchIndex: 1,
+	}
+
 	tests := []struct {
-		name        string
-		route       *recordedRoute
-		server      ir.RouteTableServer
-		wantAction  string
-		wantMessage string
+		name           string
+		route          *recordedRoute
+		server         ir.RouteTableServer
+		wantAction     string
+		wantMessage    string
+		wantOrder      *int
+		wantShadowedBy *ir.RouteTableMatchRef
 	}{
-		{name: "forward", route: &recordedRoute{out: forward}, server: server, wantAction: ir.RouteTableActionForward},
-		{name: "redirect", route: &recordedRoute{out: redirect}, server: server, wantAction: ir.RouteTableActionRedirect},
-		{name: "direct response", route: &recordedRoute{out: direct}, server: server, wantAction: ir.RouteTableActionDirectResponse},
+		{name: "forward", route: &recordedRoute{out: forward}, server: server, wantAction: ir.RouteTableActionForward, wantOrder: new(0)},
+		{name: "redirect", route: &recordedRoute{out: redirect}, server: server, wantAction: ir.RouteTableActionRedirect, wantOrder: new(1)},
+		{
+			name:       "direct response",
+			route:      &recordedRoute{out: direct},
+			server:     server,
+			wantAction: ir.RouteTableActionDirectResponse,
+			wantOrder:  new(2),
+		},
 		{
 			name:        "replaced route",
 			route:       &recordedRoute{out: replaced},
 			server:      server,
 			wantAction:  ir.RouteTableActionReplaced,
 			wantMessage: "invalid filter",
+			wantOrder:   new(3),
+		},
+		{
+			name:           "shadowed route",
+			route:          &recordedRoute{out: redirect, shadowedBy: shadowing},
+			server:         server,
+			wantAction:     ir.RouteTableActionShadowed,
+			wantMessage:    ir.RouteTableShadowedMessage,
+			wantOrder:      new(1),
+			wantShadowedBy: shadowedBy,
+		},
+		{
+			name:           "shadowed route that was replaced",
+			route:          &recordedRoute{out: replaced, shadowedBy: shadowing},
+			server:         server,
+			wantAction:     ir.RouteTableActionShadowed,
+			wantMessage:    ir.RouteTableShadowedMessage,
+			wantOrder:      new(3),
+			wantShadowedBy: shadowedBy,
 		},
 		{
 			name:        "dropped during translation",
@@ -131,11 +178,18 @@ func TestRouteTableMatchAction(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			// The order is set for the routes of a server that was not replaced.
+			if !tt.server.Replaced {
+				setRouteOrder([]*recordedRoute{tt.route}, final)
+			}
+
 			got := recorder.match(tt.route, tt.server, final)
 
 			assert.Equal(t, tt.wantAction, got.Action)
 			assert.Equal(t, tt.wantMessage, got.Message)
-			assert.Equal(t, []string{"server"}, got.Servers)
+			assert.Equal(t, []ir.RouteTableMatchServer{{Name: "server", Order: tt.wantOrder}}, got.Servers)
+			assert.Equal(t, tt.wantShadowedBy, got.ShadowedBy)
+			assert.Nil(t, got.Rewrite)
 		})
 	}
 }

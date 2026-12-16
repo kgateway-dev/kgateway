@@ -437,9 +437,12 @@ type Settings struct {
 	EnableRouteSourceMetadata bool `split_words:"true" default:"false"`
 
 	// RouteTableMode selects which HTTPRoutes get a route table entry. The route table
-	// is kept in memory and shows, for each route rule, the listeners and hostnames it
-	// is served on, its delegation chain, its action and the policies applied to it.
-	// It is included in the admin server's /snapshots/krt output.
+	// shows, for each route rule, the listeners and hostnames it is served on, its
+	// position in Envoy's evaluation order, its delegation chain, its action, whether
+	// an earlier match shadows it, and the policies applied to it.
+	// The leader writes it to RouteTableRecord objects, one for each Gateway and route,
+	// in the route's namespace. It is also included in the admin server's
+	// /snapshots/krt output.
 	// Allowed values are OFF, ANNOTATED and ALL. Default is OFF.
 	//
 	// Note: This feature is experimental and subject to breaking changes in future releases.

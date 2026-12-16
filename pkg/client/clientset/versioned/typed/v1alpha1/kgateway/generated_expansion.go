@@ -14,4 +14,6 @@ type GatewayParametersExpansion interface{}
 
 type ListenerPolicyExpansion interface{}
 
+type RouteTableRecordExpansion interface{}
+
 type TrafficPolicyExpansion interface{}

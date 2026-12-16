@@ -93,15 +93,27 @@ type recordedVhost struct {
 	policies []ir.RouteTablePolicy
 	replaced bool
 	message  string
-	routes   []*recordedRoute
+	// routes holds every route of the virtual host, in translation order. Routes
+	// that are not recorded are kept for the shadowing check.
+	routes []*recordedRoute
 }
 
 type recordedRoute struct {
 	in ir.HttpRouteRuleMatchIR
+	// recorded is false for a route that gets no entry in the route table.
+	recorded bool
 	// out is nil when translation produced no Envoy route.
 	out      *envoyroutev3.Route
 	policies []ir.RouteTablePolicy
 	message  string
+
+	// final is the route as it is in the virtual host sent to the proxy, and order is
+	// its position there. Both are nil when the route is not in it. build sets them.
+	final *envoyroutev3.Route
+	order *int
+	// shadowedBy is an earlier route of the virtual host that matches every request
+	// this route would. build sets it.
+	shadowedBy *recordedRoute
 }
 
 type routeOutcome struct {
@@ -159,22 +171,17 @@ func (c *routeConfigRecorder) replace(message string) {
 	c.message = message
 }
 
-// beginRoute starts recording a route of the current virtual host. Delegating
+// beginRoute starts tracking a route of the current virtual host. Delegating
 // parents, routes without a source HTTPRoute and, in annotated mode, routes without
-// the annotation are not recorded.
+// the annotation are tracked but not recorded.
 func (c *routeConfigRecorder) beginRoute(in ir.HttpRouteRuleMatchIR) {
 	if c == nil || c.vhost == nil {
 		return
 	}
-	c.route = nil
 	c.lastDropMessage = ""
-	if in.Delegates || in.Parent == nil {
-		return
-	}
-	if c.mode != apisettings.RouteTableAll && !routeTableAnnotated(in) {
-		return
-	}
-	c.route = &recordedRoute{in: in}
+	recorded := !in.Delegates && in.Parent != nil &&
+		(c.mode == apisettings.RouteTableAll || routeTableAnnotated(in))
+	c.route = &recordedRoute{in: in, recorded: recorded}
 }
 
 // endRoute records the Envoy route that translation produced, or nil when the route
@@ -193,7 +200,7 @@ func (c *routeConfigRecorder) endRoute(out *envoyroutev3.Route) {
 
 // addRoutePolicies records the policies of one kind applied to the current route.
 func (c *routeConfigRecorder) addRoutePolicies(pols []ir.PolicyAtt, origins ir.MergeOrigins) {
-	if c == nil || c.route == nil {
+	if c == nil || c.route == nil || !c.route.recorded {
 		return
 	}
 	c.route.policies = appendRouteTablePolicies(c.route.policies, pols, origins)
@@ -323,9 +330,19 @@ func (r *routeTableRecorder) build() *ir.GatewayRouteTable {
 			}
 			final := newFinalRoutes(v.out)
 
+			// Find each route's position on a server that serves its own routes, and
+			// the routes that an earlier route shadows.
+			if !server.Replaced {
+				setRouteOrder(v.routes, final)
+				markShadowedRoutes(v.routes)
+			}
+
 			// Add each recorded route's outcome on this server.
 			used := false
 			for _, rr := range v.routes {
+				if !rr.recorded {
+					continue
+				}
 				match := c.match(rr, server, final)
 				addRouteTableMatch(table, routeIndex, rr, match)
 				used = true
@@ -406,18 +423,19 @@ func routeTableListenerRef(listener ir.Listener) ir.RouteTableObjectRef {
 
 // finalRoutes indexes the routes of a virtual host that is sent to the proxy.
 type finalRoutes struct {
-	byPointer map[*envoyroutev3.Route]struct{}
-	byName    map[string]*envoyroutev3.Route
+	// position is the index of each route in the virtual host.
+	position map[*envoyroutev3.Route]int
+	byName   map[string]*envoyroutev3.Route
 }
 
 func newFinalRoutes(vhost *envoyroutev3.VirtualHost) finalRoutes {
 	final := finalRoutes{
-		byPointer: map[*envoyroutev3.Route]struct{}{},
-		byName:    map[string]*envoyroutev3.Route{},
+		position: map[*envoyroutev3.Route]int{},
+		byName:   map[string]*envoyroutev3.Route{},
 	}
 	duplicate := map[string]struct{}{}
-	for _, route := range vhost.GetRoutes() {
-		final.byPointer[route] = struct{}{}
+	for i, route := range vhost.GetRoutes() {
+		final.position[route] = i
 		name := route.GetName()
 		if _, ok := final.byName[name]; ok {
 			duplicate[name] = struct{}{}
@@ -433,7 +451,7 @@ func newFinalRoutes(vhost *envoyroutev3.VirtualHost) finalRoutes {
 // find returns the route as it is sent to the proxy. A plugin may have replaced the
 // route object, in which case it is found by its name when that name is unique.
 func (f finalRoutes) find(route *envoyroutev3.Route) *envoyroutev3.Route {
-	if _, ok := f.byPointer[route]; ok {
+	if _, ok := f.position[route]; ok {
 		return route
 	}
 	if name := route.GetName(); name != "" {
@@ -447,7 +465,7 @@ func (c *routeConfigRecorder) match(rr *recordedRoute, server ir.RouteTableServe
 	match := ir.RouteTableMatch{
 		MatchIndex: rr.in.SpecMatchIndex,
 		Match:      rr.in.Match,
-		Servers:    []string{server.Name},
+		Servers:    []ir.RouteTableMatchServer{{Name: server.Name, Order: rr.order}},
 	}
 
 	// A replaced server answers every request with a 500.
@@ -469,6 +487,18 @@ func (c *routeConfigRecorder) match(rr *recordedRoute, server ir.RouteTableServe
 		match.Message = c.outcomes[rr.out].message
 		if match.Message == "" {
 			match.Message = routeTableRouteRemovedMessage
+		}
+		return match
+	}
+
+	// The route is programmed but an earlier route takes all of its requests.
+	if by := rr.shadowedBy; by != nil {
+		match.Action = ir.RouteTableActionShadowed
+		match.Message = ir.RouteTableShadowedMessage
+		match.ShadowedBy = &ir.RouteTableMatchRef{
+			Route:      routeTableRouteRef(by.in.Parent),
+			RuleIndex:  by.in.SpecRuleIndex,
+			MatchIndex: by.in.SpecMatchIndex,
 		}
 		return match
 	}
@@ -542,6 +572,7 @@ func addRouteTableMatch(table *ir.GatewayRouteTable, routeIndex map[string]int, 
 		routeIndex[key] = idx
 		table.Routes = append(table.Routes, ir.RouteTableRoute{
 			Route:     routeTableRouteRef(rr.in.Parent),
+			RouteUID:  routeTableRouteUID(rr.in.Parent),
 			RuleIndex: rr.in.SpecRuleIndex,
 			RuleName:  rr.in.RuleName,
 			Chain:     chain,
@@ -558,9 +589,10 @@ func addRouteTableMatch(table *ir.GatewayRouteTable, routeIndex map[string]int, 
 			existing.Action == match.Action &&
 			existing.Message == match.Message &&
 			reflect.DeepEqual(existing.Rewrite, match.Rewrite) &&
+			reflect.DeepEqual(existing.ShadowedBy, match.ShadowedBy) &&
 			reflect.DeepEqual(existing.Match, match.Match) {
 			for _, server := range match.Servers {
-				if !slices.Contains(existing.Servers, server) {
+				if !slices.ContainsFunc(existing.Servers, func(s ir.RouteTableMatchServer) bool { return s.Name == server.Name }) {
 					existing.Servers = append(existing.Servers, server)
 				}
 			}
@@ -568,6 +600,13 @@ func addRouteTableMatch(table *ir.GatewayRouteTable, routeIndex map[string]int, 
 		}
 	}
 	route.Matches = append(route.Matches, match)
+}
+
+func routeTableRouteUID(route *ir.HttpRouteIR) types.UID {
+	if route == nil || route.SourceObject == nil {
+		return ""
+	}
+	return route.SourceObject.GetUID()
 }
 
 func routeTableRouteRef(route *ir.HttpRouteIR) ir.RouteTableObjectRef {
@@ -631,19 +670,23 @@ func routeTableBackends(in ir.HttpRouteRuleMatchIR) []ir.RouteTableBackend {
 }
 
 // sortRouteTable orders the table so that two translations of the same input are equal.
+// The order the proxy evaluates matches in is each match's Order on a server.
 func sortRouteTable(table *ir.GatewayRouteTable) {
 	slices.SortFunc(table.Servers, func(a, b ir.RouteTableServer) int {
 		return cmp.Compare(a.Name, b.Name)
 	})
+	compareServers := func(a, b ir.RouteTableMatchServer) int {
+		return cmp.Compare(a.Name, b.Name)
+	}
 	for i := range table.Routes {
 		route := &table.Routes[i]
 		for j := range route.Matches {
-			slices.Sort(route.Matches[j].Servers)
+			slices.SortFunc(route.Matches[j].Servers, compareServers)
 		}
 		slices.SortStableFunc(route.Matches, func(a, b ir.RouteTableMatch) int {
 			return cmp.Or(
 				cmp.Compare(a.MatchIndex, b.MatchIndex),
-				slices.Compare(a.Servers, b.Servers),
+				slices.CompareFunc(a.Servers, b.Servers, compareServers),
 			)
 		})
 	}

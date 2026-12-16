@@ -58,6 +58,8 @@ func addKnownTypes(scheme *runtime.Scheme) error {
 		&GatewayParametersList{},
 		&ListenerPolicy{},
 		&ListenerPolicyList{},
+		&RouteTableRecord{},
+		&RouteTableRecordList{},
 		&TrafficPolicy{},
 		&TrafficPolicyList{},
 	)

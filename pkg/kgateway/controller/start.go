@@ -27,6 +27,7 @@ import (
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/extensions2/plugins/waypoint"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/extensions2/registry"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/proxy_syncer"
+	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/routetable"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/wellknown"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/xds"
 	"github.com/kgateway-dev/kgateway/v2/pkg/krtcollections"
@@ -192,6 +193,16 @@ func NewControllerBuilder(ctx context.Context, cfg StartConfig) (*ControllerBuil
 	if err := cfg.Manager.Add(bootstrap.NewController(cfg.Client)); err != nil {
 		setupLog.Error(err, "unable to add bootstrap controller runnable")
 		return nil, err
+	}
+
+	// Write the route table to RouteTableRecord objects when the setting turns it on.
+	routeTableMode := cfg.CommonCollections.Settings.RouteTableMode
+	if routeTableMode == apisettings.RouteTableAnnotated || routeTableMode == apisettings.RouteTableAll {
+		writer := routetable.NewWriter(cfg.Client, namespaces.GetPodNamespace(), proxySyncer.RouteTables(), cfg.KrtOptions)
+		if err := cfg.Manager.Add(writer); err != nil {
+			setupLog.Error(err, "unable to add route table record writer runnable")
+			return nil, err
+		}
 	}
 
 	setupLog.Info("starting controller builder")

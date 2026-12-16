@@ -133,6 +133,19 @@ func registerTypes() {
 		},
 	)
 	kubeclient.Register(
+		wellknown.RouteTableRecordGVR,
+		wellknown.RouteTableRecordGVK,
+		func(ctx context.Context, c kubeclient.ClientGetter, namespace string, o metav1.ListOptions) (runtime.Object, error) {
+			return c.(Client).Kgateway().GatewayKgateway().RouteTableRecords(namespace).List(ctx, o)
+		},
+		func(ctx context.Context, c kubeclient.ClientGetter, namespace string, o metav1.ListOptions) (watch.Interface, error) {
+			return c.(Client).Kgateway().GatewayKgateway().RouteTableRecords(namespace).Watch(ctx, o)
+		},
+		func(c kubeclient.ClientGetter, namespace string) kubetypes.WriteAPI[*kgateway.RouteTableRecord] {
+			return c.(Client).Kgateway().GatewayKgateway().RouteTableRecords(namespace)
+		},
+	)
+	kubeclient.Register(
 		wellknown.ListenerPolicyGVR,
 		wellknown.ListenerPolicyGVK,
 		func(ctx context.Context, c kubeclient.ClientGetter, namespace string, o metav1.ListOptions) (runtime.Object, error) {
