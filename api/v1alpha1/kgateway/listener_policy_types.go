@@ -101,6 +101,22 @@ type ListenerConfig struct {
 	// +optional
 	ProxyProtocol *ProxyProtocolConfig `json:"proxyProtocol,omitempty"`
 
+	// TLSFingerprinting configures the TLS inspector listener filter to compute fingerprints of the
+	// client's TLS Client Hello. Fingerprints identify the client's TLS stack, which helps WAFs, bot
+	// detection and backends behind the Gateway, since TLS terminates at the Gateway and they no
+	// longer see the Client Hello.
+	//
+	// The fingerprints are available as the %TLS_JA4_FINGERPRINT% and %TLS_JA3_FINGERPRINT%
+	// command operators, in access logs and in request header values, for example in an
+	// HTTPRoute RequestHeaderModifier that sets an x-ja4 header to "%TLS_JA4_FINGERPRINT%".
+	//
+	// It applies to listeners that accept TLS, both terminated and passthrough. The TLS inspector
+	// is shared by every listener on a port, so fingerprinting is enabled for the port when any
+	// listener on it enables it.
+	// See here for more information: https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/filters/listener/tls_inspector/v3/tls_inspector.proto
+	// +optional
+	TLSFingerprinting *TLSFingerprintingConfig `json:"tlsFingerprinting,omitempty"`
+
 	// TCPKeepalive configures OS-level TCP keepalive checks for downstream client connections accepted by this listener.
 	// +optional
 	TCPKeepalive *TCPKeepalive `json:"tcpKeepalive,omitempty"`
@@ -160,6 +176,29 @@ type ListenerDefaultConfig struct {
 	ClientCertificateValidation *ClientCertificateValidationConfig `json:"clientCertificateValidation,omitempty"`
 
 	ListenerConfig `json:",inline"`
+}
+
+// TLSFingerprintingConfig selects the TLS client fingerprints to compute.
+// +kubebuilder:validation:AtLeastOneOf=ja4;ja3
+type TLSFingerprintingConfig struct {
+	// JA4 computes the JA4 fingerprint of the TLS Client Hello. JA4 covers the TLS version,
+	// ciphers, extensions and ALPN, and stays stable when clients randomize the order of their
+	// extensions.
+	// See https://github.com/FoxIO-LLC/ja4 for more information.
+	//
+	// Defaults to false.
+	//
+	// +optional
+	JA4 *bool `json:"ja4,omitempty"`
+
+	// JA3 computes the JA3 fingerprint of the TLS Client Hello. JA3 is the older format and changes
+	// when clients randomize the order of their extensions, so prefer JA4 unless a consumer
+	// requires JA3.
+	//
+	// Defaults to false.
+	//
+	// +optional
+	JA3 *bool `json:"ja3,omitempty"`
 }
 
 // ProxyProtocolConfig configures the PROXY protocol listener filter.

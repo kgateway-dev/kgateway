@@ -109,6 +109,7 @@ func mergeListenerPolicy(
 ) {
 	mergeFuncs := []func(string, *listenerPolicy, *listenerPolicy, *ir.AttachedPolicyRef, ir.MergeOrigins, policy.MergeOptions, ir.MergeOrigins){
 		mergeProxyProtocol,
+		mergeTLSFingerprinting,
 		mergeTCPKeepalive,
 		mergePerConnectionBufferLimitBytes,
 		mergeTransportSocketConnectTimeout,
@@ -136,6 +137,22 @@ func mergeProxyProtocol(
 
 	p1.proxyProtocol = p2.proxyProtocol
 	mergeOrigins.SetOne(origin+"proxyProtocol", p2Ref, p2MergeOrigins)
+}
+
+func mergeTLSFingerprinting(
+	origin string,
+	p1, p2 *listenerPolicy,
+	p2Ref *ir.AttachedPolicyRef,
+	p2MergeOrigins ir.MergeOrigins,
+	opts policy.MergeOptions,
+	mergeOrigins ir.MergeOrigins,
+) {
+	if !policy.IsMergeable(p1.tlsInspector, p2.tlsInspector, opts) {
+		return
+	}
+
+	p1.tlsInspector = p2.tlsInspector
+	mergeOrigins.SetOne(origin+"tlsFingerprinting", p2Ref, p2MergeOrigins)
 }
 
 func mergePerConnectionBufferLimitBytes(
