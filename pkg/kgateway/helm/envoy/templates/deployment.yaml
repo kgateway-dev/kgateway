@@ -65,20 +65,20 @@ spec:
         - $(POD_NAME).$(POD_NAMESPACE)
         {{- with $gateway.logLevel }}
         - "--log-level"
-        - "{{ . }}"
+        - {{ . | quote }}
         {{- end }}{{/* with $gateway.logLevel */}}
         {{- with $gateway.componentLogLevel }}
         - "--component-log-level"
-        - "{{ . }}"
+        - {{ . | quote }}
         {{- end }}{{/* with $gateway.componentLogLevel */}}
         {{- with $gateway.extraArgs }}
         {{- range . }}
         - {{ . | quote }}
         {{- end }}
         {{- end }}{{/* with $gateway.extraArgs */}}
-        image: "{{ template "kgateway.gateway.image" $gateway.image }}"
+        image: {{ include "kgateway.gateway.image" $gateway.image | quote }}
         {{- if $gateway.image.pullPolicy }}
-        imagePullPolicy: {{ $gateway.image.pullPolicy }}
+        imagePullPolicy: {{ $gateway.image.pullPolicy | quote }}
         {{- end }}
         volumeMounts:
         - mountPath: /etc/envoy
@@ -111,8 +111,18 @@ spec:
               fieldPath: spec.nodeName
         - name: ENVOY_UID
           value: "0"
+        {{- $otelAttrs := "service.namespace=$(POD_NAMESPACE),service.instance.id=$(POD_UID)," }}
+        {{- if .Chart.AppVersion }}
+        {{- $otelAttrs = printf "%sservice.version=%s," $otelAttrs .Chart.AppVersion }}
+        {{- end }}
+        {{- $otelAttrs = printf "%sk8s.namespace.name=$(POD_NAMESPACE),k8s.pod.name=$(POD_NAME),k8s.pod.uid=$(POD_UID),k8s.node.name=$(NODE_NAME),k8s.deployment.name=%s,k8s.container.name=%s" $otelAttrs (include "kgateway.gateway.fullname" .) .Chart.Name }}
+        {{- range $gateway.env }}
+        {{- if and (eq .name "OTEL_RESOURCE_ATTRIBUTES") .value }}
+        {{- $otelAttrs = printf "%s,%s" $otelAttrs .value }}
+        {{- end }}
+        {{- end }}
         - name: OTEL_RESOURCE_ATTRIBUTES
-          value: "service.namespace=$(POD_NAMESPACE),service.instance.id=$(POD_UID),{{- if .Chart.AppVersion }}service.version={{ .Chart.AppVersion }},{{- end }}k8s.namespace.name=$(POD_NAMESPACE),k8s.pod.name=$(POD_NAME),k8s.pod.uid=$(POD_UID),k8s.node.name=$(NODE_NAME),k8s.deployment.name={{ include "kgateway.gateway.fullname" . }},k8s.container.name={{ .Chart.Name }}{{- range $gateway.env }}{{- if and (eq .name "OTEL_RESOURCE_ATTRIBUTES") .value }},{{ .value }}{{- end }}{{- end }}"
+          value: {{ $otelAttrs | quote }}
 {{- if $gateway.env }}
 {{- $filteredEnv := list }}
 {{- range $gateway.env }}
@@ -161,9 +171,9 @@ spec:
 {{- end }}
 {{- if and $gateway.istio.enabled ($gateway.sdsContainer).image }}
       - name: sds
-        image: "{{ template "kgateway.gateway.image" $gateway.sdsContainer.image }}"
+        image: {{ include "kgateway.gateway.image" $gateway.sdsContainer.image | quote }}
         {{- if $gateway.sdsContainer.image.pullPolicy }}
-        imagePullPolicy: {{ $gateway.sdsContainer.image.pullPolicy }}
+        imagePullPolicy: {{ $gateway.sdsContainer.image.pullPolicy | quote }}
         {{- end }}
         env:
           - name: POD_NAME
@@ -179,7 +189,7 @@ spec:
           - name: ISTIO_MTLS_SDS_ENABLED
             value: "true"
           - name: LOG_LEVEL
-            value: {{ $gateway.sdsContainer.sdsBootstrap.logLevel }}
+            value: {{ $gateway.sdsContainer.sdsBootstrap.logLevel | quote }}
         ports:
           - containerPort: 8234
             name: sds
@@ -212,9 +222,9 @@ spec:
           - mountPath: /etc/istio-certs/
             name: istio-certs
       - name: istio-proxy
-        image: "{{ template "kgateway.gateway.image" $gateway.istioContainer.image }}"
+        image: {{ include "kgateway.gateway.image" $gateway.istioContainer.image | quote }}
         {{- if $gateway.istioContainer.image.pullPolicy }}
-        imagePullPolicy: {{ $gateway.istioContainer.image.pullPolicy }}
+        imagePullPolicy: {{ $gateway.istioContainer.image.pullPolicy | quote }}
         {{- end }}
         args:
           - proxy
@@ -229,7 +239,7 @@ spec:
           - 45s
           - --parentShutdownDuration
           - 1m0s
-          - --proxyLogLevel={{ $gateway.istioContainer.logLevel }}
+          - {{ printf "--proxyLogLevel=%s" ($gateway.istioContainer.logLevel | default "") | quote }}
           - --proxyComponentLogLevel=misc:error
           - --connectTimeout
           - 10s
@@ -246,14 +256,14 @@ spec:
           - name: PILOT_CERT_PROVIDER
             value: istiod
           - name: CA_ADDR
-            value: {{ $gateway.istioContainer.istioDiscoveryAddress }}
+            value: {{ $gateway.istioContainer.istioDiscoveryAddress | quote }}
           - name: ISTIO_META_MESH_ID
-            value: {{ $gateway.istioContainer.istioMetaMeshId }}
+            value: {{ $gateway.istioContainer.istioMetaMeshId | quote }}
           - name: ISTIO_META_CLUSTER_ID
-            value: {{ $gateway.istioContainer.istioMetaClusterId }}
+            value: {{ $gateway.istioContainer.istioMetaClusterId | quote }}
           - name: PROXY_CONFIG
             value: |
-              {"discoveryAddress": {{ $gateway.istioContainer.istioDiscoveryAddress }} }
+              {"discoveryAddress": {{ $gateway.istioContainer.istioDiscoveryAddress | quote }} }
           - name: POD_NAME
             valueFrom:
               fieldRef:

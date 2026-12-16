@@ -146,6 +146,40 @@ fn test_parse_cookie_string_whitespace_trimmed() {
 }
 
 #[test]
+fn test_parse_cookie_string_tab_trimmed() {
+    let cookies = parse_cookie_string("\tsession\t=\tabc123\t;\tuser=johndoe");
+    assert_eq!(cookies.get("session"), Some(&"abc123".to_string()));
+    assert_eq!(cookies.get("user"), Some(&"johndoe".to_string()));
+}
+
+#[test]
+fn test_parse_cookie_string_non_http_whitespace_not_trimmed() {
+    // Only SP and HTAB are whitespace in a Cookie header. A name padded with
+    // anything else str::trim() would strip is a different cookie and must
+    // not shadow the real one.
+    for ws in [
+        '\u{0b}', '\u{0c}', '\u{85}', '\u{a0}', '\u{1680}', '\u{2000}', '\u{2028}', '\u{202f}',
+        '\u{205f}', '\u{3000}',
+    ] {
+        let cookies = parse_cookie_string(&format!(
+            "{ws}tenant=evil; tenant{ws}=evil; tenant=good; other=val{ws}"
+        ));
+        assert_eq!(cookies.get("tenant"), Some(&"good".to_string()), "{ws:?}");
+        assert_eq!(
+            cookies.get(format!("{ws}tenant").as_str()),
+            Some(&"evil".to_string()),
+            "{ws:?}"
+        );
+        assert_eq!(
+            cookies.get(format!("tenant{ws}").as_str()),
+            Some(&"evil".to_string()),
+            "{ws:?}"
+        );
+        assert_eq!(cookies.get("other"), Some(&format!("val{ws}")), "{ws:?}");
+    }
+}
+
+#[test]
 fn test_parse_cookies_from_header_map_missing_cookie() {
     let headers: HashMap<String, Vec<String>> = HashMap::new();
     let cookies = parse_cookies_from_header_map(&headers, false);
@@ -189,6 +223,20 @@ fn test_parse_cookies_from_header_map_case_insensitive() {
     assert_eq!(cookies.get("session"), Some(&"abc".to_string()));
     assert_eq!(cookies.get("user"), Some(&"johndoe".to_string()));
     assert_eq!(cookies.get("Session"), None);
+}
+
+#[test]
+fn test_parse_cookies_from_header_map_case_insensitive_ascii_only() {
+    // U+212A KELVIN SIGN lowercases to ASCII 'k' under Unicode case mapping;
+    // it must not make "to\u{212a}en" shadow the "token" cookie.
+    let mut headers: HashMap<String, Vec<String>> = HashMap::new();
+    headers.insert(
+        "cookie".to_string(),
+        vec!["to\u{212a}en=evil; TOKEN=good".to_string()],
+    );
+    let cookies = parse_cookies_from_header_map(&headers, true);
+    assert_eq!(cookies.get("token"), Some(&"good".to_string()));
+    assert_eq!(cookies.get("to\u{212a}en"), Some(&"evil".to_string()));
 }
 
 #[test]

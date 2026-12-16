@@ -40,6 +40,12 @@ spec:
           value: "{{substring(\"in request\", 30)}}"
         - name: x-substring-invalid2
           value: "{{substring(\"in request\", 3, 60)}}"
+        - name: x-substring-suffix
+          value: '{{ substring(request_header("x-substring-input"), 1) }}'
+        - name: x-substring-characters
+          value: '{{ substring(request_header("x-substring-input"), 1, 2) }}'
+        - name: x-substring-third
+          value: '{{ substring(request_header("x-substring-input"), 2, 1) }}'
         - name: x-env
           value: "{{env(\"POD_NAMESPACE\")}}/{{env(\"POD_NAME\")}}"
         - name: x-env-not-set
@@ -67,6 +73,12 @@ spec:
           value: "{{substring(\"in response\", 30)}}"
         - name: x-substring-invalid2
           value: "{{substring(\"in response\", 3, 70)}}"
+        - name: x-substring-suffix
+          value: '{{ substring(request_header("x-substring-input"), 1) }}'
+        - name: x-substring-characters
+          value: '{{ substring(request_header("x-substring-input"), 1, 2) }}'
+        - name: x-substring-third
+          value: '{{ substring(request_header("x-substring-input"), 2, 1) }}'
         - name: x-env
           value: "{{env(\"POD_NAMESPACE\")}}/{{env(\"POD_NAME\")}}"
         - name: x-env-not-set
