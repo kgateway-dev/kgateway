@@ -839,6 +839,14 @@ func (k TargetRefIndexKey) String() string {
 	return k.Group + "/" + k.Kind + "/" + k.Name + "/" + k.Namespace + "/" + k.SectionName
 }
 
+type emptySelectorTargetRefKey struct {
+	TargetRefIndexKey
+}
+
+func (k emptySelectorTargetRefKey) String() string {
+	return "empty-selector/" + k.TargetRefIndexKey.String()
+}
+
 // HTTPRouteSelector is used to lookup HttpRouteIR using one of the following ways:
 // - Only LabelValue
 // - Only Namespace
@@ -866,6 +874,7 @@ type policyAndIndex struct {
 	policies            krt.Collection[ir.PolicyWrapper]
 	policiesByTargetRef krt.Collection[ir.PolicyWrapper]
 	index               krt.Index[TargetRefIndexKey, ir.PolicyWrapper]
+	emptySelectorIndex  krt.Index[emptySelectorTargetRefKey, ir.PolicyWrapper]
 	forBackends         bool
 }
 type PolicyIndex struct {
@@ -941,10 +950,26 @@ func NewPolicyIndex(
 				return ret
 			})
 
+			emptySelectorIndex := krtpkg.UnnamedIndex(policiesByTargetRef, func(p ir.PolicyWrapper) []emptySelectorTargetRefKey {
+				var ret []emptySelectorTargetRefKey
+				for _, tr := range p.TargetRefs {
+					if tr.Name == "" && len(tr.MatchLabels) == 0 {
+						ret = append(ret, emptySelectorTargetRefKey{TargetRefIndexKey{
+							Group:       tr.Group,
+							Kind:        tr.Kind,
+							SectionName: tr.SectionName,
+							Namespace:   p.Namespace,
+						}})
+					}
+				}
+				return ret
+			})
+
 			index.availablePolicies[gk] = policyAndIndex{
 				policies:            policies,
 				policiesByTargetRef: policiesByTargetRef,
 				index:               targetRefIndex,
+				emptySelectorIndex:  emptySelectorIndex,
 				forBackends:         forBackends,
 			}
 			index.hasSyncedFuncs = append(index.hasSyncedFuncs, plugin.Policies.HasSynced)
@@ -990,23 +1015,29 @@ func (p *PolicyIndex) fetchByTargetRefLabels(
 		if onlyBackends && !policyCol.forBackends {
 			continue
 		}
-		policies := krt.Fetch(kctx, policyCol.policiesByTargetRef, krt.FilterIndex(policyCol.index, targetRef),
-			krt.FilterGeneric(func(a any) bool {
-				p := a.(ir.PolicyWrapper)
-				for _, ref := range p.TargetRefs {
-					targetRefKey := TargetRefIndexKey{
-						Group:       ref.Group,
-						Kind:        ref.Kind,
-						SectionName: ref.SectionName,
-						Namespace:   p.Namespace,
+		var policies []ir.PolicyWrapper
+		if len(targetLabels) == 0 {
+			policies = krt.Fetch(kctx, policyCol.policiesByTargetRef,
+				krt.FilterIndex(policyCol.emptySelectorIndex, emptySelectorTargetRefKey{targetRef}))
+		} else {
+			policies = krt.Fetch(kctx, policyCol.policiesByTargetRef, krt.FilterIndex(policyCol.index, targetRef),
+				krt.FilterGeneric(func(a any) bool {
+					p := a.(ir.PolicyWrapper)
+					for _, ref := range p.TargetRefs {
+						targetRefKey := TargetRefIndexKey{
+							Group:       ref.Group,
+							Kind:        ref.Kind,
+							SectionName: ref.SectionName,
+							Namespace:   p.Namespace,
+						}
+						if ref.Name == "" && targetRef == targetRefKey && labels.Instance(ref.MatchLabels).SubsetOf(labels.Instance(targetLabels)) {
+							return true
+						}
 					}
-					if targetRef == targetRefKey && labels.Instance(ref.MatchLabels).Match(targetLabels) {
-						return true
-					}
-				}
-				return false
-			}),
-		)
+					return false
+				}),
+			)
+		}
 		ret = append(ret, policies...)
 	}
 	return ret
@@ -1066,24 +1097,22 @@ func (p *PolicyIndex) getTargetingPoliciesMaybeForBackends(
 
 	policies := p.fetchByTargetRef(kctx, refIndexKey, onlyBackends)
 	// Lookup policies that select targetLabels
-	if len(targetLabels) > 0 {
-		refIndexKeyByNamespace := TargetRefIndexKey{
-			Group:       targetRef.Group,
-			Kind:        targetRef.Kind,
-			Namespace:   targetRef.Namespace,
-			SectionName: sectionName,
-		}
-		policiesByLabel := p.fetchByTargetRefLabels(kctx, refIndexKeyByNamespace, onlyBackends, targetLabels)
-		policies = append(policies, policiesByLabel...)
+	refIndexKeyByNamespace := TargetRefIndexKey{
+		Group:       targetRef.Group,
+		Kind:        targetRef.Kind,
+		Namespace:   targetRef.Namespace,
+		SectionName: sectionName,
+	}
+	policiesByLabel := p.fetchByTargetRefLabels(kctx, refIndexKeyByNamespace, onlyBackends, targetLabels)
+	policies = append(policies, policiesByLabel...)
 
-		// Check if policies defined in the global policy namespace target this ref.
-		// `targetRef.Namespace != p.globalPolicyNamespace` ensures we avoid a duplicate lookup as done
-		// above when targetRef.Namespace is the same as globalPolicyNamespace
-		if p.globalPolicyNamespace != "" && targetRef.Namespace != p.globalPolicyNamespace {
-			refIndexKeyByNamespace.Namespace = p.globalPolicyNamespace
-			globalPolicies := p.fetchByTargetRefLabels(kctx, refIndexKeyByNamespace, onlyBackends, targetLabels)
-			policies = append(policies, globalPolicies...)
-		}
+	// Check if policies defined in the global policy namespace target this ref.
+	// `targetRef.Namespace != p.globalPolicyNamespace` ensures we avoid a duplicate lookup as done
+	// above when targetRef.Namespace is the same as globalPolicyNamespace
+	if p.globalPolicyNamespace != "" && targetRef.Namespace != p.globalPolicyNamespace {
+		refIndexKeyByNamespace.Namespace = p.globalPolicyNamespace
+		globalPolicies := p.fetchByTargetRefLabels(kctx, refIndexKeyByNamespace, onlyBackends, targetLabels)
+		policies = append(policies, globalPolicies...)
 	}
 
 	for _, p := range policies {
