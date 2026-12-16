@@ -110,6 +110,7 @@ type ControllerBuilder struct {
 	mgr          ctrl.Manager
 	commoncol    *collections.CommonCollections
 	paramsStatus *reports.GatewayParametersStatus
+	deployStatus *reports.GatewayDeployStatus
 
 	ready atomic.Bool
 }
@@ -150,9 +151,11 @@ func NewControllerBuilder(ctx context.Context, cfg StartConfig) (*ControllerBuil
 	// This only effects metrics in the resources subsystem and is not required for other metrics.
 	metrics.StartResourceSyncMetricsProcessing(ctx)
 
-	// The deployer reports its verdict on each Gateway's parameters through the status
-	// contribution pipeline, so only the status syncer writes the Gateway's Accepted condition.
+	// The deployer reports its verdicts on each Gateway's parameters and resource applies
+	// through the status contribution pipeline, so only the status syncer writes the
+	// Gateway's Accepted and Programmed conditions.
 	paramsStatus := reports.NewGatewayParametersStatus(cfg.KrtOptions.ToOptions("GatewayParametersStatus")...)
+	deployStatus := reports.NewGatewayDeployStatus(cfg.KrtOptions.ToOptions("GatewayDeployStatus")...)
 
 	// Create the proxy syncer for the Gateway API resources
 	setupLog.Info("initializing proxy syncer")
@@ -166,7 +169,10 @@ func NewControllerBuilder(ctx context.Context, cfg StartConfig) (*ControllerBuil
 		cfg.SetupOpts.Cache,
 		cfg.Validator,
 		cfg.XDSClientState,
-		append(slices.Clone(cfg.StatusSyncerOptions), proxy_syncer.WithStatusContributions(paramsStatus.Contributions()))...,
+		append(slices.Clone(cfg.StatusSyncerOptions),
+			proxy_syncer.WithStatusContributions(paramsStatus.Contributions()),
+			proxy_syncer.WithStatusContributions(deployStatus.Contributions()),
+		)...,
 	)
 	proxySyncer.Init(ctx, cfg.KrtOptions)
 	if err := cfg.Manager.Add(proxySyncer); err != nil {
@@ -201,6 +207,7 @@ func NewControllerBuilder(ctx context.Context, cfg StartConfig) (*ControllerBuil
 		mgr:          cfg.Manager,
 		commoncol:    cfg.CommonCollections,
 		paramsStatus: paramsStatus,
+		deployStatus: deployStatus,
 	}
 
 	// wait for the ControllerBuilder to Start
@@ -279,6 +286,7 @@ func (c *ControllerBuilder) Build(ctx context.Context) error {
 		GatewayClassName:         c.cfg.GatewayClassName,
 		CertWatcher:              c.cfg.SetupOpts.CertWatcher,
 		GatewayParametersStatus:  c.paramsStatus,
+		GatewayDeployStatus:      c.deployStatus,
 	}
 
 	setupLog.Info("creating base gateway controller")

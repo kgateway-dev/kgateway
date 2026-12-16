@@ -49,6 +49,7 @@ func cloneGatewayReport(in *GatewayReport) *GatewayReport {
 		observedGeneration:   in.observedGeneration,
 		attachedListenerSets: in.attachedListenerSets,
 		parameters:           cloneGatewayParametersReport(in.parameters),
+		deploy:               cloneGatewayDeployReport(in.deploy),
 	}
 }
 
@@ -143,6 +144,7 @@ func gatewayReportEqual(a, b *GatewayReport) bool {
 	return a.observedGeneration == b.observedGeneration &&
 		a.attachedListenerSets == b.attachedListenerSets &&
 		gatewayParametersReportEqual(a.parameters, b.parameters) &&
+		gatewayDeployReportEqual(a.deploy, b.deploy) &&
 		conditionsEqual(a.conditions, b.conditions) &&
 		maps.EqualFunc(a.listeners, b.listeners, listenerReportEqual)
 }
