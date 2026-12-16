@@ -26,6 +26,9 @@ type policyApplyOptions struct {
 	// reportErrored is called with each group kind's attached policies, after their
 	// Accepted condition, to report policy errors beyond the policy's own status.
 	reportErrored func(policies []ir.PolicyAtt)
+	// recordMerged, when set, is called with each group kind's attached policies and their
+	// merge origins, for the route table record.
+	recordMerged func(policies []ir.PolicyAtt, mergeOrigins ir.MergeOrigins)
 }
 
 // applyPolicies drives the translation passes over the policies attached at one point of
@@ -68,6 +71,9 @@ func applyPolicyGroup(
 	}
 	var errs []error
 	policies, mergeOrigins := mergePolicies(pass, pols)
+	if opts.recordMerged != nil {
+		opts.recordMerged(pols, mergeOrigins)
+	}
 	for i := range policies {
 		pol := &policies[i]
 		if opts.skipErrored && len(pol.Errors) > 0 {
