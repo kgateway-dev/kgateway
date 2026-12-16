@@ -25,6 +25,10 @@ const (
 	// name objects that do not exist.
 	PolicyTargetNotFoundMsg = "Policy is not attached to targets that could not be resolved"
 
+	// PolicyNoMatchingTargets is the message reported on a policy whose selectors don't
+	// match any objects
+	PolicyNoMatchingTargets = "Could not find a matching target"
+
 	// PolicyStatusSummaryAncestorName is the kind and name of the synthetic ancestor entry
 	// PolicyStatusSummaryAncestorRef describes. It matches the name agentgateway uses for the
 	// same entry so tooling can match one constant across both.
