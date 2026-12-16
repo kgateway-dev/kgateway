@@ -66,6 +66,11 @@ Listeners:
               grpcService:
                 envoyGrpc:
                   clusterName: kube_default_ratelimit_8081
+                initialMetadata:
+                - key: bar
+                  value: baz
+                - key: foo
+                  value: bar
                 timeout: 0.200s
               transportApiVersion: V3
             timeout: 0.050s

@@ -62,6 +62,8 @@ spec:
         name: ext-proc-grpc
         namespace: default
         port: 4444
+      initialMetadata:
+        foobar: baz
 ---
 apiVersion: gateway.kgateway.dev/v1alpha1
 kind: TrafficPolicy

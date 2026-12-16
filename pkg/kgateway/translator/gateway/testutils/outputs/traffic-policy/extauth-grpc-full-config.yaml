@@ -78,6 +78,11 @@ Listeners:
             grpcService:
               envoyGrpc:
                 clusterName: kube_infra_ext-authz_9000
+              initialMetadata:
+              - key: bar
+                value: baz
+              - key: foo
+                value: bar
               retryPolicy:
                 numRetries: 3
                 retryBackOff:
