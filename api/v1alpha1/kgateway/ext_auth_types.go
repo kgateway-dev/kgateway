@@ -149,4 +149,20 @@ type ExtAuthProvider struct {
 	// +optional
 	// +kubebuilder:validation:MinLength=1
 	StatPrefix *string `json:"statPrefix,omitempty"`
+
+	// ShadowMode runs the auth service without enforcing its decisions.
+	// Envoy still calls the auth service and processes its response, but does
+	// not reject the request because of it: a denied response, an error, or an
+	// unreachable auth service lets the request through, so failOpen and
+	// statusOnError have no effect. Header and query parameter changes from an
+	// OK response are still applied to the request.
+	//
+	// Envoy records each decision in the request's filter state, under the key
+	// "ext_auth/<namespace>/<name>.shadow", where <namespace>/<name> identifies
+	// this GatewayExtension. Use it to compare a new auth service's decisions
+	// against production traffic before letting it deny requests.
+	// The default behavior is false.
+	// +optional
+	// +kubebuilder:default=false
+	ShadowMode bool `json:"shadowMode,omitempty"`
 }
