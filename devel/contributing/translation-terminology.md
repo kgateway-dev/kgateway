@@ -13,7 +13,7 @@ Prefer a precise two-word term over a bare noun plus an explanatory paragraph.
 |---|---|
 | **Gateway listener** | A Gateway API listener entry, such as `Gateway.spec.listeners[]`, not an Envoy resource. Use “Gateway API listener” on first mention if needed. |
 | **Envoy listener** | The generated xDS `Listener` containing filter chains. Do not assume one per Gateway listener. |
-| **IR listener / IR virtual host** | A translation representation. Use an exact type, such as `ir.Listener` or `ir.VirtualHost`, when discussing its fields or behavior. |
+| **IR listener / IR virtual host** | A translation representation. Use an exact type, such as `ir.ListenerIR` or `ir.VirtualHost`, when discussing its fields or behavior. |
 | **Gateway listener hostname** | The configured listener `hostname`. Its matching role depends on the protocol; it is not inherently an SNI value. |
 | **HTTPRoute hostname** | A configured `HTTPRoute.spec.hostnames[]` entry. Use the actual route kind: a **TLSRoute hostname** is an SNI pattern, not an HTTP authority constraint. |
 | **Effective hostname** | A hostname after route/listener hostname intersection. Distinguish it from the route's configured hostname when that difference matters. |
