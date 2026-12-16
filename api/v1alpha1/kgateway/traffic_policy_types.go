@@ -91,7 +91,7 @@ type TrafficPolicySpec struct {
 
 	// HeaderModifiers defines the policy to modify request and response headers.
 	// +optional
-	HeaderModifiers *shared.HeaderModifiers `json:"headerModifiers,omitempty"`
+	HeaderModifiers *HeaderModifiers `json:"headerModifiers,omitempty"`
 
 	// RequestMirror configures the behavior of request mirrors defined by
 	// HTTPRoute or GRPCRoute RequestMirror filters. It does not create request mirrors.
@@ -812,6 +812,33 @@ type LabelSelector struct {
 	// Label selector to select the target resource.
 	// +required
 	MatchLabels map[string]string `json:"matchLabels"`
+}
+
+// HeaderModifiers can be used to define the policy to modify request and response headers.
+// +kubebuilder:validation:AtLeastOneOf=request;response
+// +kubebuilder:validation:XValidation:message="filterStage.weight has no effect for headerModifiers and must be 0: a filter chain carries at most one header mutation filter, so there is nothing to break ties against",rule="!has(self.filterStage) || self.filterStage.weight == 0"
+type HeaderModifiers struct {
+	// Request modifies request headers.
+	// +optional
+	Request *shared.HTTPHeaderFilter `json:"request,omitempty"`
+
+	// Response modifies response headers.
+	// +optional
+	Response *shared.HTTPHeaderFilter `json:"response,omitempty"`
+
+	// FilterStage sets the header mutation filter's position in the HTTP filter chain.
+	// By default, it runs during the Route stage, after authentication, authorization,
+	// and rate limiting. Place it earlier, for example before AuthN, so that filters
+	// such as jwtAuth, apiKeyAuth, or extAuth see the modified request headers.
+	//
+	// Placement affects every route on the listener. If policies request different
+	// stages, the earliest wins, and a policy that does not set filterStage requests
+	// the default Route stage. Keep stages consistent or use separate listeners to
+	// avoid moving header modification earlier for other routes.
+	//
+	// filterStage.weight must be 0.
+	// +optional
+	FilterStage *FilterStageSpec `json:"filterStage,omitempty"`
 }
 
 // +kubebuilder:validation:ExactlyOneOf=maxRequestSize;disable

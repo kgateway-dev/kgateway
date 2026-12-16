@@ -170,18 +170,6 @@ type StringMatcher struct {
 	IgnoreCase *bool `json:"ignoreCase,omitempty"`
 }
 
-// HeaderModifiers can be used to define the policy to modify request and response headers.
-// +kubebuilder:validation:AtLeastOneOf=request;response
-type HeaderModifiers struct {
-	// Request modifies request headers.
-	// +optional
-	Request *HTTPHeaderFilter `json:"request,omitempty"`
-
-	// Response modifies response headers.
-	// +optional
-	Response *HTTPHeaderFilter `json:"response,omitempty"`
-}
-
 // HTTPHeaderFilter defines a filter that modifies the headers of an HTTP request or response.
 // Configuration to set or add multiple values for a header must use RFC 7230 header value
 // formatting, separating each value with a comma.
