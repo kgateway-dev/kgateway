@@ -115,21 +115,21 @@ Statuses:
       parents:
       - conditions:
         - lastTransitionTime: null
-          message: 'Not programmed, all SNI domains are owned by other routes: abc.example.com
-            (owned by TLSRoute default/exact-newer)'
-          reason: Conflicted
-          status: "False"
-          type: kgateway.dev/Programmed
+          message: ""
+          reason: Accepted
+          status: "True"
+          type: Accepted
         - lastTransitionTime: null
           message: Service default/missing-svc not found
           reason: BackendNotFound
           status: "False"
           type: ResolvedRefs
         - lastTransitionTime: null
-          message: Successfully accepted Route
-          reason: Accepted
-          status: "True"
-          type: Accepted
+          message: 'Not programmed, all SNI domains are owned by other routes: abc.example.com
+            (owned by TLSRoute default/exact-newer)'
+          reason: Conflicted
+          status: "False"
+          type: kgateway.dev/Programmed
         controllerName: kgateway
         parentRef:
           group: ""
@@ -139,16 +139,16 @@ Statuses:
       parents:
       - conditions:
         - lastTransitionTime: null
+          message: ""
+          reason: Accepted
+          status: "True"
+          type: Accepted
+        - lastTransitionTime: null
           message: 'Not programmed, all SNI domains are owned by other routes: abc.example.com
             (owned by TLSRoute default/exact-newer)'
           reason: Conflicted
           status: "False"
           type: kgateway.dev/Programmed
-        - lastTransitionTime: null
-          message: Successfully accepted Route
-          reason: Accepted
-          status: "True"
-          type: Accepted
         - lastTransitionTime: null
           message: Successfully resolved all references
           reason: ResolvedRefs

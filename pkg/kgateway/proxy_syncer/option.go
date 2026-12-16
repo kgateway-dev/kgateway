@@ -6,11 +6,13 @@ import (
 
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/statussync"
+	"github.com/kgateway-dev/kgateway/v2/pkg/reports"
 )
 
 type statusSyncerConfig struct {
 	statusRegistrations   []StatusRegistration
 	policyTargetResolvers policyTargetResolvers
+	statusContributions   []krt.Collection[reports.StatusContribution]
 	routeTableConsumers   []RouteTableConsumer
 }
 
@@ -59,6 +61,16 @@ func WithStatusRegistration(registration StatusRegistration) StatusSyncerOption 
 	return func(cfg *statusSyncerConfig) {
 		if registration != nil {
 			cfg.statusRegistrations = append(cfg.statusRegistrations, registration)
+		}
+	}
+}
+
+// WithStatusContributions adds status contributions produced outside translation, such as
+// the Gateway deployer's GatewayParametersStatus, to the ones the status syncer reduces.
+func WithStatusContributions(contributions krt.Collection[reports.StatusContribution]) StatusSyncerOption {
+	return func(cfg *statusSyncerConfig) {
+		if contributions != nil {
+			cfg.statusContributions = append(cfg.statusContributions, contributions)
 		}
 	}
 }

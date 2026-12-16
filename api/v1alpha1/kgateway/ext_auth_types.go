@@ -16,10 +16,13 @@ type ExtAuthPolicy struct {
 	// +optional
 	ExtensionRef *shared.NamespacedObjectReference `json:"extensionRef,omitempty"`
 
-	// WithRequestBody allows the request body to be buffered and sent to the auth service.
+	// WithRequestBody overrides how the request body is buffered and sent to the
+	// auth service referenced by extensionRef, on the routes this policy applies to.
+	// Set maxRequestBytes to buffer the body, or disable to turn off buffering that
+	// the GatewayExtension enables.
 	// Warning buffering has implications for streaming and therefore performance.
 	// +optional
-	WithRequestBody *ExtAuthBufferSettings `json:"withRequestBody,omitempty"`
+	WithRequestBody *ExtAuthRouteBufferSettings `json:"withRequestBody,omitempty"`
 
 	// Additional context for the auth service.
 	// +optional
@@ -53,6 +56,39 @@ type ExtAuthBufferSettings struct {
 	// +optional
 	// +kubebuilder:default=false
 	PackAsBytes bool `json:"packAsBytes,omitempty"`
+}
+
+// ExtAuthRouteBufferSettings configures request body buffering for one ext auth
+// provider on the routes a TrafficPolicy applies to. Exactly one of maxRequestBytes
+// or disable must be set.
+//
+// It has no packAsBytes: Envoy reads that setting only from the GatewayExtension.
+//
+// +kubebuilder:validation:ExactlyOneOf=maxRequestBytes;disable
+// +kubebuilder:validation:XValidation:rule="!(has(self.disable) && has(self.allowPartialMessage) && self.allowPartialMessage)",message="allowPartialMessage cannot be set when disable is set"
+type ExtAuthRouteBufferSettings struct {
+	// MaxRequestBytes sets the maximum size of a message body to buffer.
+	// Requests exceeding this size will receive HTTP 413 and not be sent to the auth service.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	MaxRequestBytes *int32 `json:"maxRequestBytes,omitempty"`
+
+	// AllowPartialMessage determines if partial messages should be allowed.
+	// When true, requests will be sent to the auth service even if they exceed maxRequestBytes.
+	// The default behavior is false.
+	// +optional
+	AllowPartialMessage bool `json:"allowPartialMessage,omitempty"`
+
+	// Disable turns off request body buffering that the GatewayExtension enables.
+	// The auth check then runs on headers alone: the request body is not sent to
+	// the auth service, and the GatewayExtension's maxRequestBytes limit does not
+	// apply. Use it for routes that carry large or streaming bodies.
+	//
+	// Unlike extAuth.disable, this follows normal policy priority: a policy that
+	// wins the merge for this provider replaces it, together with its
+	// contextExtensions.
+	// +optional
+	Disable *shared.PolicyDisable `json:"disable,omitempty"`
 }
 
 // ExtAuthProvider defines the configuration for an ExtAuth provider.

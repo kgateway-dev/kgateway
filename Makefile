@@ -381,28 +381,13 @@ osv-scan-local-images: ## Build images from the current branch and run OSV-Scann
 		OSV_SCAN_IMAGES="$(IMAGE_REGISTRY)/$(CONTROLLER_IMAGE_REPO):$(VERSION) $(IMAGE_REGISTRY)/$(SDS_IMAGE_REPO):$(VERSION) $(IMAGE_REGISTRY)/$(ENVOYINIT_IMAGE_REPO):$(VERSION)"
 
 #----------------------------------------------------------------------------------
-# Ginkgo Tests
+# Tests
 #----------------------------------------------------------------------------------
 
-FLAKE_ATTEMPTS ?= 3
-GINKGO_VERSION ?= $(shell echo $(shell go list -m github.com/onsi/ginkgo/v2) | cut -d' ' -f2)
-GINKGO_ENV ?= ACK_GINKGO_RC=true ACK_GINKGO_DEPRECATIONS=$(GINKGO_VERSION)
-
-GINKGO_FLAGS ?= -tags=purego --trace -progress -race --fail-fast -fail-on-pending --randomize-all --compilers=5 --flake-attempts=$(FLAKE_ATTEMPTS)
-GINKGO_REPORT_FLAGS ?= --json-report=test-report.json --junit-report=junit.xml -output-dir=$(OUTPUT_DIR)
-GINKGO_COVERAGE_FLAGS ?= --cover --covermode=atomic --coverprofile=coverage.cov
 TEST_PKG ?= ./... # Default to run all tests except e2e tests
 
-# This is a way for a user executing `make test` to be able to provide flags which we do not include by default
-# For example, you may want to run tests multiple times, or with various timeouts
-GINKGO_USER_FLAGS ?=
-GINKGO ?= go tool ginkgo
-
 .PHONY: test
-test: ## Run all tests with ginkgo, or only run the test package at {TEST_PKG} if it is specified
-	$(GO_TEST_ENV) $(GINKGO_ENV) $(GINKGO) -ldflags='$(LDFLAGS)' \
-		$(GINKGO_FLAGS) $(GINKGO_REPORT_FLAGS) $(GINKGO_USER_FLAGS) \
-		$(TEST_PKG)
+test: go-test ## Run all tests, or only run the test package at {TEST_PKG} if it is specified (alias for go-test)
 
 # To run only e2e tests, we restrict to ./test/e2e/tests. We say
 # '-tags=e2e' because untagged files contain unit tests cases, not e2e test
@@ -486,9 +471,8 @@ endif
 
 # https://go.dev/blog/cover#heat-maps
 .PHONY: test-with-coverage
-test-with-coverage: GINKGO_FLAGS += $(GINKGO_COVERAGE_FLAGS)
-test-with-coverage: test
-	go tool cover -html $(OUTPUT_DIR)/coverage.cov
+test-with-coverage: go-test-with-coverage
+	go tool cover -html $(OUTPUT_DIR)/cover.out
 
 .PHONY: golden-deployer
 golden-deployer:  ## Refreshes golden files for ./test/deployer snapshot testing
@@ -507,7 +491,6 @@ golden-helm:  ## Refreshes golden files for ./test/helm snapshot testing
 ## Refreshes golden files for translation testing
 golden-translator-%:
 	REFRESH_GOLDEN=true \
-	GINKGO_USER_FLAGS="--fail-on-pending=false" \
 	TEST_PKG=./pkg/kgateway/translator/$* \
 	$(MAKE) test
 
@@ -858,7 +841,8 @@ sds-docker: $(SDS_OUTPUT_DIR)/.docker-stamp-$(VERSION)-$(GOARCH)
 
 ENVOYINIT_DIR=cmd/envoyinit
 INTERNAL_ENVOYINIT_DIR=internal/envoyinit
-ENVOYINIT_SOURCES=$(call get_sources,$(ENVOYINIT_DIR) $(INTERNAL_ENVOYINIT_DIR))
+PKG_ENVOYINIT_DIR=pkg/envoyinit
+ENVOYINIT_SOURCES=$(call get_sources,$(ENVOYINIT_DIR) $(INTERNAL_ENVOYINIT_DIR) $(PKG_ENVOYINIT_DIR))
 ENVOYINIT_OUTPUT_DIR=$(OUTPUT_DIR)/$(ENVOYINIT_DIR)
 export ENVOYINIT_IMAGE_REPO ?= envoy-wrapper
 
@@ -1071,7 +1055,7 @@ release: ## Create a release using goreleaser
 	GORELEASER_CURRENT_TAG=$(GORELEASER_CURRENT_TAG) ENVOY_MODULES_CACHE_KEY=$(ENVOY_MODULES_CACHE_KEY) go tool -modfile=tools/go.mod goreleaser release $(GORELEASER_ARGS) --timeout $(GORELEASER_TIMEOUT)
 .PHONY: release-notes
 release-notes: ## Generate release notes (PREVIOUS_TAG required, CURRENT_TAG optional)
-	./hack/generate-release-notes.sh -p "$${PREVIOUS_TAG:-}" -c "$${CURRENT_TAG:-HEAD}"
+	go run ./hack/utils/releasenotes generate -p="$${PREVIOUS_TAG:-}" -c="$${CURRENT_TAG:-HEAD}"
 
 #----------------------------------------------------------------------------------
 # MARK: Development
@@ -1116,15 +1100,7 @@ CONFORMANCE_CHANNEL ?= experimental
 CONFORMANCE_VERSION ?= v1.7.0
 .PHONY: gw-api-crds
 gw-api-crds: ## Install the Gateway API CRDs. HACK: Use SSA to avoid the issue with the CRD annotations being too long.
-ifeq ($(shell echo $(CONFORMANCE_VERSION) | grep -q '^v[0-9]' && echo yes),yes)
-	kubectl apply --server-side -f "https://github.com/kubernetes-sigs/gateway-api/releases/download/$(CONFORMANCE_VERSION)/$(CONFORMANCE_CHANNEL)-install.yaml"
-else
-ifeq ($(CONFORMANCE_CHANNEL), standard)
-	kubectl apply --server-side --kustomize "https://github.com/kubernetes-sigs/gateway-api/config/crd?ref=$(CONFORMANCE_VERSION)"
-else
-	kubectl apply --server-side --kustomize "https://github.com/kubernetes-sigs/gateway-api/config/crd/$(CONFORMANCE_CHANNEL)?ref=$(CONFORMANCE_VERSION)"
-endif
-endif
+	./hack/install-gateway-api-crds.sh "$(CONFORMANCE_VERSION)" "$(CONFORMANCE_CHANNEL)"
 
 .PHONY: metallb
 metallb: ## Install the MetalLB load balancer

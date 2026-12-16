@@ -83,6 +83,9 @@ func (s *testingSuite) testOTelTracing(collectorPod string) {
 			`-> http.method: Str(GET)`,
 			`-> http.status_code: Str(200)`,
 			`-> upstream_cluster: Str(kube_httpbin_httpbin_8000)`,
+			// Span names rendered from the operation and upstreamOperation format strings in the ListenerPolicy
+			`Name           : GET www.example.com`,
+			`Name           : upstream www.example.com`,
 			// User provided in the ListenerPolicy
 			`-> service.name: Str(my:service)`,
 			// Default resource attributes set via OTEL_RESOURCE_ATTRIBUTES env var in the Helm chart

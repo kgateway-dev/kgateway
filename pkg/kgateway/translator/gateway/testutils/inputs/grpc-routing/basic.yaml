@@ -10,6 +10,24 @@ spec:
     - method:
         service: "example.grpc.Service"
         method: "ExampleMethod"
+    - method:
+        type: RegularExpression
+        service: foo|bar
+        method: Get
+    - method:
+        type: RegularExpression
+        service: Service
+        method: Get|List
+    - method:
+        type: RegularExpression
+        service: foo|bar
+    - method:
+        type: RegularExpression
+        method: Get|List
+    - method:
+        type: RegularExpression
+        service: foo|bar
+        method: Get|List
     backendRefs:
     - name: example-grpc-svc
       port: 9000

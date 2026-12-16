@@ -1,0 +1,87 @@
+# Two HTTPS listeners share port 443, so they share one Envoy listener: SNI
+# selects the filter chain, then the request authority selects the virtual
+# host. Only the admin listener requires a client certificate.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: gw-isolation
+  namespace: default
+spec:
+  gatewayClassName: kgateway
+  listeners:
+    - name: wildcard
+      protocol: HTTPS
+      port: 443
+      hostname: "*.example.com"
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: listener-isolation-wildcard
+      allowedRoutes:
+        namespaces:
+          from: Same
+    - name: admin
+      protocol: HTTPS
+      port: 443
+      hostname: admin.example.com
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: listener-isolation-admin
+      allowedRoutes:
+        namespaces:
+          from: Same
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: listener-isolation-admin-mtls
+  namespace: default
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: gw-isolation
+      sectionName: admin
+  default:
+    clientCertificateValidation:
+      mode: Require
+      caCertificateRefs:
+        - kind: Secret
+          name: listener-isolation-client-ca
+          group: ""
+---
+# No sectionName: the route attaches to both listeners, because both hostnames
+# cover admin.example.com. Only the admin listener's filter chain may serve it.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: listener-isolation-admin
+  namespace: default
+spec:
+  parentRefs:
+    - name: gw-isolation
+  hostnames:
+    - admin.example.com
+  rules:
+    - backendRefs:
+        - name: httpbin
+          port: 8000
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: listener-isolation-site
+  namespace: default
+spec:
+  parentRefs:
+    - name: gw-isolation
+      sectionName: wildcard
+  hostnames:
+    - site.example.com
+  rules:
+    - backendRefs:
+        - name: httpbin
+          port: 8000
