@@ -1,6 +1,7 @@
 package krtcollections
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"strconv"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	envoyclusterv3 "github.com/envoyproxy/go-control-plane/envoy/config/cluster/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"istio.io/istio/pkg/kube/krt"
@@ -23,10 +25,12 @@ import (
 
 	apisettings "github.com/kgateway-dev/kgateway/v2/api/settings"
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
+	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/shared"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/wellknown"
 	sdk "github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/krtutil"
+	pluginutils "github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/utils"
 )
 
 var (
@@ -769,4 +773,245 @@ func TestToAttachedPoliciesEmpty(t *testing.T) {
 	gk := schema.GroupKind{Group: "g", Kind: "K"}
 	merged.Append(ToAttachedPolicies([]ir.PolicyAtt{{GroupKind: gk}, {GroupKind: gk}}))
 	assert.Len(t, merged.Policies[gk], 2, "policies should still be grouped by kind")
+}
+
+func TestTargetSelectors(t *testing.T) {
+	routeGroup := gwv1.GroupVersion.Group
+
+	newRoute := func(labels map[string]string) *gwv1.HTTPRoute {
+		return &gwv1.HTTPRoute{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "httproute",
+				Namespace: "default",
+				Labels:    labels,
+			},
+		}
+	}
+
+	newTrafficPolicy := func(targetRefs []ir.PolicyRef) ir.PolicyWrapper {
+		return ir.PolicyWrapper{
+			ObjectSource: ir.ObjectSource{
+				Group:     wellknown.TrafficPolicyGVK.Group,
+				Kind:      wellknown.TrafficPolicyGVK.Kind,
+				Namespace: "default",
+				Name:      "policy",
+			},
+			Policy:     &kgateway.TrafficPolicy{},
+			PolicyIR:   fakePolicyIR{},
+			TargetRefs: targetRefs,
+		}
+	}
+
+	routeCases := []struct {
+		name           string
+		routeLabels    map[string]string
+		targetRefs     []ir.PolicyRef
+		expectedPolicy int
+	}{
+		{
+			name:           "empty_selector_matches_labeled_route",
+			routeLabels:    map[string]string{"app": "demo"},
+			targetRefs:     targetSelectorPolicyRefs(routeGroup, "HTTPRoute", map[string]string{}),
+			expectedPolicy: 1,
+		},
+		{
+			name:           "empty_selector_matches_unlabeled_route",
+			routeLabels:    nil,
+			targetRefs:     targetSelectorPolicyRefs(routeGroup, "HTTPRoute", map[string]string{}),
+			expectedPolicy: 1,
+		},
+		{
+			name:           "matching_selector_matches_route",
+			routeLabels:    map[string]string{"app": "demo"},
+			targetRefs:     targetSelectorPolicyRefs(routeGroup, "HTTPRoute", map[string]string{"app": "demo"}),
+			expectedPolicy: 1,
+		},
+		{
+			name:           "nonmatching_selector_skips_unlabeled_route",
+			routeLabels:    nil,
+			targetRefs:     targetSelectorPolicyRefs(routeGroup, "HTTPRoute", map[string]string{"app": "demo"}),
+			expectedPolicy: 0,
+		},
+		{
+			name:           "nonmatching_selector_skips_other_labels",
+			routeLabels:    map[string]string{"app": "other"},
+			targetRefs:     targetSelectorPolicyRefs(routeGroup, "HTTPRoute", map[string]string{"app": "demo"}),
+			expectedPolicy: 0,
+		},
+		{
+			name:           "named_ref_attaches_once",
+			routeLabels:    map[string]string{"app": "demo"},
+			targetRefs:     namedTargetPolicyRefs(routeGroup, "HTTPRoute", "httproute"),
+			expectedPolicy: 1,
+		},
+		{
+			name:           "named_ref_does_not_select_other_route",
+			routeLabels:    map[string]string{"app": "demo"},
+			targetRefs:     namedTargetPolicyRefs(routeGroup, "HTTPRoute", "other-route"),
+			expectedPolicy: 0,
+		},
+	}
+
+	for _, tt := range routeCases {
+		t.Run("route/"+tt.name, func(t *testing.T) {
+			rtidx := preRouteIndex(t, []any{
+				newRoute(tt.routeLabels),
+				newTrafficPolicy(tt.targetRefs),
+			})
+			h := rtidx.FetchHttp(krt.TestingDummyContext{}, "default", "httproute")
+			require.NotNil(t, h)
+			require.Len(t, h.AttachedPolicies.Policies[wellknown.TrafficPolicyGVK.GroupKind()], tt.expectedPolicy)
+		})
+	}
+
+	newService := func(labels map[string]string) *corev1.Service {
+		return &corev1.Service{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "backend-service",
+				Namespace: "default",
+				Labels:    labels,
+			},
+			Spec: corev1.ServiceSpec{
+				Ports: []corev1.ServicePort{{Name: "https", Port: 443}},
+			},
+		}
+	}
+
+	serviceCases := []struct {
+		name           string
+		serviceLabels  map[string]string
+		targetRefs     []ir.PolicyRef
+		expectedPolicy int
+	}{
+		{
+			name:           "empty_selector_matches_labeled_service",
+			serviceLabels:  map[string]string{"app": "demo"},
+			targetRefs:     targetSelectorPolicyRefs("", "Service", map[string]string{}),
+			expectedPolicy: 1,
+		},
+		{
+			name:           "empty_selector_matches_unlabeled_service",
+			serviceLabels:  nil,
+			targetRefs:     targetSelectorPolicyRefs("", "Service", map[string]string{}),
+			expectedPolicy: 1,
+		},
+		{
+			name:           "matching_selector_matches_service",
+			serviceLabels:  map[string]string{"app": "demo"},
+			targetRefs:     targetSelectorPolicyRefs("", "Service", map[string]string{"app": "demo"}),
+			expectedPolicy: 1,
+		},
+		{
+			name:           "nonmatching_selector_skips_unlabeled_service",
+			serviceLabels:  nil,
+			targetRefs:     targetSelectorPolicyRefs("", "Service", map[string]string{"app": "demo"}),
+			expectedPolicy: 0,
+		},
+		{
+			name:           "named_ref_attaches_once",
+			serviceLabels:  map[string]string{"app": "demo"},
+			targetRefs:     namedTargetPolicyRefs("", "Service", "backend-service"),
+			expectedPolicy: 1,
+		},
+		{
+			name:           "named_ref_does_not_select_other_service",
+			serviceLabels:  map[string]string{"app": "demo"},
+			targetRefs:     namedTargetPolicyRefs("", "Service", "other-service"),
+			expectedPolicy: 0,
+		},
+	}
+
+	for _, tt := range serviceCases {
+		t.Run("service/"+tt.name, func(t *testing.T) {
+			attached := attachTargetSelectorPoliciesToService(t, newService(tt.serviceLabels), tt.targetRefs)
+			require.Len(t, attached.Policies[wellknown.BackendConfigPolicyGVK.GroupKind()], tt.expectedPolicy)
+		})
+	}
+}
+
+func targetSelectorPolicyRefs(group, kind string, matchLabels map[string]string) []ir.PolicyRef {
+	return pluginutils.TargetRefsToPolicyRefsWithSectionName(nil, []shared.LocalPolicyTargetSelectorWithSectionName{{
+		LocalPolicyTargetSelector: shared.LocalPolicyTargetSelector{
+			Group:       gwv1.Group(group),
+			Kind:        gwv1.Kind(kind),
+			MatchLabels: matchLabels,
+		},
+	}})
+}
+
+func namedTargetPolicyRefs(group, kind, name string) []ir.PolicyRef {
+	return pluginutils.TargetRefsToPolicyRefsWithSectionName([]shared.LocalPolicyTargetReferenceWithSectionName{{
+		LocalPolicyTargetReference: shared.LocalPolicyTargetReference{
+			Group: gwv1.Group(group),
+			Kind:  gwv1.Kind(kind),
+			Name:  gwv1.ObjectName(name),
+		},
+	}}, nil)
+}
+
+func attachTargetSelectorPoliciesToService(t *testing.T, service *corev1.Service, targetRefs []ir.PolicyRef) ir.AttachedPolicies {
+	t.Helper()
+	now := time.Now()
+	policy := ir.PolicyWrapper{
+		ObjectSource: ir.ObjectSource{
+			Group:     wellknown.BackendConfigPolicyGVK.Group,
+			Kind:      wellknown.BackendConfigPolicyGVK.Kind,
+			Namespace: "default",
+			Name:      "policy",
+		},
+		Policy:     &kgateway.BackendConfigPolicy{},
+		PolicyIR:   testPolicyIR{ct: now},
+		TargetRefs: targetRefs,
+	}
+
+	mock := krttest.NewMock(t, []any{service, policy})
+	services := krttest.GetMockCollection[*corev1.Service](mock)
+	policyCol := krttest.GetMockCollection[ir.PolicyWrapper](mock)
+	policies := NewPolicyIndex(
+		krtutil.KrtOptions{},
+		sdk.ContributesPolicies{
+			wellknown.BackendConfigPolicyGVK.GroupKind(): {
+				Policies:       policyCol,
+				ProcessBackend: func(context.Context, ir.PolicyIR, ir.BackendObjectIR, *envoyclusterv3.Cluster) {},
+			},
+		},
+		apisettings.Settings{},
+	)
+	refgrants := NewRefGrantIndex(krttest.GetMockCollection[*gwv1b1.ReferenceGrant](mock), apisettings.ReferenceGrantPermissive)
+	backends := NewBackendIndex(krtutil.KrtOptions{}, policies, refgrants)
+	serviceBackends := krt.NewManyCollection(services, func(kctx krt.HandlerContext, svc *corev1.Service) []ir.BackendObjectIR {
+		out := make([]ir.BackendObjectIR, 0, len(svc.Spec.Ports))
+		for _, port := range svc.Spec.Ports {
+			backend := ir.NewBackendObjectIR(ir.ObjectSource{
+				Group:     svcGk.Group,
+				Kind:      svcGk.Kind,
+				Namespace: svc.Namespace,
+				Name:      svc.Name,
+			}, port.Port, "", "")
+			backend.Obj = svc
+			backend.PortName = port.Name
+			out = append(out, backend)
+		}
+		return out
+	})
+	backends.AddBackends(svcGk, serviceBackends)
+
+	services.WaitUntilSynced(nil)
+	policyCol.WaitUntilSynced(nil)
+	for !backends.HasSynced() || !policies.HasSynced() || !refgrants.HasSynced() {
+		time.Sleep(time.Second / 10)
+	}
+
+	src := ir.ObjectSource{
+		Group:     wellknown.HTTPRouteGVK.Group,
+		Kind:      wellknown.HTTPRouteGVK.Kind,
+		Namespace: "default",
+		Name:      "route",
+	}
+	backend, err := backends.GetBackendFromRef(krt.TestingDummyContext{}, src, gwv1.BackendObjectReference{
+		Name: gwv1.ObjectName(service.Name),
+		Port: new(gwv1.PortNumber(443)),
+	})
+	require.NoError(t, err)
+	return backend.AttachedPolicies
 }
