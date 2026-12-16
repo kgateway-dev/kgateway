@@ -4,6 +4,7 @@ package tracing
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand"
@@ -18,7 +19,6 @@ import (
 
 	"github.com/kgateway-dev/kgateway/v2/pkg/utils/requestutils/curl"
 	"github.com/kgateway-dev/kgateway/v2/test/e2e/common"
-	"github.com/kgateway-dev/kgateway/v2/test/gomega/matchers"
 )
 
 // TestDatadogTracing checks Envoy's Datadog tracer with the default propagation styles
@@ -31,7 +31,16 @@ func (s *testingSuite) TestDatadogTracing() {
 	traceID := randomUint64()
 	parentID := randomUint64()
 
+	callerParent := strconv.FormatUint(parentID, 10)
 	upstream := s.echoedHeaders(s.gateway(),
+		// Without the tracer the caller's x-datadog-* headers pass through unchanged; the
+		// tracer replaces the parent id with its own span's.
+		func(h headers) error {
+			if p := h.get("X-Datadog-Parent-Id"); p == "" || p == callerParent {
+				return fmt.Errorf("x-datadog-parent-id %q was not rewritten by the tracer", p)
+			}
+			return nil
+		},
 		curl.WithHeader("x-datadog-trace-id", strconv.FormatUint(traceID, 10)),
 		curl.WithHeader("x-datadog-parent-id", strconv.FormatUint(parentID, 10)),
 		curl.WithHeader("x-datadog-sampling-priority", "1"),
@@ -39,8 +48,6 @@ func (s *testingSuite) TestDatadogTracing() {
 
 	// Joined: same trace, and the parent is now the gateway's span, not the caller's.
 	s.Equal(strconv.FormatUint(traceID, 10), upstream.get("X-Datadog-Trace-Id"), "upstream should stay in the caller's Datadog trace")
-	s.NotEmpty(upstream.get("X-Datadog-Parent-Id"), "upstream should get a Datadog parent id")
-	s.NotEqual(strconv.FormatUint(parentID, 10), upstream.get("X-Datadog-Parent-Id"), "upstream parent should be the gateway's span")
 	// tracecontext is a default style: the W3C header carries the same trace.
 	s.Regexp(fmt.Sprintf(`^00-[0-9a-f]{16}%016x-[0-9a-f]{16}-01$`, traceID), upstream.get("Traceparent"), "upstream should get W3C context for the same trace")
 	// B3 is not a default style.
@@ -62,6 +69,13 @@ func (s *testingSuite) TestDatadogTracingB3() {
 
 	gw := common.NewGateway(s.Ctx, s.T(), s.TestInstallation, types.NamespacedName{Name: "gw-dd-b3", Namespace: "default"})
 	upstream := s.echoedHeaders(&gw,
+		// The caller sends no Datadog headers, so only the tracer can add them.
+		func(h headers) error {
+			if h.get("X-Datadog-Trace-Id") == "" {
+				return errors.New("no x-datadog-trace-id: the tracer has not handled the request")
+			}
+			return nil
+		},
 		curl.WithHeader("x-b3-traceid", b3TraceID),
 		curl.WithHeader("x-b3-spanid", b3SpanID),
 		curl.WithHeader("x-b3-sampled", "1"),
@@ -96,22 +110,30 @@ func (h headers) get(name string) string {
 	return ""
 }
 
-// echoedHeaders sends a request through gw to httpbin's /headers and returns the
-// headers the upstream received.
-func (s *testingSuite) echoedHeaders(gw *common.Gateway, opts ...curl.Option) headers {
-	resp := gw.SendWithResponse(s.T(),
-		&matchers.HttpResponse{StatusCode: 200},
-		append([]curl.Option{
-			curl.WithHostHeader("www.example.com"),
-			curl.WithPort(8080),
-			curl.WithPath("/headers"),
-		}, opts...)...,
-	)
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	s.Require().NoError(err)
+// echoedHeaders sends requests through gw to httpbin's /headers until applied reports that
+// the Datadog tracer has handled one, and returns the headers the upstream received for it.
+// A 200 alone is not enough: the Gateway serves the route before the tracing config reaches
+// Envoy, and the policy's Accepted condition does not mean it has.
+func (s *testingSuite) echoedHeaders(gw *common.Gateway, applied func(headers) error, opts ...curl.Option) headers {
+	opts = append([]curl.Option{
+		curl.WithHostHeader("www.example.com"),
+		curl.WithPort(8080),
+		curl.WithPath("/headers"),
+	}, opts...)
+
 	var out headers
-	s.Require().NoError(json.Unmarshal(body, &out), "httpbin /headers body: %s", body)
+	s.TestInstallation.AssertionsT(s.T()).Gomega.Eventually(func(g gomega.Gomega) {
+		resp, err := gw.Do(s.Ctx, opts...)
+		g.Expect(err).NotTo(gomega.HaveOccurred())
+		defer resp.Body.Close()
+		g.Expect(resp.StatusCode).To(gomega.Equal(200))
+		body, err := io.ReadAll(resp.Body)
+		g.Expect(err).NotTo(gomega.HaveOccurred())
+		var h headers
+		g.Expect(json.Unmarshal(body, &h)).To(gomega.Succeed(), "httpbin /headers body: %s", body)
+		g.Expect(applied(h)).To(gomega.Succeed())
+		out = h
+	}, 60*time.Second, time.Second, "the Datadog tracer should handle the request").Should(gomega.Succeed())
 	return out
 }
 
