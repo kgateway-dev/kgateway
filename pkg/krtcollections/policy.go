@@ -1034,12 +1034,19 @@ func selectorMatches(matchLabels, targetLabels map[string]string) bool {
 	return true
 }
 
-// appendUniquePolicies appends to dst the policies in src that dst does not already hold, so a
-// policy that selects a target both by targetRef and by targetSelector attaches to it once.
-// The lists are the few policies that target one object, so a linear check is cheapest.
-func appendUniquePolicies(dst, src []ir.PolicyWrapper) []ir.PolicyWrapper {
+// appendSelectedPolicies appends the selector matches in src to dst, skipping the policies in
+// byRef, which the targetRef lookup already returned for this target. That way a policy that
+// both names a target and selects it attaches to it once. Those are the only duplicates
+// possible: one selector lookup returns each policy at most once, and the local and global
+// selector lookups cover different namespaces. byRef is nil when no targetRef names the
+// target, which is the common case, and then src is appended as is. The cost is linear in
+// len(src).
+func appendSelectedPolicies(dst, src []ir.PolicyWrapper, byRef map[ir.ObjectSource]struct{}) []ir.PolicyWrapper {
+	if len(byRef) == 0 {
+		return append(dst, src...)
+	}
 	for _, p := range src {
-		if !slices.ContainsFunc(dst, func(q ir.PolicyWrapper) bool { return q.ObjectSource == p.ObjectSource }) {
+		if _, ok := byRef[p.ObjectSource]; !ok {
 			dst = append(dst, p)
 		}
 	}
@@ -1099,6 +1106,13 @@ func (p *PolicyIndex) getTargetingPoliciesMaybeForBackends(
 	}
 
 	policies := p.fetchByTargetRef(kctx, refIndexKey, onlyBackends)
+	var byRef map[ir.ObjectSource]struct{}
+	if len(policies) > 0 {
+		byRef = make(map[ir.ObjectSource]struct{}, len(policies))
+		for _, pol := range policies {
+			byRef[pol.ObjectSource] = struct{}{}
+		}
+	}
 	// Lookup policies whose targetSelectors select this target. This runs for targets without
 	// labels too: an empty selector (`matchLabels: {}`) selects every target of its kind.
 	refIndexKeyByNamespace := TargetRefIndexKey{
@@ -1108,7 +1122,7 @@ func (p *PolicyIndex) getTargetingPoliciesMaybeForBackends(
 		SectionName: sectionName,
 	}
 	policiesByLabel := p.fetchByTargetRefLabels(kctx, refIndexKeyByNamespace, onlyBackends, targetLabels)
-	policies = appendUniquePolicies(policies, policiesByLabel)
+	policies = appendSelectedPolicies(policies, policiesByLabel, byRef)
 
 	// Check if policies defined in the global policy namespace target this ref.
 	// `targetRef.Namespace != p.globalPolicyNamespace` ensures we avoid a duplicate lookup as done
@@ -1116,7 +1130,7 @@ func (p *PolicyIndex) getTargetingPoliciesMaybeForBackends(
 	if p.globalPolicyNamespace != "" && targetRef.Namespace != p.globalPolicyNamespace {
 		refIndexKeyByNamespace.Namespace = p.globalPolicyNamespace
 		globalPolicies := p.fetchByTargetRefLabels(kctx, refIndexKeyByNamespace, onlyBackends, targetLabels)
-		policies = appendUniquePolicies(policies, globalPolicies)
+		policies = appendSelectedPolicies(policies, globalPolicies, byRef)
 	}
 
 	for _, p := range policies {
