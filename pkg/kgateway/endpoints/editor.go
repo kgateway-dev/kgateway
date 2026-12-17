@@ -175,13 +175,13 @@ func (p PolicyView) Generation() int64 {
 	return p.attachment.Generation
 }
 
-// ComparePolicyViewPrecedence orders two policy views by ir.ComparePolicyPrecedence, the
-// order in which a policy kind's merge prefers attachments: higher weight, then older,
-// then the policy ref. PoliciesFor does not return views in this order (service, port and
-// alias attachments are concatenated), so a plugin that needs the policy whose field wins
-// the merge picks it with this comparator.
-func ComparePolicyViewPrecedence(a, b PolicyView) int {
-	return ir.ComparePolicyPrecedence(a.attachment, b.attachment)
+// ComparePolicyViews orders two policy views with cmp, a comparator over the underlying
+// attachments, such as the one a policy kind's merge sorts with. PoliciesFor does not
+// return views in merge order (service, port and alias attachments are concatenated), so a
+// plugin that needs the policy whose field wins its merge picks it with its own merge
+// comparator. cmp must only read the attachments it is given.
+func ComparePolicyViews(a, b PolicyView, cmp func(a, b ir.PolicyAtt) int) int {
+	return cmp(a.attachment, b.attachment)
 }
 
 // EndpointView is an immutable view of one endpoint from shared input state.

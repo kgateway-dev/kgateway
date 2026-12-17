@@ -224,13 +224,20 @@ func NewPlugin(ctx context.Context, commoncol *collections.CommonCollections, v 
 	}
 }
 
-// sortForMerge sorts policies by ir.ComparePolicyPrecedence: precedence weight
-// (desc), creation time (asc), ref string. The ref string is the tie-breaker when
-// two policies share a weight and a creation timestamp.
+// sortForMerge sorts policies into mergeOrder.
 func sortForMerge(pols []ir.PolicyAtt) []ir.PolicyAtt {
 	out := slices.Clone(pols)
-	slices.SortStableFunc(out, ir.ComparePolicyPrecedence)
+	slices.SortStableFunc(out, mergeOrder)
 	return out
+}
+
+// mergeOrder is the order mergePolicies merges BackendConfigPolicies in, so the first
+// policy that sets a field wins it: ir.ComparePolicyPrecedence, that is precedence weight
+// (desc), creation time (asc), ref string. Code that needs the policy providing one
+// effective field without running the whole merge, such as the per-client endpoint hook,
+// picks it with this comparator.
+func mergeOrder(a, b ir.PolicyAtt) int {
+	return ir.ComparePolicyPrecedence(a, b)
 }
 
 // hasBackendTLSPolicy reports whether the backend has a BackendTLSPolicy
@@ -607,22 +614,30 @@ func (p *backendConfigEndpointPlugin) processEndpoints(
 }
 
 // selectZoneAwareBackendConfigPolicy returns the policy whose loadBalancer config is in
-// effect on the backend, if that config is zone-aware. It picks the policy the same way
-// mergePolicies does for the cluster: policies with errors are skipped, and of the rest the
-// one that sorts first by precedence (sortForMerge) and sets loadBalancer wins the field.
-// A zone-aware policy that loses loadBalancer to another policy must not change endpoint
-// routing, since the cluster does not use its config.
+// effect on the backend, if that config is zone-aware. It follows mergePolicies, which the
+// cluster is built from: when any attached policy has errors the merge yields no config, so
+// there is none here either; otherwise the policy first in mergeOrder that sets
+// loadBalancer wins the field. A zone-aware policy that
+// loses loadBalancer to another policy must not change endpoint routing, since the cluster
+// does not use its config.
+//
+// It does not call mergePolicies: this hook runs per client per backend and only gets
+// read-only PolicyViews, so it scans for the one field with the merge's own comparator
+// instead of building the whole merged policy.
 func selectZoneAwareBackendConfigPolicy(policies []endpoints.PolicyView) (endpoints.PolicyView, *BackendConfigPolicyIR) {
 	var (
 		winner   endpoints.PolicyView
 		winnerIR *BackendConfigPolicyIR
 	)
 	for _, pol := range policies {
+		if pol.HasErrors() {
+			return endpoints.PolicyView{}, nil
+		}
 		bcpIR, ok := pol.PolicyIR().(*BackendConfigPolicyIR)
-		if !ok || pol.HasErrors() || bcpIR.loadBalancerConfig == nil {
+		if !ok || bcpIR.loadBalancerConfig == nil {
 			continue
 		}
-		if winnerIR == nil || endpoints.ComparePolicyViewPrecedence(pol, winner) < 0 {
+		if winnerIR == nil || endpoints.ComparePolicyViews(pol, winner, mergeOrder) < 0 {
 			winner, winnerIR = pol, bcpIR
 		}
 	}

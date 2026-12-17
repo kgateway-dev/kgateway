@@ -112,10 +112,14 @@ func TestProcessEndpointsZoneAwareFollowsMergePrecedence(t *testing.T) {
 			policies: []ir.PolicyAtt{policy("newer", 0, newer, zoneAwareLB, false), policy("older", 0, older, plainLB, false)},
 		},
 		{
-			name:          "errored policy is skipped, as in the merge",
-			policies:      []ir.PolicyAtt{zoneAwareDefault, policy("override", 10, newer, plainLB, true)},
-			wantZoneAware: true,
-			wantHashOf:    zoneAwareDefault,
+			// mergePolicies applies nothing when any attached policy has errors, so the
+			// cluster gets no BackendConfigPolicy config and endpoints must not either.
+			name:     "any errored policy: no zone-aware routing, as in the merge",
+			policies: []ir.PolicyAtt{zoneAwareDefault, policy("override", 10, newer, plainLB, true)},
+		},
+		{
+			name:     "errored zone-aware policy alone",
+			policies: []ir.PolicyAtt{policy("default", -10, older, zoneAwareLB, true)},
 		},
 	}
 
@@ -129,6 +133,12 @@ func TestProcessEndpointsZoneAwareFollowsMergePrecedence(t *testing.T) {
 				}
 
 				hash, td := run(pols...)
+
+				// The endpoint hook must agree with the cluster merge on the effective loadBalancer.
+				merged, ok := mergePolicies(pols).PolicyIr.(*BackendConfigPolicyIR)
+				g.Expect(ok).To(gomega.BeTrue())
+				mergedZoneAware := merged.loadBalancerConfig != nil && merged.loadBalancerConfig.hasZoneAware
+				g.Expect(mergedZoneAware).To(gomega.Equal(tt.wantZoneAware), "mergePolicies picks the same loadBalancer")
 
 				if !tt.wantZoneAware {
 					g.Expect(hash).To(gomega.BeZero())
