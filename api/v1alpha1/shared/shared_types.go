@@ -69,7 +69,9 @@ type LocalPolicyTargetSelector struct {
 	// +required
 	Kind gwv1.Kind `json:"kind"`
 
-	// Label selector to select the target resource.
+	// Label selector to select the target resources. A target is selected when it has
+	// every label listed here with the same value. An empty selector (`matchLabels: {}`)
+	// selects every target of this group and kind, including targets without labels.
 	// +required
 	MatchLabels map[string]string `json:"matchLabels"`
 }

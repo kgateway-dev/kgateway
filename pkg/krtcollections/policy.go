@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"strings"
 
-	"istio.io/istio/pkg/config/labels"
 	"istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/ptr"
 	"istio.io/istio/pkg/slices"
@@ -919,24 +918,20 @@ func NewPolicyIndex(
 			}, krtopts.ToOptions(gk.String()+"-policiesByTargetRef")...)
 
 			targetRefIndex := krtpkg.UnnamedIndex(policiesByTargetRef, func(p ir.PolicyWrapper) []TargetRefIndexKey {
-				// Every policy is indexed by PolicyRef and PolicyRef without Name (by Group+Kind+Namespace)
-				ret := make([]TargetRefIndexKey, len(p.TargetRefs)*2)
-				for i, tr := range p.TargetRefs {
-					// Index using standard PolicyRef
-					ret[i] = TargetRefIndexKey{
+				// A targetRef is indexed by its full key (Group+Kind+Name+Namespace+SectionName).
+				// A targetSelector has no Name and is indexed by Group+Kind+Namespace+SectionName,
+				// which is the key fetchByTargetRefLabels looks up for every target of that kind
+				// in that namespace. Keeping the two apart means a target only depends on the
+				// selectors of its kind in its namespace, not on every targetRef there too.
+				ret := make([]TargetRefIndexKey, 0, len(p.TargetRefs))
+				for _, tr := range p.TargetRefs {
+					ret = append(ret, TargetRefIndexKey{
 						Group:       tr.Group,
 						Kind:        tr.Kind,
 						Name:        tr.Name,
 						SectionName: tr.SectionName,
 						Namespace:   p.Namespace,
-					}
-					// Also index by Namespace without Name
-					ret[i+len(p.TargetRefs)] = TargetRefIndexKey{
-						Group:       tr.Group,
-						Kind:        tr.Kind,
-						SectionName: tr.SectionName,
-						Namespace:   p.Namespace,
-					}
+					})
 				}
 				return ret
 			})
@@ -1000,7 +995,7 @@ func (p *PolicyIndex) fetchByTargetRefLabels(
 						SectionName: ref.SectionName,
 						Namespace:   p.Namespace,
 					}
-					if targetRef == targetRefKey && labels.Instance(ref.MatchLabels).Match(targetLabels) {
+					if ref.Name == "" && targetRef == targetRefKey && selectorMatches(ref.MatchLabels, targetLabels) {
 						return true
 					}
 				}
@@ -1010,6 +1005,21 @@ func (p *PolicyIndex) fetchByTargetRefLabels(
 		ret = append(ret, policies...)
 	}
 	return ret
+}
+
+// selectorMatches reports whether a targetSelector's matchLabels select an object with the
+// given labels. It follows Kubernetes label selector semantics (metav1.LabelSelectorAsSelector):
+// every selector label must be present with the same value, so an empty selector selects every
+// object, including objects without labels. Istio's labels.Instance.Match is not used here: it
+// treats an empty selector as selecting nothing, which is right for picking the workloads of a
+// Service but wrong for policy attachment.
+func selectorMatches(matchLabels, targetLabels map[string]string) bool {
+	for k, v := range matchLabels {
+		if tv, ok := targetLabels[k]; !ok || tv != v {
+			return false
+		}
+	}
+	return true
 }
 
 // Attachment happens during collection creation (i.e. this file), and not translation. so these methods don't need to be public!
@@ -1065,25 +1075,24 @@ func (p *PolicyIndex) getTargetingPoliciesMaybeForBackends(
 	}
 
 	policies := p.fetchByTargetRef(kctx, refIndexKey, onlyBackends)
-	// Lookup policies that select targetLabels
-	if len(targetLabels) > 0 {
-		refIndexKeyByNamespace := TargetRefIndexKey{
-			Group:       targetRef.Group,
-			Kind:        targetRef.Kind,
-			Namespace:   targetRef.Namespace,
-			SectionName: sectionName,
-		}
-		policiesByLabel := p.fetchByTargetRefLabels(kctx, refIndexKeyByNamespace, onlyBackends, targetLabels)
-		policies = append(policies, policiesByLabel...)
+	// Lookup policies whose targetSelectors select this target. This runs for targets without
+	// labels too: an empty selector (`matchLabels: {}`) selects every target of its kind.
+	refIndexKeyByNamespace := TargetRefIndexKey{
+		Group:       targetRef.Group,
+		Kind:        targetRef.Kind,
+		Namespace:   targetRef.Namespace,
+		SectionName: sectionName,
+	}
+	policiesByLabel := p.fetchByTargetRefLabels(kctx, refIndexKeyByNamespace, onlyBackends, targetLabels)
+	policies = append(policies, policiesByLabel...)
 
-		// Check if policies defined in the global policy namespace target this ref.
-		// `targetRef.Namespace != p.globalPolicyNamespace` ensures we avoid a duplicate lookup as done
-		// above when targetRef.Namespace is the same as globalPolicyNamespace
-		if p.globalPolicyNamespace != "" && targetRef.Namespace != p.globalPolicyNamespace {
-			refIndexKeyByNamespace.Namespace = p.globalPolicyNamespace
-			globalPolicies := p.fetchByTargetRefLabels(kctx, refIndexKeyByNamespace, onlyBackends, targetLabels)
-			policies = append(policies, globalPolicies...)
-		}
+	// Check if policies defined in the global policy namespace target this ref.
+	// `targetRef.Namespace != p.globalPolicyNamespace` ensures we avoid a duplicate lookup as done
+	// above when targetRef.Namespace is the same as globalPolicyNamespace
+	if p.globalPolicyNamespace != "" && targetRef.Namespace != p.globalPolicyNamespace {
+		refIndexKeyByNamespace.Namespace = p.globalPolicyNamespace
+		globalPolicies := p.fetchByTargetRefLabels(kctx, refIndexKeyByNamespace, onlyBackends, targetLabels)
+		policies = append(policies, globalPolicies...)
 	}
 
 	for _, p := range policies {
