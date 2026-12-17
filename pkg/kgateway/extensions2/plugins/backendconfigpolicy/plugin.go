@@ -297,6 +297,7 @@ func processBackend(_ context.Context, polir ir.PolicyIR, backend ir.BackendObje
 		}
 		applyUpstreamHttpProtocolOptions(pol.tlsAutoSni, backend, out)
 	}
+	keepDfpAutoSni(backend, out)
 
 	// Apply upstream proxy protocol after TLS so it can wrap the existing
 	// transport socket. ProxyProtocolUpstreamTransport requires a non-nil

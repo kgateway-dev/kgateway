@@ -95,6 +95,35 @@ func translateHttp2ProtocolOptions(http2ProtocolOptions *kgateway.Http2ProtocolO
 	return out
 }
 
+const (
+	httpProtocolOptionsKey = "envoy.extensions.upstreams.http.v3.HttpProtocolOptions"
+	dfpClusterType         = "envoy.clusters.dynamic_forward_proxy"
+)
+
+// keepDfpAutoSni sets auto_sni and auto_san_validation on a dynamic forward
+// proxy cluster that has typed HTTP protocol options, keeping any override
+// header from tls.autoSni. Envoy defaults both to true for such a cluster only
+// when it has no typed HTTP protocol options, and rejects the cluster unless
+// both are true, so without this any HTTP protocol option set by this policy
+// would make Envoy reject the cluster.
+func keepDfpAutoSni(backend ir.BackendObjectIR, out *envoyclusterv3.Cluster) {
+	if out.GetClusterType().GetName() != dfpClusterType {
+		return
+	}
+	if _, ok := out.GetTypedExtensionProtocolOptions()[httpProtocolOptionsKey]; !ok {
+		return
+	}
+	if err := translatorutils.MutateHttpOptions(out, func(opts *envoy_upstreams_v3.HttpProtocolOptions) {
+		if opts.GetUpstreamHttpProtocolOptions() == nil {
+			opts.UpstreamHttpProtocolOptions = &envoycorev3.UpstreamHttpProtocolOptions{}
+		}
+		opts.UpstreamHttpProtocolOptions.AutoSni = true
+		opts.UpstreamHttpProtocolOptions.AutoSanValidation = true
+	}); err != nil {
+		logger.Error("failed to keep auto sni on dynamic forward proxy cluster", "backend", backend.GetName(), "error", err)
+	}
+}
+
 func applyCommonHttpProtocolOptions(commonHttpProtocolOptions *envoycorev3.HttpProtocolOptions, _ ir.BackendObjectIR, out *envoyclusterv3.Cluster) {
 	if commonHttpProtocolOptions == nil {
 		return

@@ -62,9 +62,8 @@ func NewTestingSuite(ctx context.Context, testInst *e2e.TestInstallation) suite.
 			Manifests: []string{nginxManifest, systemCAManifest},
 		},
 		"TestBackendConfigPolicyTLSSystemCASNI": {
-			Manifests: []string{systemCASNIManifest},
-		},
-		"TestBackendConfigPolicyTLSAutoSNI": {
+			// Both manifests share the system-ca-gw Gateway and the nginx Pod, so they
+			// are applied and torn down together.
 			Manifests: []string{systemCASNIManifest, systemCAAutoSNIManifest},
 		},
 		"TestBackendConfigPolicyOutlierDetection": {
@@ -284,10 +283,11 @@ func (s *testingSuite) TestBackendConfigPolicyTLSSystemCASNI() {
 	// The successful cases run first: they also show that the proxy trusts the test CA,
 	// so the failures that follow come from the name checks, not the chain.
 	testCases := []struct {
-		name string
-		path string
-		host string
-		want *testmatchers.HttpResponse
+		name    string
+		path    string
+		host    string
+		headers map[string]string
+		want    *testmatchers.HttpResponse
 		// failVerifySANCluster is the stats name of the cluster whose certificate
 		// SAN check must have failed, if the request is expected to fail.
 		failVerifySANCluster string
@@ -323,54 +323,13 @@ func (s *testingSuite) TestBackendConfigPolicyTLSSystemCASNI() {
 			want:                 connectFailed,
 			failVerifySANCluster: "kube_kgateway-base_tls-a-sans_443",
 		},
-	}
-	for _, tc := range testCases {
-		s.Run(tc.name, func() {
-			opts := []curl.Option{curl.WithPort(8080), curl.WithPath(tc.path)}
-			if tc.host != "" {
-				opts = append(opts, curl.WithHostHeader(tc.host))
-			}
-			gw.SendWithRetry(s.Ctx, s.T(), tc.want, []retry.Option{retry.Timeout(60 * time.Second)}, opts...)
-			if tc.failVerifySANCluster != "" {
-				s.assertFailVerifySAN(tc.failVerifySANCluster)
-			}
-		})
-	}
-}
-
-func (s *testingSuite) TestBackendConfigPolicyTLSAutoSNI() {
-	gw := common.NewGateway(s.Ctx, s.T(), s.TestInstallation, types.NamespacedName{
-		Name:      systemCAGatewayObjectMeta.Name,
-		Namespace: systemCAGatewayObjectMeta.Namespace,
-	})
-
-	servedBy := func(name string) *testmatchers.HttpResponse {
-		return &testmatchers.HttpResponse{
-			StatusCode: http.StatusOK,
-			Body:       gomega.ContainSubstring("served-by " + name),
-		}
-	}
-	connectFailed := &testmatchers.HttpResponse{
-		StatusCode: http.StatusServiceUnavailable,
-		Body:       gomega.ContainSubstring("upstream connect error"),
-	}
-
-	testCases := []struct {
-		name    string
-		path    string
-		headers map[string]string
-		want    *testmatchers.HttpResponse
-		// failVerifySANCluster is the stats name of the cluster whose certificate
-		// SAN check must have failed.
-		failVerifySANCluster string
-	}{
 		{
-			name: "priority groups send each host its own SNI",
+			name: "autoHostSni sends each priority group host its own SNI",
 			path: "/pg-primary",
 			want: servedBy("tls-a"),
 		},
 		{
-			name: "priority groups fail over to a group whose health checks send its own SNI",
+			name: "autoHostSni fails over to a priority group whose health checks send its own SNI",
 			path: "/pg-failover",
 			want: servedBy("tls-b"),
 			// group 0's health checks reject the certificate tls-d serves
@@ -393,6 +352,9 @@ func (s *testingSuite) TestBackendConfigPolicyTLSAutoSNI() {
 	for _, tc := range testCases {
 		s.Run(tc.name, func() {
 			opts := []curl.Option{curl.WithPort(8080), curl.WithPath(tc.path), curl.WithHeaders(tc.headers)}
+			if tc.host != "" {
+				opts = append(opts, curl.WithHostHeader(tc.host))
+			}
 			gw.SendWithRetry(s.Ctx, s.T(), tc.want, []retry.Option{retry.Timeout(60 * time.Second)}, opts...)
 			if tc.failVerifySANCluster != "" {
 				s.assertFailVerifySAN(tc.failVerifySANCluster)
