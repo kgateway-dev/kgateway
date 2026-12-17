@@ -53,8 +53,9 @@ type LocalPolicyTargetReferenceWithSectionName struct {
 }
 
 // LocalPolicyTargetSelector selects the object to attach the policy by Group, Kind, and MatchLabels.
-// The object must be in the same namespace as the policy and match the
-// specified labels.
+// The object must match the specified labels and be in the same namespace as the policy,
+// unless the policy is in the global policy namespace, in which case objects in every
+// namespace can be selected.
 // Do not use targetSelectors when reconciliation times are critical, especially if you
 // have a large number of policies that target the same resource.
 // Instead, use targetRefs to attach the policy.
@@ -77,8 +78,9 @@ type LocalPolicyTargetSelector struct {
 }
 
 // LocalPolicyTargetSelectorWithSectionName the object to attach the policy by Group, Kind, MatchLabels, and optionally SectionName.
-// The object must be in the same namespace as the policy and match the
-// specified labels.
+// The object must match the specified labels and be in the same namespace as the policy,
+// unless the policy is in the global policy namespace, in which case objects in every
+// namespace can be selected.
 // Do not use targetSelectors when reconciliation times are critical, especially if you
 // have a large number of policies that target the same resource.
 // Instead, use targetRefs to attach the policy.
