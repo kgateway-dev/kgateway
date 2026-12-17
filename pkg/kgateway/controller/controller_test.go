@@ -619,6 +619,57 @@ func (s *ControllerSuite) TestGatewayClass() {
 		}, defaultPollTimeout, 500*time.Millisecond, "timed out waiting for GatewayClass %s", gatewayClassName)
 	})
 
+	s.Run("GatewayClass with a missing GatewayParameters reports InvalidParameters until it exists", func() {
+		t := s.T()
+		r := require.New(t)
+		className := "missing-params-class"
+		gwc := &gwv1.GatewayClass{
+			ObjectMeta: metav1.ObjectMeta{Name: className},
+			Spec: gwv1.GatewayClassSpec{
+				ControllerName: gwv1.GatewayController(gatewayControllerName),
+				ParametersRef: &gwv1.ParametersReference{
+					Group:     gwv1.Group(wellknown.GatewayParametersGVK.Group),
+					Kind:      gwv1.Kind(wellknown.GatewayParametersGVK.Kind),
+					Name:      "missing-gwp",
+					Namespace: new(gwv1.Namespace(defaultNamespace)),
+				},
+			},
+		}
+		r.NoError(s.client.Create(ctx, gwc))
+		t.Cleanup(func() {
+			assert.NoError(t, s.client.Delete(ctx, gwc))
+			err := s.client.Delete(ctx, &kgateway.GatewayParameters{
+				ObjectMeta: metav1.ObjectMeta{Name: "missing-gwp", Namespace: defaultNamespace},
+			})
+			assert.True(t, err == nil || k8serrors.IsNotFound(err), "unexpected error deleting GatewayParameters: %v", err)
+		})
+
+		accepted := func() *metav1.Condition {
+			got := &gwv1.GatewayClass{}
+			if err := s.client.Get(ctx, types.NamespacedName{Name: className}, got); err != nil {
+				return nil
+			}
+			return meta.FindStatusCondition(got.Status.Conditions, string(gwv1.GatewayClassConditionStatusAccepted))
+		}
+		r.EventuallyWithT(func(c *assert.CollectT) {
+			cond := accepted()
+			require.NotNil(c, cond)
+			require.Equal(c, metav1.ConditionFalse, cond.Status)
+			require.Equal(c, string(gwv1.GatewayClassReasonInvalidParameters), cond.Reason)
+		}, defaultPollTimeout, 100*time.Millisecond, "GatewayClass should reject a missing GatewayParameters")
+
+		r.NoError(s.client.Create(ctx, &kgateway.GatewayParameters{
+			ObjectMeta: metav1.ObjectMeta{Name: "missing-gwp", Namespace: defaultNamespace},
+			Spec:       kgateway.GatewayParametersSpec{Kube: &kgateway.KubernetesProxyConfig{}},
+		}))
+		r.EventuallyWithT(func(c *assert.CollectT) {
+			cond := accepted()
+			require.NotNil(c, cond)
+			require.Equal(c, metav1.ConditionTrue, cond.Status)
+			require.Equal(c, string(gwv1.GatewayClassReasonAccepted), cond.Reason)
+		}, defaultPollTimeout, 100*time.Millisecond, "GatewayClass should accept once its GatewayParameters exists")
+	})
+
 	s.Run("default GatewayClass ParametersRef should be restored when changed", func() {
 		t := s.T()
 		r := require.New(t)

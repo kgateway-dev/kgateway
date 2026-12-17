@@ -14,11 +14,13 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	apivalidation "k8s.io/apimachinery/pkg/api/validation"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
+	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
 	"github.com/kgateway-dev/kgateway/v2/pkg/apiclient"
 	"github.com/kgateway-dev/kgateway/v2/pkg/deployer"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/wellknown"
@@ -36,7 +38,9 @@ var emptyGatewayClass = types.NamespacedName{}
 type gatewayClassReconciler struct {
 	classInfo             map[string]*deployer.GatewayClassInfo
 	defaultControllerName string
+	ourControllers        sets.Set[string]
 	gwClassClient         kclient.Client[*gwv1.GatewayClass]
+	gwParamClient         kclient.Client[*kgateway.GatewayParameters]
 	client                apiclient.Client
 	queue                 controllers.Queue
 }
@@ -50,6 +54,7 @@ func newGatewayClassReconciler(
 		defaultControllerName: cfg.ControllerName,
 		classInfo:             classInfo,
 		gwClassClient:         kclient.NewFilteredDelayed[*gwv1.GatewayClass](cfg.Client, gvr.GatewayClass, filter),
+		gwParamClient:         kclient.NewFilteredDelayed[*kgateway.GatewayParameters](cfg.Client, wellknown.GatewayParametersGVR, kclient.Filter{ObjectFilter: cfg.Client.ObjectFilter()}),
 		client:                cfg.Client,
 	}
 	r.queue = controllers.NewQueue("GatewayClassController", controllers.WithReconciler(r.reconcile), controllers.WithMaxAttempts(math.MaxInt), controllers.WithRateLimiter(rateLimiter))
@@ -60,6 +65,7 @@ func newGatewayClassReconciler(
 		}
 	}
 	ourControllers := sets.New(ourControllerNames...)
+	r.ourControllers = ourControllers
 
 	r.gwClassClient.AddEventHandler(
 		controllers.FromEventHandler(func(o controllers.Event) {
@@ -84,6 +90,24 @@ func newGatewayClassReconciler(
 			}
 		}))
 
+	r.gwParamClient.AddEventHandler(controllers.ObjectHandler(func(o controllers.Object) {
+		gwpName := o.GetName()
+		gwpNamespace := o.GetNamespace()
+		for _, gc := range r.gwClassClient.List(metav1.NamespaceAll, labels.Everything()) {
+			if !isOurGatewayClass(gc, r.ourControllers) {
+				continue
+			}
+			ref := gc.Spec.ParametersRef
+			if ref == nil || ref.Name != gwpName || ref.Namespace == nil || string(*ref.Namespace) != gwpNamespace {
+				continue
+			}
+			logger.Debug("reconciling GatewayClass due to GatewayParameters change",
+				"gwclass", kubeutils.NamespacedNameFrom(gc),
+				"gwparam", types.NamespacedName{Namespace: gwpNamespace, Name: gwpName})
+			r.queue.AddObject(gc)
+		}
+	}))
+
 	return r
 }
 
@@ -98,11 +122,11 @@ func (r *gatewayClassReconciler) Start(ctx context.Context) error {
 	r.queue.Add(emptyGatewayClass)
 
 	// Wait for all caches to sync
-	kube.WaitForCacheSync("GatewayClassController", ctx.Done(), r.gwClassClient.HasSynced)
+	kube.WaitForCacheSync("GatewayClassController", ctx.Done(), r.gwClassClient.HasSynced, r.gwParamClient.HasSynced)
 	r.queue.Run(ctx.Done())
 
 	// Shutdown all the clients
-	controllers.ShutdownAll(r.gwClassClient)
+	controllers.ShutdownAll(r.gwClassClient, r.gwParamClient)
 	return nil
 }
 
@@ -130,13 +154,19 @@ func (r *gatewayClassReconciler) reconcile(req types.NamespacedName) (rErr error
 
 	// Update status
 	status := gwClass.Status
-	meta.SetStatusCondition(&status.Conditions, metav1.Condition{
+	accepted := metav1.Condition{
 		Type:               string(gwv1.GatewayClassConditionStatusAccepted),
 		Status:             metav1.ConditionTrue,
 		Reason:             string(gwv1.GatewayClassReasonAccepted),
 		ObservedGeneration: gwClass.Generation,
 		Message:            reports.GatewayClassAcceptedMessage,
-	})
+	}
+	if err := r.validateParametersRef(gwClass); err != nil {
+		accepted.Status = metav1.ConditionFalse
+		accepted.Reason = string(gwv1.GatewayClassReasonInvalidParameters)
+		accepted.Message = err.Error()
+	}
+	meta.SetStatusCondition(&status.Conditions, accepted)
 	if i, ok := r.classInfo[gwClass.Name]; ok {
 		status.SupportedFeatures = i.SupportedFeatures
 	}
@@ -149,6 +179,28 @@ func (r *gatewayClassReconciler) reconcile(req types.NamespacedName) (rErr error
 		return fmt.Errorf("error updating GatewayClass status: %w", err)
 	}
 
+	return nil
+}
+
+// validateParametersRef checks that a GatewayClass's parametersRef resolves to a
+// GatewayParameters object this controller can use.
+func (r *gatewayClassReconciler) validateParametersRef(gwClass *gwv1.GatewayClass) error {
+	ref := gwClass.Spec.ParametersRef
+	if ref == nil {
+		return nil
+	}
+	if string(ref.Group) != kgateway.GroupName || string(ref.Kind) != wellknown.GatewayParametersGVK.Kind {
+		return fmt.Errorf("unsupported parametersRef group/kind %s/%s", ref.Group, ref.Kind)
+	}
+	if ref.Name == "" {
+		return errors.New("parametersRef.name cannot be empty when parametersRef is specified")
+	}
+	if ref.Namespace == nil || *ref.Namespace == "" {
+		return fmt.Errorf("parametersRef for GatewayParameters must specify a namespace")
+	}
+	if r.gwParamClient.Get(ref.Name, string(*ref.Namespace)) == nil {
+		return errors.New("could not retrieve GatewayParameters: resource not found")
+	}
 	return nil
 }
 
