@@ -3,22 +3,29 @@ package ir
 import "strings"
 
 // ComparePolicyPrecedence returns the conflict ordering for two attached policies of the
-// same kind, so the policy that sorts first wins. A higher PrecedenceWeight (set with the
-// kgateway.dev/policy-weight annotation) sorts first. Between equal weights, the older
-// policy sorts first, as Gateway API requires, and the policy ref string breaks the
-// remaining ties deterministically. Policies without the annotation all have weight 0, so
-// for them this is the Gateway API ordering.
+// same kind, so the policy that sorts first wins: ComparePolicyWeightAndAge, then the
+// PolicyRefString of the ref to break the remaining ties deterministically. Policies
+// without the kgateway.dev/policy-weight annotation all have weight 0, so for them this is
+// the Gateway API ordering.
 func ComparePolicyPrecedence(a, b PolicyAtt) int {
+	if cmp := ComparePolicyWeightAndAge(a, b); cmp != 0 {
+		return cmp
+	}
+	return strings.Compare(PolicyRefString(a.PolicyRef), PolicyRefString(b.PolicyRef))
+}
+
+// ComparePolicyWeightAndAge orders two attached policies by PrecedenceWeight (set with the
+// kgateway.dev/policy-weight annotation, higher first), then by creation time (older first,
+// as Gateway API requires). It compares weight regardless of kind and returns 0 for a tie,
+// which the caller breaks with a deterministic key.
+func ComparePolicyWeightAndAge(a, b PolicyAtt) int {
 	if a.PrecedenceWeight != b.PrecedenceWeight {
 		if a.PrecedenceWeight > b.PrecedenceWeight {
 			return -1
 		}
 		return 1
 	}
-	if cmp := a.PolicyIr.CreationTime().Compare(b.PolicyIr.CreationTime()); cmp != 0 {
-		return cmp
-	}
-	return strings.Compare(PolicyRefString(a.PolicyRef), PolicyRefString(b.PolicyRef))
+	return a.PolicyIr.CreationTime().Compare(b.PolicyIr.CreationTime())
 }
 
 // WinnerPolicyIndex returns the index of the winning policy according to

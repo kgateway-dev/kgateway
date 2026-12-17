@@ -1103,15 +1103,37 @@ func (p *PolicyIndex) getTargetingPoliciesMaybeForBackends(
 		})
 	}
 
-	// Order by ir.ComparePolicyPrecedence: weight (higher first), creation time (older
-	// first), then the policy ref. Weight is compared across kinds too, so the comparator
-	// is a strict weak ordering; ToAttachedPolicies groups by kind afterwards and keeps
-	// this order within each kind. Kubernetes creationTimestamp only has second
-	// granularity, so policies applied together routinely tie on weight and creation
-	// time; the ref tie-breaker keeps the merge result deterministic across restarts
-	// instead of depending on upstream map iteration order.
-	slices.SortStableFunc(ret, ir.ComparePolicyPrecedence)
+	slices.SortStableFunc(ret, compareAttachedPolicies)
 	return ret
+}
+
+// compareAttachedPolicies orders attached policies by weight (higher first) and creation
+// time (older first), then by policyAttSortKey. Weight is compared across kinds too, so
+// this is a consistent ordering when kinds are mixed; ToAttachedPolicies groups by kind
+// afterwards and keeps this order within each kind.
+//
+// Kubernetes creationTimestamp only has second granularity, so policies applied together
+// (e.g. via a single `kubectl apply`) routinely tie on weight and creation time. Without a
+// final deterministic tiebreaker the order would depend on upstream map iteration, which is
+// randomized per process and produces nondeterministic merge results across control-plane
+// restarts. Break ties on the policy identity.
+func compareAttachedPolicies(a, b ir.PolicyAtt) int {
+	if c := ir.ComparePolicyWeightAndAge(a, b); c != 0 {
+		return c
+	}
+	return strings.Compare(policyAttSortKey(a), policyAttSortKey(b))
+}
+
+// policyAttSortKey returns a stable identity key for a PolicyAtt, used as the final
+// tiebreaker when ordering policies that are otherwise equal (same weight and creation time).
+// It is not ir.PolicyRefString: that one always appends the section name separator, so a
+// name that is a prefix of another (foo, foo-bar) sorts the other way round. Keep this key so
+// ties between existing policies resolve as before.
+func policyAttSortKey(a ir.PolicyAtt) string {
+	if a.PolicyRef != nil {
+		return a.PolicyRef.IDWithSectionName()
+	}
+	return a.GroupKind.String()
 }
 
 func (p *PolicyIndex) fetchPolicy(kctx krt.HandlerContext, policyRef ir.ObjectSource) *ir.PolicyWrapper {
