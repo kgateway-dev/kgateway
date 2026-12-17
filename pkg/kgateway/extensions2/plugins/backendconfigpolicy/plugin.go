@@ -43,6 +43,10 @@ const (
 	PreserveCasePlugin = "envoy.http.stateful_header_formatters.preserve_case"
 )
 
+// BackendConfigPolicyIR is a BackendConfigPolicy translated to Envoy config.
+// tlsAutoSni is the tls.autoSni part of the TLS config, which Envoy takes in the
+// cluster's HTTP protocol options rather than its transport socket; it is set
+// only with tlsConfig.
 type BackendConfigPolicyIR struct {
 	ct                            time.Time
 	connectTimeout                *durationpb.Duration
@@ -52,6 +56,7 @@ type BackendConfigPolicyIR struct {
 	http1ProtocolOptions          *envoycorev3.Http1ProtocolOptions
 	http2ProtocolOptions          *envoycorev3.Http2ProtocolOptions
 	tlsConfig                     *envoytlsv3.UpstreamTlsContext
+	tlsAutoSni                    *envoycorev3.UpstreamHttpProtocolOptions
 	loadBalancerConfig            *LoadBalancerConfigIR
 	healthCheck                   *envoycorev3.HealthCheck
 	outlierDetection              *envoyclusterv3.OutlierDetection
@@ -108,6 +113,10 @@ func (d *BackendConfigPolicyIR) Equals(other any) bool {
 	}
 
 	if !proto.Equal(d.tlsConfig, d2.tlsConfig) {
+		return false
+	}
+
+	if !proto.Equal(d.tlsAutoSni, d2.tlsAutoSni) {
 		return false
 	}
 
@@ -286,6 +295,7 @@ func processBackend(_ context.Context, polir ir.PolicyIR, backend ir.BackendObje
 				TypedConfig: typedConfig,
 			},
 		}
+		applyUpstreamHttpProtocolOptions(pol.tlsAutoSni, backend, out)
 	}
 
 	// Apply upstream proxy protocol after TLS so it can wrap the existing
@@ -395,6 +405,9 @@ func translate(
 			errs = append(errs, err)
 		}
 		ir.tlsConfig = tlsConfig
+		if tlsConfig != nil {
+			ir.tlsAutoSni = translateAutoSni(pol.Spec.TLS)
+		}
 	}
 
 	if pol.Spec.LoadBalancer != nil {

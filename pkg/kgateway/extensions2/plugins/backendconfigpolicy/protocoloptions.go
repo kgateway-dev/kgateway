@@ -115,6 +115,28 @@ func applyCommonHttpProtocolOptions(commonHttpProtocolOptions *envoycorev3.HttpP
 	}
 }
 
+// applyUpstreamHttpProtocolOptions sets the upstream HTTP protocol options
+// (auto SNI from the request) on the cluster.
+func applyUpstreamHttpProtocolOptions(upstreamHttpProtocolOptions *envoycorev3.UpstreamHttpProtocolOptions, backend ir.BackendObjectIR, out *envoyclusterv3.Cluster) {
+	if upstreamHttpProtocolOptions == nil {
+		return
+	}
+
+	if err := translatorutils.MutateHttpOptions(out, func(opts *envoy_upstreams_v3.HttpProtocolOptions) {
+		opts.UpstreamHttpProtocolOptions = upstreamHttpProtocolOptions
+		if opts.GetUpstreamProtocolOptions() == nil {
+			// Envoy requires UpstreamProtocolOptions whenever HttpProtocolOptions is set.
+			opts.UpstreamProtocolOptions = &envoy_upstreams_v3.HttpProtocolOptions_ExplicitHttpConfig_{
+				ExplicitHttpConfig: &envoy_upstreams_v3.HttpProtocolOptions_ExplicitHttpConfig{
+					ProtocolConfig: &envoy_upstreams_v3.HttpProtocolOptions_ExplicitHttpConfig_HttpProtocolOptions{},
+				},
+			}
+		}
+	}); err != nil {
+		logger.Error("failed to apply upstream http protocol options", "backend", backend.GetName(), "error", err)
+	}
+}
+
 func applyHttp1ProtocolOptions(http1ProtocolOptions *envoycorev3.Http1ProtocolOptions, backend ir.BackendObjectIR, out *envoyclusterv3.Cluster) {
 	if http1ProtocolOptions == nil {
 		return

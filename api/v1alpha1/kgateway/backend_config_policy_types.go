@@ -582,6 +582,8 @@ type TCPKeepalive struct {
 // set wellKnownCACertificates to System.
 //
 // +kubebuilder:validation:ExactlyOneOf=secretRef;files;insecureSkipVerify;wellKnownCACertificates
+// +kubebuilder:validation:XValidation:rule="!(has(self.autoSniSanValidation) && has(self.verifySubjectAltNames) && size(self.verifySubjectAltNames) > 0)",message="autoSniSanValidation and verifySubjectAltNames are mutually exclusive"
+// +kubebuilder:validation:XValidation:rule="!(has(self.autoSniSanValidation) && has(self.insecureSkipVerify))",message="autoSniSanValidation cannot be combined with insecureSkipVerify"
 type TLS struct {
 	// Reference to a Secret. If namespace is omitted, the Secret is looked up in the
 	// namespace of the policy. A Secret in another namespace requires a ReferenceGrant in
@@ -602,12 +604,13 @@ type TLS struct {
 	// WellKnownCACertificates specifies whether to use a well-known set of CA
 	// certificates for validating the backend's certificate chain. Currently,
 	// only the system certificate pool is supported via SDS.
-	// When sni is set and verifySubjectAltNames is empty, the certificate must also
-	// be valid for the sni.
-	// WARNING: If neither sni nor verifySubjectAltNames is set, only the certificate
-	// chain is checked, so any certificate issued by a publicly trusted CA is accepted,
-	// whatever name it was issued for. Dynamic forward proxy backends are the exception:
-	// they always check the certificate against the request's host.
+	// When verifySubjectAltNames is empty, the certificate must also be valid for
+	// the SNI sent: sni, the host's hostname with autoHostSni, or the request's host
+	// with autoSni.
+	// WARNING: If no SNI is sent and verifySubjectAltNames is not set, only the
+	// certificate chain is checked, so any certificate issued by a publicly trusted
+	// CA is accepted, whatever name it was issued for. Dynamic forward proxy backends
+	// are the exception: they always check the certificate against the request's host.
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="self == 'System'",message="wellKnownCACertificates only supports System"
 	WellKnownCACertificates *gwv1.WellKnownCACertificatesType `json:"wellKnownCACertificates,omitempty"`
@@ -623,13 +626,48 @@ type TLS struct {
 	// When wellKnownCACertificates is System and verifySubjectAltNames is empty,
 	// the backend's certificate must also be valid for this name.
 	// For dynamic forward proxy backends, the request's host is sent and checked instead.
+	// When autoHostSni or autoSni is set, sni is the fallback for connections
+	// that have no other name to send.
 	// +optional
 	// +kubebuilder:validation:MinLength=1
 	Sni *string `json:"sni,omitempty"`
 
+	// AutoHostSni sends each backend host's hostname as the SNI, instead of sni.
+	// The hosts of a Static Backend, including the hosts that a priorityGroups
+	// Backend gathers from the Static Backends it references, have the hostname
+	// they are configured with, so each host, and each health check of that host,
+	// is sent its own name. A host with no hostname, such as a Service endpoint,
+	// is sent sni. A host configured by IP address is sent that address.
+	// autoSni takes precedence for requests.
+	// When wellKnownCACertificates is System and verifySubjectAltNames is empty,
+	// the backend's certificate must be valid for the name sent.
+	// +optional
+	AutoHostSni *bool `json:"autoHostSni,omitempty"`
+
+	// AutoSni sends the request's host (the Host or :authority header), or the
+	// value of the header it names, as the SNI on new connections to the backend.
+	// It applies to HTTP traffic only, and takes precedence over autoHostSni and sni.
+	// Health checks have no request, so they are sent the host's hostname with
+	// autoHostSni, or sni.
+	// When wellKnownCACertificates is System and verifySubjectAltNames is empty,
+	// the backend's certificate must be valid for the name sent.
+	// +optional
+	AutoSni *AutoSni `json:"autoSni,omitempty"`
+
+	// AutoSniSanValidation checks that the backend's certificate is valid for the
+	// SNI sent: the host's hostname with autoHostSni, the request's host with
+	// autoSni, or sni. It can only be set to true, and cannot be combined with
+	// verifySubjectAltNames. When using secretRef or files, a root CA (ca.crt or
+	// rootCA) must be provided. When wellKnownCACertificates is System and
+	// verifySubjectAltNames is empty, this check is always made.
+	// +optional
+	// +kubebuilder:validation:XValidation:rule="self",message="autoSniSanValidation can only be set to true"
+	AutoSniSanValidation *bool `json:"autoSniSanValidation,omitempty"`
+
 	// Verify that the Subject Alternative Name in the peer certificate is one of the specified values.
 	// When using secretRef or files, a root CA (ca.crt or rootCA) must be provided if this option is used.
-	// When validating against the system CA certificates and this is empty, the certificate must be valid for sni.
+	// When validating against the system CA certificates and this is empty, the certificate must be valid
+	// for the SNI sent.
 	// +optional
 	VerifySubjectAltNames []string `json:"verifySubjectAltNames,omitempty"`
 
@@ -653,6 +691,15 @@ type TLS struct {
 	// If unset, defaults to false.
 	// +optional
 	SimpleTLS *bool `json:"simpleTLS,omitempty"`
+}
+
+// AutoSni sets the SNI of new connections to the backend from the request.
+type AutoSni struct {
+	// Header names the request header whose value is sent as the SNI.
+	// If unset, or if the request has no such header or it is empty, the
+	// request's host (the Host or :authority header) is sent.
+	// +optional
+	Header *gwv1.HeaderName `json:"header,omitempty"`
 }
 
 // TLSVersion defines the TLS version.

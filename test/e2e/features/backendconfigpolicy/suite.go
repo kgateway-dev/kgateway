@@ -64,6 +64,9 @@ func NewTestingSuite(ctx context.Context, testInst *e2e.TestInstallation) suite.
 		"TestBackendConfigPolicyTLSSystemCASNI": {
 			Manifests: []string{systemCASNIManifest},
 		},
+		"TestBackendConfigPolicyTLSAutoSNI": {
+			Manifests: []string{systemCASNIManifest, systemCAAutoSNIManifest},
+		},
 		"TestBackendConfigPolicyOutlierDetection": {
 			Manifests: []string{setupManifest, outlierDetectionManifest},
 		},
@@ -327,6 +330,69 @@ func (s *testingSuite) TestBackendConfigPolicyTLSSystemCASNI() {
 			if tc.host != "" {
 				opts = append(opts, curl.WithHostHeader(tc.host))
 			}
+			gw.SendWithRetry(s.Ctx, s.T(), tc.want, []retry.Option{retry.Timeout(60 * time.Second)}, opts...)
+			if tc.failVerifySANCluster != "" {
+				s.assertFailVerifySAN(tc.failVerifySANCluster)
+			}
+		})
+	}
+}
+
+func (s *testingSuite) TestBackendConfigPolicyTLSAutoSNI() {
+	gw := common.NewGateway(s.Ctx, s.T(), s.TestInstallation, types.NamespacedName{
+		Name:      systemCAGatewayObjectMeta.Name,
+		Namespace: systemCAGatewayObjectMeta.Namespace,
+	})
+
+	servedBy := func(name string) *testmatchers.HttpResponse {
+		return &testmatchers.HttpResponse{
+			StatusCode: http.StatusOK,
+			Body:       gomega.ContainSubstring("served-by " + name),
+		}
+	}
+	connectFailed := &testmatchers.HttpResponse{
+		StatusCode: http.StatusServiceUnavailable,
+		Body:       gomega.ContainSubstring("upstream connect error"),
+	}
+
+	testCases := []struct {
+		name    string
+		path    string
+		headers map[string]string
+		want    *testmatchers.HttpResponse
+		// failVerifySANCluster is the stats name of the cluster whose certificate
+		// SAN check must have failed.
+		failVerifySANCluster string
+	}{
+		{
+			name: "priority groups send each host its own SNI",
+			path: "/pg-primary",
+			want: servedBy("tls-a"),
+		},
+		{
+			name: "priority groups fail over to a group whose health checks send its own SNI",
+			path: "/pg-failover",
+			want: servedBy("tls-b"),
+			// group 0's health checks reject the certificate tls-d serves
+			failVerifySANCluster: "backend_kgateway-base_auto-sni-failover_0",
+		},
+		{
+			name:    "autoSni sends the header's value as the SNI",
+			path:    "/auto-sni",
+			headers: map[string]string{"x-upstream-sni": "tls-b.kgateway-base.svc.cluster.local"},
+			want:    servedBy("tls-b"),
+		},
+		{
+			name:                 "autoSni checks the certificate against the header's value",
+			path:                 "/auto-sni",
+			headers:              map[string]string{"x-upstream-sni": "tls-a.kgateway-base.svc.cluster.local"},
+			want:                 connectFailed,
+			failVerifySANCluster: "kube_kgateway-base_tls-b-auto-sni_443",
+		},
+	}
+	for _, tc := range testCases {
+		s.Run(tc.name, func() {
+			opts := []curl.Option{curl.WithPort(8080), curl.WithPath(tc.path), curl.WithHeaders(tc.headers)}
 			gw.SendWithRetry(s.Ctx, s.T(), tc.want, []retry.Option{retry.Timeout(60 * time.Second)}, opts...)
 			if tc.failVerifySANCluster != "" {
 				s.assertFailVerifySAN(tc.failVerifySANCluster)
