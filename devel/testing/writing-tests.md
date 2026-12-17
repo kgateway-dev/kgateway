@@ -14,7 +14,7 @@
 - All new packages and most new significant functionality must come with unit tests
 - Table-driven tests are preferred for testing multiple scenarios/inputs
 - Significant features should come with [kubernetes end-to-end (test/e2e) tests](/test/e2e/README.md)
-- Tests which are platform-dependent should be avoided.
+- Tests that are platform specific must skip on other platforms with `t.Skip` after checking `runtime.GOOS` (for example, see [`test/e2e/testutils/cluster/istio_test.go`](../../test/e2e/testutils/cluster/istio_test.go)).
 
 ## Matchers
 ### Gomega Matchers
