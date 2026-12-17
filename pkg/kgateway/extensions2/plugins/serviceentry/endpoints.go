@@ -15,7 +15,7 @@ import (
 )
 
 // buildInlineEndpoints creates a static EndpointsForBackend for non-EDS a ServiceEntry using
-// the inline endpoints (or hosts field for DNS resolution without endpoints).
+// the inline endpoints (or the backend's own host for DNS resolution without endpoints).
 func (s *serviceEntryPlugin) buildInlineEndpoints(be ir.BackendObjectIR, se *networkingclient.ServiceEntry) *ir.EndpointsForBackend {
 	var systemNamespaceNetwork string
 	if seIR, ok := be.ObjIr.(*serviceEntryBackendIR); ok {
@@ -36,22 +36,11 @@ func (s *serviceEntryPlugin) buildInlineEndpoints(be ir.BackendObjectIR, se *net
 		inlineWorkloads = append(inlineWorkloads, converted)
 	}
 
-	// DNS resolution can use the hosts field if endpoints are empty
+	// A DNS ServiceEntry without endpoints resolves the backend's own host. Each host has its
+	// own backend, so the other hosts of the ServiceEntry must not be added here.
 	// https://istio.io/latest/docs/reference/config/networking/service-entry/#ServiceEntry-Resolution
 	if isDNSServiceEntry(se) && len(inlineWorkloads) == 0 {
-		for i, hostname := range se.Spec.GetHosts() {
-			converted := selectedWorkloadFromEntry(
-				fmt.Sprintf("%s-hosts-%d", se.Name, i), // synthetic name
-				se.Namespace,                           // inherit se namespace
-				nil,                                    // no metadata labels to inherit
-				nil,                                    // no metadata annotations to promote
-				nil,                                    // no annotation keys to promote
-				&networking.WorkloadEntry{Address: hostname},
-				nil, // not in krt, don't need selectedBy
-				"",  // like Istio, endpoints made from hosts get no network
-			)
-			inlineWorkloads = append(inlineWorkloads, converted)
-		}
+		inlineWorkloads = append(inlineWorkloads, seHost{se: se, host: be.CanonicalHostname}.hostWorkload())
 	}
 
 	endpointsForBackend := endpointsFromWorkloads(se, be, inlineWorkloads)

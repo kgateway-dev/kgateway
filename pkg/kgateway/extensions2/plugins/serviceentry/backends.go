@@ -123,7 +123,13 @@ func backendsCollections(
 			network = krtcollections.FetchSystemNamespaceNetwork(ctx, systemNamespaceNetwork)
 		}
 
+		seen := make(map[string]struct{}, len(se.Spec.GetHosts()))
 		for _, hostname := range se.Spec.GetHosts() {
+			// a host listed twice is still one service
+			if _, dup := seen[hostname]; dup {
+				continue
+			}
+			seen[hostname] = struct{}{}
 			for _, svcPort := range se.Spec.GetPorts() {
 				out = append(out, BuildServiceEntryBackendObjectIR(
 					se,
@@ -166,10 +172,7 @@ func BuildServiceEntryBackendObjectIR(
 	backend.ObjIr = &serviceEntryBackendIR{addresses: ServiceEntryAddresses(se), systemNamespaceNetwork: systemNamespaceNetwork}
 
 	// include ourselves as alias to fix issues with one-to-many se-to-backend
-	backend.Aliases = []ir.ObjectSource{objSrc}
-	if aliaser != nil {
-		backend.Aliases = append(backend.Aliases, aliaser(se)...)
-	}
+	backend.Aliases = append([]ir.ObjectSource{objSrc}, seHost{se: se, host: hostname}.aliases(aliaser)...)
 
 	// We support specifying the Istio traffic distribution in the annotations of the ServicEntry.
 	if val, ok := se.Annotations[annotation.NetworkingTrafficDistribution.Name]; ok {
