@@ -64,6 +64,11 @@ func (t *translator) Translate(
 
 		return nil
 	}
+	if refused := routesForGw.DelegationExpansionsRefused; refused > 0 {
+		logger.Warn("delegated route expansion limit reached, some delegated routes were not resolved",
+			"namespace", gateway.Namespace, "name", gateway.Name, "limit", query.MaxDelegationExpansions, "refused", refused)
+		metrics.IncDelegationBudgetExhausted(gateway.Name, gateway.Namespace)
+	}
 
 	// Resolve once during translation so invalid refs surface on Gateway status
 	// and so route rewriting can point at Gateway-scoped backend clones.

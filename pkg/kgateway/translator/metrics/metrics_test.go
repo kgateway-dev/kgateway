@@ -117,3 +117,21 @@ func TestTranslationMetricsNotActive(t *testing.T) {
 	})
 	currentMetrics.AssertMetricNotExists("kgateway_translator_translation_duration_seconds")
 }
+
+func TestIncDelegationBudgetExhausted(t *testing.T) {
+	setupTest()
+
+	IncDelegationBudgetExhausted(testGatewayName, testNamespace)
+	IncDelegationBudgetExhausted(testGatewayName, testNamespace)
+
+	currentMetrics := metricstest.MustGatherMetrics(t)
+	currentMetrics.AssertMetricsInclude("kgateway_translator_delegation_budget_exhausted_total", []metricstest.ExpectMetric{
+		&metricstest.ExpectedMetric{
+			Labels: []metrics.Label{
+				{Name: "name", Value: testGatewayName},
+				{Name: "namespace", Value: testNamespace},
+			},
+			Value: 2,
+		},
+	})
+}

@@ -29,6 +29,8 @@ var (
 	ErrLocalObjRefMissingKind     = errors.New("localObjRef provided with empty kind")
 	ErrCyclicReference            = errors.New("cyclic reference detected while evaluating delegated routes")
 	ErrUnresolvedReference        = errors.New("unresolved reference")
+	ErrDelegationDepthExceeded    = errors.New("delegation chain exceeds the maximum depth")
+	ErrDelegationBudgetExceeded   = errors.New("delegated route expansion limit reached")
 )
 
 type Error struct {
@@ -118,6 +120,9 @@ type RoutesForGwResult struct {
 	// key is <parent.Namespace/parent.Name/listener.Name>
 	listenerResults map[string]*ListenerResult
 	RouteErrors     []*RouteError
+	// DelegationExpansionsRefused counts delegated routes left unresolved because the
+	// Gateway reached MaxDelegationExpansions.
+	DelegationExpansionsRefused int
 }
 
 func (r *RoutesForGwResult) GetListenerResult(parent client.Object, listenerName string) *ListenerResult {

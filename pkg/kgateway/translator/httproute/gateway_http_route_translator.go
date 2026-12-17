@@ -201,7 +201,11 @@ func setRouteAction(
 				outputRoute,
 			)
 			if err != nil {
-				query.ProcessBackendError(err, reporter)
+				// The expansion limit covers the whole Gateway, so the route that reaches it is
+				// arbitrary. The gateway translator logs and counts it instead of writing status.
+				if !errors.Is(err, query.ErrDelegationBudgetExceeded) {
+					query.ProcessBackendError(err, reporter)
+				}
 				outputRoute.RouteReplacementError = err
 			}
 			continue
