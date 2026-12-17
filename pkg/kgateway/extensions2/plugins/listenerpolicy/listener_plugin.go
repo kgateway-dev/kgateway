@@ -243,12 +243,17 @@ func NewPlugin(ctx context.Context, commoncol *collections.CommonCollections) sd
 		}
 
 		polIr, errs := newListenerPolicyIR(krtctx, commoncol, i.CreationTimestamp.Time, &i.Spec, objSrc)
+		precedenceWeight, err := pluginsdkutils.PolicyPrecedenceWeight(i)
+		if err != nil {
+			errs = append(errs, err)
+		}
 		pol := &ir.PolicyWrapper{
-			ObjectSource: objSrc,
-			Policy:       i,
-			PolicyIR:     polIr,
-			TargetRefs:   pluginsdkutils.TargetRefsToPolicyRefsWithSectionName(i.Spec.TargetRefs, i.Spec.TargetSelectors),
-			Errors:       errs,
+			ObjectSource:     objSrc,
+			Policy:           i,
+			PolicyIR:         polIr,
+			TargetRefs:       pluginsdkutils.TargetRefsToPolicyRefsWithSectionName(i.Spec.TargetRefs, i.Spec.TargetSelectors),
+			Errors:           errs,
+			PrecedenceWeight: precedenceWeight,
 		}
 
 		return pol

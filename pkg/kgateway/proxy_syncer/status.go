@@ -150,8 +150,8 @@ func backendAncestorRef(src ir.ObjectSource) gwv1.ParentReference {
 // attaches to. The effective policy is chosen by the plugin's MergePolicies on the same
 // unfiltered slice translation hands it, so the target ancestor never disagrees with what is
 // actually applied, or with the Gateway ancestor that supersedes it on a routed target: an
-// older invalid policy still takes precedence, and the newer valid one is Conflicted, not
-// Accepted.
+// invalid policy that ranks first (higher weight, or older at equal weight) still takes
+// precedence, and the valid one is Conflicted, not Accepted.
 func reportBackendTLSPolicies(reporter reportssdk.Reporter, targetRef gwv1.ParentReference, policies []ir.PolicyAtt) {
 	if len(policies) == 0 {
 		return
@@ -180,8 +180,8 @@ func reportBackendTLSPolicies(reporter reportssdk.Reporter, targetRef gwv1.Paren
 
 // winningBackendTLSPolicyRef returns the ref of the BackendTLSPolicy whose TLS
 // config will apply to a backend, or nil if no BTP is attached or none of the policies
-// has a valid translation. Uses the same winner-by-creation-time-and-ref ordering used
-// inside the BTP plugin MergePolicies.
+// has a valid translation. Uses the same ir.ComparePolicyPrecedence ordering (weight,
+// creation time, ref) used inside the BTP plugin MergePolicies.
 func winningBackendTLSPolicyRef(attached ir.AttachedPolicies) *ir.AttachedPolicyRef {
 	btps := attached.Policies[wellknown.BackendTLSPolicyGVK.GroupKind()]
 	if len(btps) == 0 {
@@ -197,7 +197,7 @@ func winningBackendTLSPolicyRef(attached ir.AttachedPolicies) *ir.AttachedPolicy
 	if len(valid) == 0 {
 		return nil
 	}
-	winner := valid[ir.WinnerPolicyIndexByCreationTimeAndRef(valid)]
+	winner := valid[ir.WinnerPolicyIndex(valid)]
 	return winner.PolicyRef
 }
 

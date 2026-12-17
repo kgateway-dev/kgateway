@@ -1,0 +1,72 @@
+# The kgateway.dev/policy-weight annotation orders conflicting ListenerPolicies before
+# creation time. aaa-default is older and sorts first by name, so it would win without the
+# weights; zzz-override has the higher weight, so its 32768 buffer limit applies.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: example-gateway
+spec:
+  gatewayClassName: example-gateway-class
+  listeners:
+  - name: http
+    protocol: HTTP
+    port: 80
+  - name: http2
+    protocol: HTTP
+    port: 3000
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: example-svc
+spec:
+  selector:
+    test: test
+  ports:
+    - protocol: HTTP
+      port: 80
+      targetPort: test
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: example-route
+spec:
+  parentRefs:
+  - name: example-gateway
+  hostnames:
+  - "example.com"
+  rules:
+  - backendRefs:
+    - name: example-svc
+      port: 80
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: aaa-default
+  creationTimestamp: "2020-01-01T00:00:00Z"
+  annotations:
+    kgateway.dev/policy-weight: "-10"
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+  default:
+    perConnectionBufferLimitBytes: 65536
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: zzz-override
+  creationTimestamp: "2020-06-01T00:00:00Z"
+  annotations:
+    kgateway.dev/policy-weight: "10"
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+  default:
+    perConnectionBufferLimitBytes: 32768

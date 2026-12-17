@@ -171,6 +171,10 @@ func NewPlugin(ctx context.Context, commoncol *collections.CommonCollections, v 
 		if err := validateXDS(ctx, policyIR, v, commoncol.Settings.ValidationMode); err != nil {
 			errs = append(errs, err)
 		}
+		precedenceWeight, err := pluginsdkutils.PolicyPrecedenceWeight(b)
+		if err != nil {
+			errs = append(errs, err)
+		}
 
 		pol := &ir.PolicyWrapper{
 			ObjectSource: ir.ObjectSource{
@@ -179,10 +183,11 @@ func NewPlugin(ctx context.Context, commoncol *collections.CommonCollections, v 
 				Namespace: b.Namespace,
 				Name:      b.Name,
 			},
-			Policy:     redactPolicyCredentials(b),
-			PolicyIR:   policyIR,
-			TargetRefs: pluginsdkutils.TargetRefsToPolicyRefs(b.Spec.TargetRefs, b.Spec.TargetSelectors),
-			Errors:     errs,
+			Policy:           redactPolicyCredentials(b),
+			PolicyIR:         policyIR,
+			TargetRefs:       pluginsdkutils.TargetRefsToPolicyRefs(b.Spec.TargetRefs, b.Spec.TargetSelectors),
+			Errors:           errs,
+			PrecedenceWeight: precedenceWeight,
 		}
 
 		return pol
@@ -219,20 +224,12 @@ func NewPlugin(ctx context.Context, commoncol *collections.CommonCollections, v 
 	}
 }
 
-// sortForMerge sorts policies by precedence weight (desc), creation time
-// (asc), ref string. The ref string is the tie-breaker when two policies
-// share a creation timestamp.
+// sortForMerge sorts policies by ir.ComparePolicyPrecedence: precedence weight
+// (desc), creation time (asc), ref string. The ref string is the tie-breaker when
+// two policies share a weight and a creation timestamp.
 func sortForMerge(pols []ir.PolicyAtt) []ir.PolicyAtt {
 	out := slices.Clone(pols)
-	slices.SortStableFunc(out, func(a, b ir.PolicyAtt) int {
-		if a.PrecedenceWeight != b.PrecedenceWeight {
-			if a.PrecedenceWeight > b.PrecedenceWeight {
-				return -1
-			}
-			return 1
-		}
-		return ir.ComparePoliciesByCreationTimeAndRef(a, b)
-	})
+	slices.SortStableFunc(out, ir.ComparePolicyPrecedence)
 	return out
 }
 

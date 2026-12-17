@@ -22,6 +22,7 @@ import (
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/collections"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/reporter"
+	pluginsdkutils "github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/utils"
 )
 
 type directResponse struct {
@@ -66,6 +67,11 @@ func NewPlugin(ctx context.Context, commoncol *collections.CommonCollections) sd
 	gk := wellknown.DirectResponseGVK.GroupKind()
 
 	policyCol := krt.NewCollection(col, func(krtctx krt.HandlerContext, i *kgateway.DirectResponse) *ir.PolicyWrapper {
+		var errs []error
+		precedenceWeight, err := pluginsdkutils.PolicyPrecedenceWeight(i)
+		if err != nil {
+			errs = append(errs, err)
+		}
 		pol := &ir.PolicyWrapper{
 			ObjectSource: ir.ObjectSource{
 				Group:     gk.Group,
@@ -76,6 +82,8 @@ func NewPlugin(ctx context.Context, commoncol *collections.CommonCollections) sd
 			Policy:   i,
 			PolicyIR: &directResponse{ct: i.CreationTimestamp.Time, spec: i.Spec},
 			// no target refs for direct response
+			Errors:           errs,
+			PrecedenceWeight: precedenceWeight,
 		}
 		return pol
 	})

@@ -8,9 +8,15 @@ const (
 	// PolicyPrecedenceWeight is an annotation that can be set on a policy CR to specify the weight of
 	// the policy as an integer value (negative values are allowed).
 	// Policies with higher weight implies higher priority, and are evaluated before policies with lower weight.
-	// By default, policies have a weight of 0.
+	// By default, policies have a weight of 0, so a negative weight ranks a policy, such as a default in the
+	// global policy namespace, below policies that do not set the annotation.
 	// The policy's weight is relevant to policy prioritization during policy merging, such that higher priority
 	// policies are preferred during a merge conflict or when ordering policies during a merge.
+	// Weight is compared first; policies with equal weight are ordered by creation time (oldest first), then by
+	// namespace and name.
+	// It orders TrafficPolicy, ListenerPolicy, BackendConfigPolicy and BackendTLSPolicy. DirectResponse also
+	// reads it, but attaches only through a route filter's extensionRef, so it has no conflicts to order.
+	// A value that is not a 32-bit integer makes the policy invalid, which is reported in its status.
 	// Note: for policies that are implemented using GatewayExtensions (such as extAuth, etcProc), the weight specified on the GatewayExtension
 	// will be used instead.
 	PolicyPrecedenceWeight = "kgateway.dev/policy-weight"

@@ -125,7 +125,7 @@ func constructOAuth2(
 }
 
 // upstreamTLSValidationForBackend returns the trust material from the BackendTLSPolicy in
-// effect on backend, picked by the same creation-time/ref winner rule the BackendTLSPolicy
+// effect on backend, picked by the same ir.WinnerPolicyIndex rule the BackendTLSPolicy
 // plugin merges with, so that discovery trusts what the proxy does. An invalid effective
 // policy is an error rather than a silent fallback to the system trust store.
 // BackendConfigPolicy is not consulted. A nil result means the system trust store.
@@ -138,7 +138,7 @@ func upstreamTLSValidationForBackend(backend *ir.BackendObjectIR) (*ir.UpstreamT
 		return nil, nil
 	}
 
-	effective := attached[ir.WinnerPolicyIndexByCreationTimeAndRef(attached)]
+	effective := attached[ir.WinnerPolicyIndex(attached)]
 	if len(effective.Errors) > 0 {
 		return nil, fmt.Errorf("BackendTLSPolicy in effect on the issuer backend is invalid: %w",
 			errors.Join(effective.Errors...))
