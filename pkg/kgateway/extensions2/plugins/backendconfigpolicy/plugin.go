@@ -606,13 +606,28 @@ func (p *backendConfigEndpointPlugin) processEndpoints(
 	return hasher.Sum64()
 }
 
+// selectZoneAwareBackendConfigPolicy returns the policy whose loadBalancer config is in
+// effect on the backend, if that config is zone-aware. It picks the policy the same way
+// mergePolicies does for the cluster: policies with errors are skipped, and of the rest the
+// one that sorts first by precedence (sortForMerge) and sets loadBalancer wins the field.
+// A zone-aware policy that loses loadBalancer to another policy must not change endpoint
+// routing, since the cluster does not use its config.
 func selectZoneAwareBackendConfigPolicy(policies []endpoints.PolicyView) (endpoints.PolicyView, *BackendConfigPolicyIR) {
+	var (
+		winner   endpoints.PolicyView
+		winnerIR *BackendConfigPolicyIR
+	)
 	for _, pol := range policies {
 		bcpIR, ok := pol.PolicyIR().(*BackendConfigPolicyIR)
-		if !ok || pol.HasErrors() || bcpIR.loadBalancerConfig == nil || !bcpIR.loadBalancerConfig.hasZoneAware {
+		if !ok || pol.HasErrors() || bcpIR.loadBalancerConfig == nil {
 			continue
 		}
-		return pol, bcpIR
+		if winnerIR == nil || endpoints.ComparePolicyViewPrecedence(pol, winner) < 0 {
+			winner, winnerIR = pol, bcpIR
+		}
 	}
-	return endpoints.PolicyView{}, nil
+	if winnerIR == nil || !winnerIR.loadBalancerConfig.hasZoneAware {
+		return endpoints.PolicyView{}, nil
+	}
+	return winner, winnerIR
 }
