@@ -28,8 +28,9 @@ func (s *serviceEntryPlugin) buildInlineEndpoints(be ir.BackendObjectIR, se *net
 	case endpointSourceSelector:
 		inlineWorkloads = seIR.selectedWorkloads
 		if se.Spec.GetResolution() == networking.ServiceEntry_DNS_ROUND_ROBIN {
-			// Envoy accepts exactly one endpoint in a DNS_ROUND_ROBIN (logical DNS) cluster.
-			// Like Istio, use the first selected workload.
+			// Envoy accepts exactly one endpoint in a DNS_ROUND_ROBIN (logical DNS) cluster,
+			// so we use the first usable selected workload. This is our own rule: Istio's
+			// validation only limits a DNS_ROUND_ROBIN ServiceEntry to one inline endpoint.
 			inlineWorkloads = firstUsableWorkload(inlineWorkloads)
 		}
 	case endpointSourceInline:
@@ -103,10 +104,13 @@ func sortWorkloads(workloads []selectedWorkload) {
 	})
 }
 
-// firstUsableWorkload returns the first workload that endpointsFromWorkloads keeps.
+// firstUsableWorkload returns the first workload that ends up as an endpoint: ready, not
+// terminating, and with an address. A workload with only a network and no address is
+// skipped, because the endpoint filter drops it later and the cluster would be left with
+// no endpoint.
 func firstUsableWorkload(workloads []selectedWorkload) []selectedWorkload {
 	for _, w := range workloads {
-		if w.Ready && !w.Terminating {
+		if w.Ready && !w.Terminating && w.Address() != "" {
 			return []selectedWorkload{w}
 		}
 	}

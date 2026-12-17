@@ -145,3 +145,59 @@ func TestServiceEntryBackendIR_ReactsToSelectedWorkloads(t *testing.T) {
 	assert.False(t, none.Equals(vm1), "gaining a selected workload must NOT be considered equal")
 	assert.False(t, vm1.Equals(none), "losing a selected workload must NOT be considered equal")
 }
+
+// Selected Pods on the DNS path: NotReady and Terminating pods are dropped, and the
+// ServiceEntry port's targetPort applies. DNS_ROUND_ROBIN takes the first usable workload,
+// skipping workloads that never become an endpoint (not ready, terminating, no address).
+func TestDNSSelectorInlineEndpoints(t *testing.T) {
+	pod := func(name, ip string, ready, terminating bool) selectedWorkload {
+		return selectedWorkload{
+			LocalityPod: krtcollections.LocalityPod{
+				Named:           krt.Named{Name: name, Namespace: "default"},
+				Addresses:       []string{ip},
+				AugmentedLabels: map[string]string{"app": "demo"},
+				Ready:           ready,
+				Terminating:     terminating,
+			},
+		}
+	}
+	networkOnly := selectedWorkloadFromEntry("a-network-only", "default", nil, nil, nil,
+		&networking.WorkloadEntry{Network: "remote"}, nil, "")
+	workloads := []selectedWorkload{
+		networkOnly,
+		pod("b-not-ready", "10.0.0.1", false, false),
+		pod("c-terminating", "10.0.0.2", true, true),
+		pod("d-ready", "10.0.0.3", true, false),
+		pod("e-ready", "10.0.0.4", true, false),
+	}
+	sortWorkloads(workloads)
+
+	type addrPort struct {
+		address string
+		port    uint32
+	}
+	endpoints := func(resolution networking.ServiceEntry_Resolution) []addrPort {
+		se := newTestServiceEntry("app", "app.example.com", nil)
+		se.Spec.Resolution = resolution
+		se.Spec.WorkloadSelector = &networking.WorkloadSelector{Labels: map[string]string{"app": "demo"}}
+		se.Spec.Ports[0].TargetPort = 9898
+		be := buildServiceEntryBackendObjectIR(se, "app.example.com", 80, "HTTP", nil, "", workloads)
+		eps := (&serviceEntryPlugin{logger: slog.Default()}).buildInlineEndpoints(be, se)
+		var out []addrPort
+		for _, lbeps := range eps.LbEps {
+			for _, ep := range lbeps {
+				sock := ep.GetEndpoint().GetAddress().GetSocketAddress()
+				out = append(out, addrPort{sock.GetAddress(), sock.GetPortValue()})
+			}
+		}
+		return out
+	}
+
+	got := endpoints(networking.ServiceEntry_DNS)
+	assert.ElementsMatch(t, []addrPort{{"", 9898}, {"10.0.0.3", 9898}, {"10.0.0.4", 9898}}, got,
+		"DNS keeps ready pods (and the network-only workload, for endpoint plugins) at the targetPort")
+
+	got = endpoints(networking.ServiceEntry_DNS_ROUND_ROBIN)
+	assert.Equal(t, []addrPort{{"10.0.0.3", 9898}}, got,
+		"DNS_ROUND_ROBIN takes the first ready pod with an address")
+}

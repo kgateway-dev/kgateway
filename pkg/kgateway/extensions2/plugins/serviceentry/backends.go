@@ -93,6 +93,8 @@ func (s *serviceEntryPlugin) initServiceEntryBackend(ctx context.Context, in ir.
 			// endpoint, which would reject the whole cluster update. This happens when a
 			// workloadSelector selects nothing yet. Istio drops such a cluster; use a DNS
 			// cluster with no hosts instead, which Envoy accepts.
+			// Endpoint plugins run later, per client, and can still add, drop or rewrite
+			// endpoints; a plugin that changes their count can break this rule again.
 			out.ClusterDiscoveryType = dnsClusterType(false)
 		}
 	}

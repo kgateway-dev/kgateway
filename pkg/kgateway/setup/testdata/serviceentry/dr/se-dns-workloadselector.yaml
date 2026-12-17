@@ -1,7 +1,9 @@
 # DNS ServiceEntries with a workloadSelector. The selected WorkloadEntries are the
 # endpoints, written into the cluster's load assignment (their addresses can be
 # hostnames, which EDS can't carry). The ServiceEntry's own host is not used.
-# A DNS_ROUND_ROBIN cluster takes exactly one endpoint: the first selected workload.
+# A DNS_ROUND_ROBIN cluster takes exactly one endpoint: the first selected workload
+# with an address. A network-only WorkloadEntry (no address) sorts first and must be
+# skipped, since it never becomes an endpoint.
 kind: Gateway
 apiVersion: gateway.networking.k8s.io/v1
 metadata:
@@ -112,6 +114,18 @@ spec:
     app: demo
   ports:
     http: 8080
+---
+apiVersion: networking.istio.io/v1
+kind: WorkloadEntry
+metadata:
+  name: demo-a-network-only
+  namespace: gwtest
+  labels:
+    app: demo
+spec:
+  network: remote-network
+  labels:
+    app: demo
 ---
 # Selects nothing: a DNS_ROUND_ROBIN cluster needs exactly one endpoint, so with
 # none it becomes a DNS cluster with no hosts instead of a cluster Envoy rejects.
