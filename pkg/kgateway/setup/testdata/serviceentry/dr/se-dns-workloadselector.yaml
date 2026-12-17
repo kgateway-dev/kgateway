@@ -1,0 +1,134 @@
+# DNS ServiceEntries with a workloadSelector. The selected WorkloadEntries are the
+# endpoints, written into the cluster's load assignment (their addresses can be
+# hostnames, which EDS can't carry). The ServiceEntry's own host is not used.
+# A DNS_ROUND_ROBIN cluster takes exactly one endpoint: the first selected workload.
+kind: Gateway
+apiVersion: gateway.networking.k8s.io/v1
+metadata:
+  name: http-gw-for-test
+  namespace: gwtest
+spec:
+  gatewayClassName: kgateway
+  listeners:
+  - protocol: HTTP
+    port: 8080
+    name: http
+    allowedRoutes:
+      namespaces:
+        from: All
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: route-to-app
+  namespace: gwtest
+spec:
+  parentRefs:
+  - name: http-gw-for-test
+  hostnames:
+  - "app.example.com"
+  rules:
+  - backendRefs:
+    - name: app.example.com
+      port: 80
+      kind: Hostname
+      group: networking.istio.io
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: route-to-rr
+  namespace: gwtest
+spec:
+  parentRefs:
+  - name: http-gw-for-test
+  hostnames:
+  - "rr.example.com"
+  rules:
+  - backendRefs:
+    - name: rr.example.com
+      port: 80
+      kind: Hostname
+      group: networking.istio.io
+---
+apiVersion: networking.istio.io/v1
+kind: ServiceEntry
+metadata:
+  name: app-se
+  namespace: gwtest
+spec:
+  hosts:
+  - app.example.com
+  ports:
+  - number: 80
+    name: http
+    protocol: TCP
+  resolution: DNS
+  location: MESH_INTERNAL
+  workloadSelector:
+    labels:
+      app: demo
+---
+apiVersion: networking.istio.io/v1
+kind: ServiceEntry
+metadata:
+  name: rr-se
+  namespace: gwtest
+spec:
+  hosts:
+  - rr.example.com
+  ports:
+  - number: 80
+    name: http
+    protocol: TCP
+  resolution: DNS_ROUND_ROBIN
+  location: MESH_INTERNAL
+  workloadSelector:
+    labels:
+      app: demo
+---
+apiVersion: networking.istio.io/v1
+kind: WorkloadEntry
+metadata:
+  name: demo-we
+  namespace: gwtest
+  labels:
+    app: demo
+spec:
+  address: vm1.internal.example
+  labels:
+    app: demo
+---
+apiVersion: networking.istio.io/v1
+kind: WorkloadEntry
+metadata:
+  name: demo-we-ip
+  namespace: gwtest
+  labels:
+    app: demo
+spec:
+  address: 2.2.2.2
+  labels:
+    app: demo
+  ports:
+    http: 8080
+---
+# Selects nothing: a DNS_ROUND_ROBIN cluster needs exactly one endpoint, so with
+# none it becomes a DNS cluster with no hosts instead of a cluster Envoy rejects.
+apiVersion: networking.istio.io/v1
+kind: ServiceEntry
+metadata:
+  name: rr-empty-se
+  namespace: gwtest
+spec:
+  hosts:
+  - rr-empty.example.com
+  ports:
+  - number: 80
+    name: http
+    protocol: TCP
+  resolution: DNS_ROUND_ROBIN
+  location: MESH_INTERNAL
+  workloadSelector:
+    labels:
+      app: nothing

@@ -32,6 +32,10 @@ type serviceEntryBackendIR struct {
 	// systemNamespaceNetwork is the default network for inline endpoints that
 	// don't specify one, inherited from the Istio system namespace.
 	systemNamespaceNetwork string
+	// selectedWorkloads are the workloads a DNS ServiceEntry's workloadSelector picks,
+	// sorted. They go into the cluster's load assignment, so a change to them must
+	// re-emit the backend.
+	selectedWorkloads []selectedWorkload
 }
 
 func (s *serviceEntryBackendIR) Equals(in any) bool {
@@ -40,7 +44,8 @@ func (s *serviceEntryBackendIR) Equals(in any) bool {
 		return false
 	}
 	return slices.Equal(s.addresses, other.addresses) &&
-		s.systemNamespaceNetwork == other.systemNamespaceNetwork
+		s.systemNamespaceNetwork == other.systemNamespaceNetwork &&
+		slices.EqualFunc(s.selectedWorkloads, other.selectedWorkloads, selectedWorkload.Equals)
 }
 
 func (s *serviceEntryPlugin) initServiceEntryBackend(ctx context.Context, in ir.BackendObjectIR, out *envoyclusterv3.Cluster) *ir.EndpointsForBackend {
@@ -50,7 +55,7 @@ func (s *serviceEntryPlugin) initServiceEntryBackend(ctx context.Context, in ir.
 	}
 
 	// Only ServiceEntry that uses STATIC resolution with a workloadSelector
-	// results in an EDS cluster.
+	// results in an EDS cluster (see serviceEntryEndpointSource).
 	// All other cases should result in envoy STATIC or DNS clusters.
 	switch se.Spec.GetResolution() {
 	case networking.ServiceEntry_STATIC:
@@ -60,21 +65,9 @@ func (s *serviceEntryPlugin) initServiceEntryBackend(ctx context.Context, in ir.
 			}
 		}
 	case networking.ServiceEntry_DNS:
-		out.ClusterDiscoveryType = &envoyclusterv3.Cluster_ClusterType{
-			ClusterType: &envoyclusterv3.Cluster_CustomClusterType{
-				Name:        dnsClusterExtensionName,
-				TypedConfig: utils.MustMessageToAny(&envoydnsv3.DnsCluster{}),
-			},
-		}
+		out.ClusterDiscoveryType = dnsClusterType(false)
 	case networking.ServiceEntry_DNS_ROUND_ROBIN:
-		out.ClusterDiscoveryType = &envoyclusterv3.Cluster_ClusterType{
-			ClusterType: &envoyclusterv3.Cluster_CustomClusterType{
-				Name: dnsClusterExtensionName,
-				TypedConfig: utils.MustMessageToAny(&envoydnsv3.DnsCluster{
-					AllAddressesInSingleEndpoint: true,
-				}),
-			},
-		}
+		out.ClusterDiscoveryType = dnsClusterType(true)
 	}
 
 	var staticEps *ir.EndpointsForBackend
@@ -91,12 +84,42 @@ func (s *serviceEntryPlugin) initServiceEntryBackend(ctx context.Context, in ir.
 			},
 		}
 	} else {
-		// STATIC with inline endpoints, or either kind of DNS require an inline load assignment
+		// STATIC without a workloadSelector, or either kind of DNS, require an inline load assignment
 
 		// compute endpoints from ServiceEntry
 		staticEps = s.buildInlineEndpoints(in, se)
+		if se.Spec.GetResolution() == networking.ServiceEntry_DNS_ROUND_ROBIN && !hasEndpoints(staticEps) {
+			// Envoy rejects a DNS_ROUND_ROBIN (logical DNS) cluster without exactly one
+			// endpoint, which would reject the whole cluster update. This happens when a
+			// workloadSelector selects nothing yet. Istio drops such a cluster; use a DNS
+			// cluster with no hosts instead, which Envoy accepts.
+			out.ClusterDiscoveryType = dnsClusterType(false)
+		}
 	}
 	return staticEps
+}
+
+func dnsClusterType(allAddressesInSingleEndpoint bool) *envoyclusterv3.Cluster_ClusterType {
+	return &envoyclusterv3.Cluster_ClusterType{
+		ClusterType: &envoyclusterv3.Cluster_CustomClusterType{
+			Name: dnsClusterExtensionName,
+			TypedConfig: utils.MustMessageToAny(&envoydnsv3.DnsCluster{
+				AllAddressesInSingleEndpoint: allAddressesInSingleEndpoint,
+			}),
+		},
+	}
+}
+
+func hasEndpoints(eps *ir.EndpointsForBackend) bool {
+	if eps == nil {
+		return false
+	}
+	for _, lbeps := range eps.LbEps {
+		if len(lbeps) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // backendsCollections produces a one-to-many collection from ServiceEntry into BackendObjectIR.
@@ -104,6 +127,8 @@ func (s *serviceEntryPlugin) initServiceEntryBackend(ctx context.Context, in ir.
 func backendsCollections(
 	logger *slog.Logger,
 	ServiceEntries krt.Collection[*networkingclient.ServiceEntry],
+	SelectedWorkloads krt.Collection[selectedWorkload],
+	selectedWorkloadsIndex krt.Index[string, selectedWorkload],
 	systemNamespaceNetwork krt.Singleton[string],
 	krtOpts krtutil.KrtOptions,
 	aliaser Aliaser,
@@ -118,9 +143,16 @@ func backendsCollections(
 		logger.Debug("converting ServiceEntry to Upstream", "name", se.GetName(), "namespace", se.GetNamespace())
 		var out []ir.BackendObjectIR
 		var network string
-		if !isEDSServiceEntry(se) {
-			// only inline endpoints need it; EDS workloads resolve their own network
+		if serviceEntryEndpointSource(se) == endpointSourceInline {
+			// only inline endpoints need it; selected workloads resolve their own network
 			network = krtcollections.FetchSystemNamespaceNetwork(ctx, systemNamespaceNetwork)
+		}
+		var selected []selectedWorkload
+		if inlinesSelectedWorkloads(se) {
+			// A DNS cluster carries its endpoints, so fetch them here: a change to a selected
+			// Pod or WorkloadEntry then re-emits the backends.
+			selected = krt.Fetch(ctx, SelectedWorkloads, krt.FilterIndex(selectedWorkloadsIndex, serviceEntryKey(se)))
+			sortWorkloads(selected)
 		}
 
 		seen := make(map[string]struct{}, len(se.Spec.GetHosts()))
@@ -131,13 +163,14 @@ func backendsCollections(
 			}
 			seen[hostname] = struct{}{}
 			for _, svcPort := range se.Spec.GetPorts() {
-				out = append(out, BuildServiceEntryBackendObjectIR(
+				out = append(out, buildServiceEntryBackendObjectIR(
 					se,
 					hostname,
 					int32(svcPort.GetNumber()), //nolint:gosec // G115: ServiceEntry port numbers are always valid port range (1-65535)
 					svcPort.GetProtocol(),
 					aliaser,
 					network,
+					selected,
 				))
 			}
 		}
@@ -154,6 +187,18 @@ func BuildServiceEntryBackendObjectIR(
 	aliaser Aliaser,
 	systemNamespaceNetwork string,
 ) ir.BackendObjectIR {
+	return buildServiceEntryBackendObjectIR(se, hostname, svcPort, svcProtocol, aliaser, systemNamespaceNetwork, nil)
+}
+
+func buildServiceEntryBackendObjectIR(
+	se *networkingclient.ServiceEntry,
+	hostname string,
+	svcPort int32,
+	svcProtocol string,
+	aliaser Aliaser,
+	systemNamespaceNetwork string,
+	selectedWorkloads []selectedWorkload,
+) ir.BackendObjectIR {
 	objSrc := ir.ObjectSource{
 		Group:     gvk.ServiceEntry.Group,
 		Kind:      gvk.ServiceEntry.Kind,
@@ -169,7 +214,11 @@ func BuildServiceEntryBackendObjectIR(
 	backend.CanonicalHostname = hostname
 	backend.Obj = se
 	// Carry resolved addresses so a status-only VIP update re-emits the backend.
-	backend.ObjIr = &serviceEntryBackendIR{addresses: ServiceEntryAddresses(se), systemNamespaceNetwork: systemNamespaceNetwork}
+	backend.ObjIr = &serviceEntryBackendIR{
+		addresses:              ServiceEntryAddresses(se),
+		systemNamespaceNetwork: systemNamespaceNetwork,
+		selectedWorkloads:      selectedWorkloads,
+	}
 
 	// include ourselves as alias to fix issues with one-to-many se-to-backend
 	backend.Aliases = append([]ir.ObjectSource{objSrc}, seHost{se: se, host: hostname}.aliases(aliaser)...)

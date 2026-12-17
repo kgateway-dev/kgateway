@@ -85,7 +85,7 @@ func TestBackendsCollectionDuplicateHost(t *testing.T) {
 	se := newTestServiceEntry("dup", "aaa.example.com", nil)
 	se.Spec.Hosts = []string{"aaa.example.com", "zzz.example.com", "aaa.example.com"}
 	serviceEntries := krt.NewStaticCollection[*networkingclient.ServiceEntry](nil, []*networkingclient.ServiceEntry{se})
-	backends := backendsCollections(slog.Default(), serviceEntries, nil, krtutil.KrtOptions{}, HostnameAliaser)
+	backends := backendsCollections(slog.Default(), serviceEntries, nil, nil, nil, krtutil.KrtOptions{}, HostnameAliaser)
 	backends.WaitUntilSynced(context.Background().Done())
 
 	got := backends.List()

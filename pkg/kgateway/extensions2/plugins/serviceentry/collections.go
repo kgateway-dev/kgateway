@@ -147,7 +147,7 @@ func initServiceEntryCollections(
 	)
 
 	// init the outputs
-	Backends := backendsCollections(logger, ServiceEntries, commonCols.SystemNamespaceNetwork, commonCols.KrtOpts, opts.Aliaser)
+	Backends := backendsCollections(logger, ServiceEntries, SelectedWorkloads, selectedWorkloadsIndex, commonCols.SystemNamespaceNetwork, commonCols.KrtOpts, opts.Aliaser)
 	Endpoints := endpointsCollection(Backends, SelectedWorkloads, selectedWorkloadsIndex, commonCols.KrtOpts)
 
 	return serviceEntryPlugin{
@@ -415,10 +415,50 @@ func isDNSServiceEntry(se *networkingclient.ServiceEntry) bool {
 		se.Spec.GetResolution() == networking.ServiceEntry_DNS_ROUND_ROBIN
 }
 
+// endpointSource is where the endpoints of a ServiceEntry's backends come from.
+type endpointSource int
+
+const (
+	// endpointSourceNone: a STATIC ServiceEntry with neither a workloadSelector nor
+	// endpoints has no endpoints.
+	endpointSourceNone endpointSource = iota
+	// endpointSourceSelector: the Pods and WorkloadEntries that spec.workloadSelector picks.
+	endpointSourceSelector
+	// endpointSourceInline: spec.endpoints.
+	endpointSourceInline
+	// endpointSourceHost: a DNS ServiceEntry resolves the backend's own host.
+	endpointSourceHost
+)
+
+// serviceEntryEndpointSource chooses where a ServiceEntry's endpoints come from, in Istio's
+// order: a workloadSelector picks Pods and WorkloadEntries (Istio ignores spec.endpoints
+// then; its validation rejects setting both), else spec.endpoints, else, for DNS
+// resolution only, the backend's own host.
+// The selected workloads are served over EDS for STATIC resolution, and written into the
+// cluster's load assignment for DNS resolution, because their addresses can be hostnames.
+func serviceEntryEndpointSource(se *networkingclient.ServiceEntry) endpointSource {
+	switch {
+	case len(se.Spec.GetWorkloadSelector().GetLabels()) > 0:
+		return endpointSourceSelector
+	case len(se.Spec.GetEndpoints()) > 0:
+		return endpointSourceInline
+	case isDNSServiceEntry(se):
+		return endpointSourceHost
+	default:
+		return endpointSourceNone
+	}
+}
+
+// isEDSServiceEntry is true for a STATIC ServiceEntry with a workloadSelector: its selected
+// workloads go through EDS.
 func isEDSServiceEntry(se *networkingclient.ServiceEntry) bool {
 	return se != nil &&
-		se.Spec.GetWorkloadSelector() != nil &&
-		se.Spec.GetWorkloadSelector().GetLabels() != nil &&
-		len(se.Spec.GetWorkloadSelector().GetLabels()) > 0 &&
-		se.Spec.GetResolution() == networking.ServiceEntry_STATIC
+		se.Spec.GetResolution() == networking.ServiceEntry_STATIC &&
+		serviceEntryEndpointSource(se) == endpointSourceSelector
+}
+
+// inlinesSelectedWorkloads is true for a DNS ServiceEntry with a workloadSelector: its
+// selected workloads go into the cluster's load assignment, so its backends carry them.
+func inlinesSelectedWorkloads(se *networkingclient.ServiceEntry) bool {
+	return isDNSServiceEntry(se) && serviceEntryEndpointSource(se) == endpointSourceSelector
 }

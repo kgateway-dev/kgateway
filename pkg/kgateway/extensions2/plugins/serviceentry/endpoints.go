@@ -1,8 +1,10 @@
 package serviceentry
 
 import (
+	"cmp"
 	"fmt"
 	"net"
+	"slices"
 
 	"google.golang.org/protobuf/types/known/wrapperspb"
 	networking "istio.io/api/networking/v1alpha3"
@@ -14,33 +16,41 @@ import (
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/krtutil"
 )
 
-// buildInlineEndpoints creates a static EndpointsForBackend for non-EDS a ServiceEntry using
-// the inline endpoints (or the backend's own host for DNS resolution without endpoints).
+// buildInlineEndpoints creates a static EndpointsForBackend for a non-EDS ServiceEntry backend
+// from the endpoint source that serviceEntryEndpointSource chooses.
 func (s *serviceEntryPlugin) buildInlineEndpoints(be ir.BackendObjectIR, se *networkingclient.ServiceEntry) *ir.EndpointsForBackend {
-	var systemNamespaceNetwork string
-	if seIR, ok := be.ObjIr.(*serviceEntryBackendIR); ok {
-		systemNamespaceNetwork = seIR.systemNamespaceNetwork
+	seIR, ok := be.ObjIr.(*serviceEntryBackendIR)
+	if !ok {
+		seIR = &serviceEntryBackendIR{}
 	}
 	var inlineWorkloads []selectedWorkload
-	for i, e := range se.Spec.GetEndpoints() {
-		converted := selectedWorkloadFromEntry(
-			fmt.Sprintf("%s-endpoints-%d", se.Name, i), // synthetic name
-			se.Namespace, // inherit se namespace
-			nil,          // no metadata labels to inherit
-			nil,          // no metadata annotations to promote
-			nil,          // no annotation keys to promote
-			e,
-			nil, // not in krt, don't need selectedBy
-			systemNamespaceNetwork,
-		)
-		inlineWorkloads = append(inlineWorkloads, converted)
-	}
-
-	// A DNS ServiceEntry without endpoints resolves the backend's own host. Each host has its
-	// own backend, so the other hosts of the ServiceEntry must not be added here.
-	// https://istio.io/latest/docs/reference/config/networking/service-entry/#ServiceEntry-Resolution
-	if isDNSServiceEntry(se) && len(inlineWorkloads) == 0 {
-		inlineWorkloads = append(inlineWorkloads, seHost{se: se, host: be.CanonicalHostname}.hostWorkload())
+	switch serviceEntryEndpointSource(se) {
+	case endpointSourceSelector:
+		inlineWorkloads = seIR.selectedWorkloads
+		if se.Spec.GetResolution() == networking.ServiceEntry_DNS_ROUND_ROBIN {
+			// Envoy accepts exactly one endpoint in a DNS_ROUND_ROBIN (logical DNS) cluster.
+			// Like Istio, use the first selected workload.
+			inlineWorkloads = firstUsableWorkload(inlineWorkloads)
+		}
+	case endpointSourceInline:
+		for i, e := range se.Spec.GetEndpoints() {
+			converted := selectedWorkloadFromEntry(
+				fmt.Sprintf("%s-endpoints-%d", se.Name, i), // synthetic name
+				se.Namespace, // inherit se namespace
+				nil,          // no metadata labels to inherit
+				nil,          // no metadata annotations to promote
+				nil,          // no annotation keys to promote
+				e,
+				nil, // not in krt, don't need selectedBy
+				seIR.systemNamespaceNetwork,
+			)
+			inlineWorkloads = append(inlineWorkloads, converted)
+		}
+	case endpointSourceHost:
+		// Each host has its own backend, so resolve only this backend's host.
+		// https://istio.io/latest/docs/reference/config/networking/service-entry/#ServiceEntry-Resolution
+		inlineWorkloads = []selectedWorkload{seHost{se: se, host: be.CanonicalHostname}.hostWorkload()}
+	case endpointSourceNone:
 	}
 
 	endpointsForBackend := endpointsFromWorkloads(se, be, inlineWorkloads)
@@ -79,6 +89,28 @@ func endpointsCollection(
 		},
 		krtOpts.ToOptions("ServiceEntryEndpoints")...,
 	)
+}
+
+// sortWorkloads orders workloads by namespace, name and address, so that the load
+// assignment built from them is stable.
+func sortWorkloads(workloads []selectedWorkload) {
+	slices.SortStableFunc(workloads, func(a, b selectedWorkload) int {
+		return cmp.Or(
+			cmp.Compare(a.Namespace, b.Namespace),
+			cmp.Compare(a.Name, b.Name),
+			cmp.Compare(a.Address(), b.Address()),
+		)
+	})
+}
+
+// firstUsableWorkload returns the first workload that endpointsFromWorkloads keeps.
+func firstUsableWorkload(workloads []selectedWorkload) []selectedWorkload {
+	for _, w := range workloads {
+		if w.Ready && !w.Terminating {
+			return []selectedWorkload{w}
+		}
+	}
+	return nil
 }
 
 // endpointsFromWorkloads converts a group of SelectedWorkloads into
