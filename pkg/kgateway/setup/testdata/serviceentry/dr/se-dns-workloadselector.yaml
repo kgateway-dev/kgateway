@@ -4,6 +4,7 @@
 # A DNS_ROUND_ROBIN cluster takes exactly one endpoint: the first selected workload
 # with an address. A network-only WorkloadEntry (no address) sorts first and must be
 # skipped, since it never becomes an endpoint.
+# A WorkloadEntry with labels only in spec is selected, for STATIC (EDS) too.
 kind: Gateway
 apiVersion: gateway.networking.k8s.io/v1
 metadata:
@@ -92,10 +93,9 @@ spec:
 apiVersion: networking.istio.io/v1
 kind: WorkloadEntry
 metadata:
+  # labels only in spec, as in Istio's examples: still selected
   name: demo-we
   namespace: gwtest
-  labels:
-    app: demo
 spec:
   address: vm1.internal.example
   labels:
@@ -146,3 +146,32 @@ spec:
   workloadSelector:
     labels:
       app: nothing
+---
+# STATIC goes through EDS; a WorkloadEntry with labels only in spec is selected too.
+apiVersion: networking.istio.io/v1
+kind: ServiceEntry
+metadata:
+  name: static-se
+  namespace: gwtest
+spec:
+  hosts:
+  - static.example.com
+  ports:
+  - number: 80
+    name: http
+    protocol: TCP
+  resolution: STATIC
+  location: MESH_INTERNAL
+  workloadSelector:
+    labels:
+      app: static-demo
+---
+apiVersion: networking.istio.io/v1
+kind: WorkloadEntry
+metadata:
+  name: static-we
+  namespace: gwtest
+spec:
+  address: 3.3.3.3
+  labels:
+    app: static-demo

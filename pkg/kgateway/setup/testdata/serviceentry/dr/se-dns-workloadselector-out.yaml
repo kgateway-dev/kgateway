@@ -57,9 +57,29 @@ clusters:
     edsConfig:
       ads: {}
       resourceApiVersion: V3
+  name: istio-se_gwtest_static-se_static.example.com_80
+  type: EDS
+- commonLbConfig:
+    localityWeightedLbConfig: {}
+  connectTimeout: 5s
+  edsClusterConfig:
+    edsConfig:
+      ads: {}
+      resourceApiVersion: V3
   ignoreHealthOnHostRemoval: true
   name: kube_default_kubernetes_443
   type: EDS
+endpoints:
+- clusterName: istio-se_gwtest_static-se_static.example.com_80
+  endpoints:
+  - lbEndpoints:
+    - endpoint:
+        address:
+          socketAddress:
+            address: 3.3.3.3
+            portValue: 80
+    loadBalancingWeight: 1
+    locality: {}
 listeners:
 - address:
     socketAddress:

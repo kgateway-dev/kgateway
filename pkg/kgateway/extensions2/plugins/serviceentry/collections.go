@@ -227,11 +227,14 @@ func selectedWorkloads(
 		}
 
 		// find all the SEs that select this we
-		// if there are none, we can stop early
+		// if there are none, we can stop early.
+		// Like Istio, select on the merged metadata and spec labels: a WorkloadEntry may
+		// set its labels only in spec. They merge as in selectedWorkloadFromEntry, so a
+		// workload is selected by the same labels its endpoint carries.
 		selectedByServiceEntries := krt.Fetch(
 			ctx,
 			ServiceEntries,
-			krt.FilterSelectsNonEmpty(we.GetLabels()),
+			krt.FilterSelectsNonEmpty(mergeWorkloadEntryLabels(we.GetLabels(), we.Spec.GetLabels())),
 			krt.FilterIndex(seNsIndex, we.GetNamespace()),
 		)
 		if len(selectedByServiceEntries) == 0 {
@@ -290,15 +293,7 @@ func selectedWorkloadFromEntry(
 	selectedBy []seSelector,
 	systemNamespaceNetwork string,
 ) selectedWorkload {
-	labels := maps.Clone(weSpec.GetLabels())
-	if labels == nil {
-		labels = map[string]string{}
-	}
-	if metadataLabels != nil {
-		// WorkloadEntry has two places to specify labels.
-		// Merge the spec labels on top of the metadata ones
-		labels = maps.MergeCopy(metadataLabels, labels)
-	}
+	labels := mergeWorkloadEntryLabels(metadataLabels, weSpec.GetLabels())
 
 	// Promote configured WorkloadEntry metadata annotations into the labels so that
 	// endpoint plugins can observe them. This is an opaque string copy; kgateway is
@@ -362,6 +357,13 @@ func selectedWorkloadFromEntry(
 		portMapping: weSpec.GetPorts(),
 		network:     network,
 	}
+}
+
+// mergeWorkloadEntryLabels returns a new map with a WorkloadEntry's metadata labels and
+// its spec labels; WorkloadEntry has two places to specify labels. Spec labels win.
+// (Istio lets metadata labels win on a conflicting key.)
+func mergeWorkloadEntryLabels(metadataLabels, specLabels map[string]string) map[string]string {
+	return maps.MergeCopy(metadataLabels, specLabels)
 }
 
 // getLocality allows extracting locality from a string field (seen on WorkloadEntry)
