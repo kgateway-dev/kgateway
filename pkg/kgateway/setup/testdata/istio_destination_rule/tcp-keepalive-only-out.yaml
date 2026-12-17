@@ -21,7 +21,7 @@ clusters:
   type: EDS
   upstreamConnectionOptions:
     tcpKeepalive:
-      keepaliveInterval: 55
+      keepaliveInterval: 1
       keepaliveProbes: 6
       keepaliveTime: 44
 endpoints:

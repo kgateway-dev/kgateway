@@ -97,7 +97,8 @@ spec:
           port: 8080
 ---
 # Only TCP keepalive, no outlier detection: the keepalive must still reach the
-# cluster's upstream_connection_options.
+# cluster's upstream_connection_options. The 500ms interval rounds up to 1s
+# rather than truncating to 0.
 apiVersion: networking.istio.io/v1alpha3
 kind: DestinationRule
 metadata:
@@ -110,5 +111,5 @@ spec:
       tcp:
         tcpKeepalive:
           time: 44s
-          interval: 55s
+          interval: 500ms
           probes: 6

@@ -4,12 +4,15 @@ import (
 	"context"
 	"fmt"
 	"hash/fnv"
+	"math"
 	"slices"
+	"time"
 
 	envoyclusterv3 "github.com/envoyproxy/go-control-plane/envoy/config/cluster/v3"
 	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	envoyendpointv3 "github.com/envoyproxy/go-control-plane/envoy/config/endpoint/v3"
 	envoy_type_v3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 	"istio.io/api/networking/v1alpha3"
 	"istio.io/istio/pkg/config/schema/gvr"
@@ -214,14 +217,30 @@ func applyTCPKeepalive(tcpKeepalive *v1alpha3.ConnectionPoolSettings_TCPSettings
 	}
 
 	if tcpKeepalive.GetTime() != nil {
-		outCluster.GetUpstreamConnectionOptions().GetTcpKeepalive().KeepaliveTime = &wrapperspb.UInt32Value{Value: uint32(tcpKeepalive.GetTime().GetSeconds())} //nolint:gosec // G115: TCP keepalive time in seconds, reasonable range for uint32
+		outCluster.GetUpstreamConnectionOptions().GetTcpKeepalive().KeepaliveTime = &wrapperspb.UInt32Value{Value: keepaliveSeconds(tcpKeepalive.GetTime())}
 	}
 	if tcpKeepalive.GetInterval() != nil {
-		outCluster.GetUpstreamConnectionOptions().GetTcpKeepalive().KeepaliveInterval = &wrapperspb.UInt32Value{Value: uint32(tcpKeepalive.GetInterval().GetSeconds())} //nolint:gosec // G115: TCP keepalive interval in seconds, reasonable range for uint32
+		outCluster.GetUpstreamConnectionOptions().GetTcpKeepalive().KeepaliveInterval = &wrapperspb.UInt32Value{Value: keepaliveSeconds(tcpKeepalive.GetInterval())}
 	}
 	if tcpKeepalive.GetProbes() > 0 {
 		outCluster.GetUpstreamConnectionOptions().GetTcpKeepalive().KeepaliveProbes = &wrapperspb.UInt32Value{Value: uint32(tcpKeepalive.GetProbes())} //nolint:gosec // G115: TCP keepalive probe count, reasonable range for uint32
 	}
+}
+
+// keepaliveSeconds converts a DestinationRule keepalive duration to the whole
+// seconds Envoy takes. A DestinationRule accepts millisecond precision, so a
+// positive duration rounds up: truncating would turn 500ms into 0, which is not
+// a usable keepalive time or interval. A zero or negative duration stays 0.
+func keepaliveSeconds(d *durationpb.Duration) uint32 {
+	dur := d.AsDuration()
+	if dur <= 0 {
+		return 0
+	}
+	secs := (dur + time.Second - 1) / time.Second
+	if secs > math.MaxUint32 {
+		return math.MaxUint32
+	}
+	return uint32(secs) //nolint:gosec // G115: bounded to [1, MaxUint32] above
 }
 
 func getPriorityInfoFromDestrule(localityLb *v1alpha3.LocalityLoadBalancerSetting) *endpoints.PriorityInfo {

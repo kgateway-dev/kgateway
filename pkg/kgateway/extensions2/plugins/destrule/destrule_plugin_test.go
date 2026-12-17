@@ -8,6 +8,7 @@ import (
 	envoyclusterv3 "github.com/envoyproxy/go-control-plane/envoy/config/cluster/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 	"istio.io/api/networking/v1alpha3"
@@ -220,4 +221,36 @@ func TestEndpointsMayApply_ByHostname(t *testing.T) {
 		b.CanonicalHostname = ""
 		assert.False(t, d.endpointsMayApply(krt.TestingDummyContext{}, b), "FetchDestRulesFor never matches an empty host either")
 	})
+}
+
+// TestApplyTCPKeepalive_RoundsUpToWholeSeconds: Envoy takes keepalive time and
+// interval in whole seconds, while a DestinationRule accepts millisecond
+// precision. A positive duration rounds up so a subsecond value never becomes
+// 0; a zero duration stays 0 and an unset one leaves the field unset.
+func TestApplyTCPKeepalive_RoundsUpToWholeSeconds(t *testing.T) {
+	cases := []struct {
+		name string
+		in   *durationpb.Duration
+		want *wrapperspb.UInt32Value
+	}{
+		{name: "unset", in: nil, want: nil},
+		{name: "zero", in: durationpb.New(0), want: wrapperspb.UInt32(0)},
+		{name: "500ms", in: durationpb.New(500 * time.Millisecond), want: wrapperspb.UInt32(1)},
+		{name: "1ms", in: durationpb.New(time.Millisecond), want: wrapperspb.UInt32(1)},
+		{name: "1.2s", in: durationpb.New(1200 * time.Millisecond), want: wrapperspb.UInt32(2)},
+		{name: "whole seconds", in: durationpb.New(44 * time.Second), want: wrapperspb.UInt32(44)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out := &envoyclusterv3.Cluster{}
+			applyTCPKeepalive(&v1alpha3.ConnectionPoolSettings_TCPSettings_TcpKeepalive{
+				Time:     tc.in,
+				Interval: tc.in,
+			}, out)
+			ka := out.GetUpstreamConnectionOptions().GetTcpKeepalive()
+			require.NotNil(t, ka, "a keepalive block must always set tcp_keepalive")
+			assert.True(t, proto.Equal(tc.want, ka.GetKeepaliveTime()), "keepalive time: got %v, want %v", ka.GetKeepaliveTime(), tc.want)
+			assert.True(t, proto.Equal(tc.want, ka.GetKeepaliveInterval()), "keepalive interval: got %v, want %v", ka.GetKeepaliveInterval(), tc.want)
+		})
+	}
 }
