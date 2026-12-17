@@ -201,3 +201,16 @@ func TestDNSSelectorInlineEndpoints(t *testing.T) {
 	assert.Equal(t, []addrPort{{"10.0.0.3", 9898}}, got,
 		"DNS_ROUND_ROBIN takes the first ready pod with an address")
 }
+
+// Selection lets a WorkloadEntry's metadata labels win, as Istio does; the endpoint's labels
+// let spec win, as kgateway always has. Keys set in only one place are kept by both.
+func TestWorkloadEntryLabelMerges(t *testing.T) {
+	metadata := map[string]string{"app": "production", "team": "a"}
+	spec := map[string]string{"app": "staging", "version": "v1"}
+	assert.Equal(t, map[string]string{"app": "production", "team": "a", "version": "v1"},
+		workloadEntrySelectionLabels(metadata, spec), "selection: metadata wins")
+	assert.Equal(t, map[string]string{"app": "staging", "team": "a", "version": "v1"},
+		workloadEntryEndpointLabels(metadata, spec), "endpoint: spec wins")
+	assert.Equal(t, map[string]string{"app": "staging"},
+		workloadEntrySelectionLabels(nil, map[string]string{"app": "staging"}), "spec-only labels select")
+}

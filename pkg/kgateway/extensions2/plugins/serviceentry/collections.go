@@ -228,13 +228,12 @@ func selectedWorkloads(
 
 		// find all the SEs that select this we
 		// if there are none, we can stop early.
-		// Like Istio, select on the merged metadata and spec labels: a WorkloadEntry may
-		// set its labels only in spec. They merge as in selectedWorkloadFromEntry, so a
-		// workload is selected by the same labels its endpoint carries.
+		// Like Istio, select on the metadata and spec labels merged, with metadata winning:
+		// a WorkloadEntry may set its labels only in spec.
 		selectedByServiceEntries := krt.Fetch(
 			ctx,
 			ServiceEntries,
-			krt.FilterSelectsNonEmpty(mergeWorkloadEntryLabels(we.GetLabels(), we.Spec.GetLabels())),
+			krt.FilterSelectsNonEmpty(workloadEntrySelectionLabels(we.GetLabels(), we.Spec.GetLabels())),
 			krt.FilterIndex(seNsIndex, we.GetNamespace()),
 		)
 		if len(selectedByServiceEntries) == 0 {
@@ -293,7 +292,7 @@ func selectedWorkloadFromEntry(
 	selectedBy []seSelector,
 	systemNamespaceNetwork string,
 ) selectedWorkload {
-	labels := mergeWorkloadEntryLabels(metadataLabels, weSpec.GetLabels())
+	labels := workloadEntryEndpointLabels(metadataLabels, weSpec.GetLabels())
 
 	// Promote configured WorkloadEntry metadata annotations into the labels so that
 	// endpoint plugins can observe them. This is an opaque string copy; kgateway is
@@ -359,10 +358,23 @@ func selectedWorkloadFromEntry(
 	}
 }
 
-// mergeWorkloadEntryLabels returns a new map with a WorkloadEntry's metadata labels and
-// its spec labels; WorkloadEntry has two places to specify labels. Spec labels win.
-// (Istio lets metadata labels win on a conflicting key.)
-func mergeWorkloadEntryLabels(metadataLabels, specLabels map[string]string) map[string]string {
+// A WorkloadEntry has two places to specify labels, metadata and spec, and the two merges
+// below resolve a key set in both with different values in opposite ways:
+//   - workloadEntrySelectionLabels decides which ServiceEntries select the WorkloadEntry.
+//     Metadata wins, as in Istio's WorkloadEntry conversion.
+//   - workloadEntryEndpointLabels are the labels on the endpoint built from it, which
+//     endpoint plugins and locality read. Spec wins, as kgateway has always done; changing
+//     that would change endpoint metadata for existing users.
+
+// workloadEntrySelectionLabels returns a new map with the metadata and spec labels;
+// metadata wins on a conflicting key.
+func workloadEntrySelectionLabels(metadataLabels, specLabels map[string]string) map[string]string {
+	return maps.MergeCopy(specLabels, metadataLabels)
+}
+
+// workloadEntryEndpointLabels returns a new map with the metadata and spec labels; spec
+// wins on a conflicting key.
+func workloadEntryEndpointLabels(metadataLabels, specLabels map[string]string) map[string]string {
 	return maps.MergeCopy(metadataLabels, specLabels)
 }
 
