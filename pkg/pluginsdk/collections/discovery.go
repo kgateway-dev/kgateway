@@ -29,6 +29,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+
+	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/wellknown"
 )
 
 type discoveryNamespacesFilter struct {
@@ -107,7 +109,8 @@ func NewDiscoveryNamespacesFilter(
 }
 
 // Filter implements kubetypes.DynamicObjectFilter's Filter interface.
-// It returns true if the object is in a namespace selected for discovery.
+// It returns true if the object is in a namespace selected for discovery,
+// or if it is the controller-managed OAuth2 HMAC Secret.
 func (d *discoveryNamespacesFilter) Filter(obj any) bool {
 	// When an object is deleted, obj could be a DeletionFinalStateUnknown marker item.
 	ns, ok := extractObjectNamespace(obj)
@@ -116,6 +119,11 @@ func (d *discoveryNamespacesFilter) Filter(obj any) bool {
 	}
 	if ns == "" {
 		// Cluster scoped resources. Always included
+		return true
+	}
+	if isOAuth2HMACSecret(obj) {
+		// The controller creates and reads this Secret itself, regardless of
+		// whether its own namespace is selected for discovery.
 		return true
 	}
 
@@ -149,6 +157,15 @@ func (d *discoveryNamespacesFilter) notifyHandlers(added sets.Set[string], remov
 	for _, h := range handlers {
 		h(added, removed)
 	}
+}
+
+func isOAuth2HMACSecret(obj any) bool {
+	secret, ok := controllers.ExtractObject(obj).(*corev1.Secret)
+	if !ok {
+		return false
+	}
+	return secret.Name == wellknown.OAuth2HMACSecret.Name &&
+		secret.Namespace == wellknown.OAuth2HMACSecret.Namespace
 }
 
 func extractObjectNamespace(obj any) (string, bool) {
