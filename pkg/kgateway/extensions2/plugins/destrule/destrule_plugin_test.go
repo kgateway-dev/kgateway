@@ -3,10 +3,12 @@ package destrule
 import (
 	"context"
 	"testing"
+	"time"
 
 	envoyclusterv3 "github.com/envoyproxy/go-control-plane/envoy/config/cluster/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 	"istio.io/api/networking/v1alpha3"
 	networkingclient "istio.io/client-go/pkg/apis/networking/v1"
@@ -61,23 +63,59 @@ func TestClusterOverlay_NilWhenNoDestinationRule(t *testing.T) {
 	assert.Nil(t, got, "no matching destination rule must yield no overlay")
 }
 
-// TestClusterOverlay_NilWhenNoOutlierDetection: a matching destination rule with
-// no outlier detection must still return nil. Outlier detection gates every
-// cluster-level change the plugin makes (outlier detection itself, locality LB
-// config, and TCP keepalive are all applied only when it is present, matching the
-// pre-overlay processBackend), so a DR without it contributes nothing per client.
-func TestClusterOverlay_NilWhenNoOutlierDetection(t *testing.T) {
+// TestClusterOverlay_NilWhenNothingApplies: a matching destination rule that
+// sets none of the cluster-level settings the overlay writes must still return
+// nil, so the backend stays on the shared base. Locality settings reach the
+// cluster only alongside outlier detection; on their own they affect endpoint
+// prioritization, not the cluster overlay.
+func TestClusterOverlay_NilWhenNothingApplies(t *testing.T) {
 	d := newDestrulePlugin(t, destRule("dr", &v1alpha3.TrafficPolicy{
-		// Locality settings alone reach the cluster only alongside outlier detection;
-		// on their own they affect endpoint prioritization, not the cluster overlay.
 		LoadBalancer: &v1alpha3.LoadBalancerSettings{
 			LocalityLbSetting: &v1alpha3.LocalityLoadBalancerSetting{},
+		},
+		ConnectionPool: &v1alpha3.ConnectionPoolSettings{
+			Tcp: &v1alpha3.ConnectionPoolSettings_TCPSettings{MaxConnections: 10},
 		},
 	}))
 	ucc := ir.NewUniquelyConnectedClient("role", "ns", nil, ir.PodLocality{})
 
 	got := d.clusterOverlay(krt.TestingDummyContext{}, context.Background(), ucc, drBackend())
-	assert.Nil(t, got, "destination rule without outlier detection must yield no cluster overlay")
+	assert.Nil(t, got, "destination rule without outlier detection or TCP keepalive must yield no cluster overlay")
+}
+
+// TestClusterOverlay_AppliesTCPKeepaliveWithoutOutlierDetection: TCP keepalive
+// applies on its own. A rule that sets only keepalive must produce an overlay
+// that writes it, and must leave outlier detection and locality LB config alone.
+func TestClusterOverlay_AppliesTCPKeepaliveWithoutOutlierDetection(t *testing.T) {
+	d := newDestrulePlugin(t, destRule("dr", &v1alpha3.TrafficPolicy{
+		LoadBalancer: &v1alpha3.LoadBalancerSettings{
+			LocalityLbSetting: &v1alpha3.LocalityLoadBalancerSetting{},
+		},
+		ConnectionPool: &v1alpha3.ConnectionPoolSettings{
+			Tcp: &v1alpha3.ConnectionPoolSettings_TCPSettings{
+				TcpKeepalive: &v1alpha3.ConnectionPoolSettings_TCPSettings_TcpKeepalive{
+					Time:     durationpb.New(44 * time.Second),
+					Interval: durationpb.New(55 * time.Second),
+					Probes:   6,
+				},
+			},
+		},
+	}))
+	ucc := ir.NewUniquelyConnectedClient("role", "ns", nil, ir.PodLocality{})
+
+	got := d.clusterOverlay(krt.TestingDummyContext{}, context.Background(), ucc, drBackend())
+	require.NotNil(t, got, "destination rule with only TCP keepalive must produce an overlay")
+	require.NotNil(t, got.Mutate)
+
+	out := &envoyclusterv3.Cluster{Name: "reviews"}
+	got.Mutate(out)
+	ka := out.GetUpstreamConnectionOptions().GetTcpKeepalive()
+	require.NotNil(t, ka, "overlay must apply TCP keepalive to the cluster")
+	assert.Equal(t, uint32(44), ka.GetKeepaliveTime().GetValue())
+	assert.Equal(t, uint32(55), ka.GetKeepaliveInterval().GetValue())
+	assert.Equal(t, uint32(6), ka.GetKeepaliveProbes().GetValue())
+	assert.Nil(t, out.GetOutlierDetection(), "no outlier detection was configured")
+	assert.Nil(t, out.GetCommonLbConfig(), "locality LB config applies only alongside outlier detection")
 }
 
 // TestClusterOverlay_AppliesOutlierDetection: a matching destination rule with

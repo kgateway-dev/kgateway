@@ -121,15 +121,23 @@ func (d *destrulePlugin) clusterOverlay(kctx krt.HandlerContext, ctx context.Con
 
 	trafficPolicy := getTrafficPolicy(destrule, uint32(in.GetPort())) //nolint:gosec // G115: BackendObjectIR port is int32 representing a port number, always in valid range
 	outlier := trafficPolicy.GetOutlierDetection()
-	if outlier == nil {
+	tcpKeepalive := trafficPolicy.GetConnectionPool().GetTcp().GetTcpKeepalive()
+	// Each setting applies on its own. Locality failover needs outlier
+	// detection to ever move traffic, so the locality LB config stays tied
+	// to it; TCP keepalive does not depend on either.
+	if outlier == nil && tcpKeepalive == nil {
 		return nil
 	}
 
 	return &sdk.ClusterOverlay{
 		Mutate: func(outCluster *envoyclusterv3.Cluster) {
-			applyLocalityLbConfig(trafficPolicy, outCluster)
-			applyOutlierDetection(outlier, outCluster)
-			applyTCPKeepalive(trafficPolicy, outCluster)
+			if outlier != nil {
+				applyLocalityLbConfig(trafficPolicy, outCluster)
+				applyOutlierDetection(outlier, outCluster)
+			}
+			if tcpKeepalive != nil {
+				applyTCPKeepalive(tcpKeepalive, outCluster)
+			}
 		},
 	}
 }
@@ -197,17 +205,7 @@ func applyOutlierDetection(outlier *v1alpha3.OutlierDetection, outCluster *envoy
 	outCluster.OutlierDetection = out
 }
 
-func applyTCPKeepalive(trafficPolicy *v1alpha3.TrafficPolicy, outCluster *envoyclusterv3.Cluster) {
-	tcpSettings := trafficPolicy.GetConnectionPool().GetTcp()
-	if tcpSettings == nil {
-		return
-	}
-
-	tcpKeepalive := tcpSettings.GetTcpKeepalive()
-	if tcpKeepalive == nil {
-		return
-	}
-
+func applyTCPKeepalive(tcpKeepalive *v1alpha3.ConnectionPoolSettings_TCPSettings_TcpKeepalive, outCluster *envoyclusterv3.Cluster) {
 	if outCluster.GetUpstreamConnectionOptions() == nil {
 		outCluster.UpstreamConnectionOptions = &envoyclusterv3.UpstreamConnectionOptions{}
 	}
