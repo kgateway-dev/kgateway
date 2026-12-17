@@ -1,7 +1,7 @@
-# The kgateway.dev/policy-weight annotation orders conflicting BackendTLSPolicies before
-# creation time. weighted-default is older, so it would win under the Gateway API rule
-# alone; weighted-override has the higher weight, so its hostname (abc.example.com) applies
-# and weighted-default is reported Conflicted.
+# BackendTLSPolicy follows the Gateway API conflict rule (oldest first, then
+# {namespace}/{name}) and ignores the kgateway.dev/policy-weight annotation. older-low-weight
+# is older, so its hostname (other.example.com) applies even though newer-high-weight has
+# the higher weight, and newer-high-weight is reported Conflicted.
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata:
@@ -49,7 +49,7 @@ spec:
 apiVersion: gateway.networking.k8s.io/v1
 kind: BackendTLSPolicy
 metadata:
-  name: weighted-default
+  name: older-low-weight
   creationTimestamp: "2020-01-01T00:00:00Z"
   annotations:
     kgateway.dev/policy-weight: "-10"
@@ -68,7 +68,7 @@ spec:
 apiVersion: gateway.networking.k8s.io/v1
 kind: BackendTLSPolicy
 metadata:
-  name: weighted-override
+  name: newer-high-weight
   creationTimestamp: "2020-06-01T00:00:00Z"
   annotations:
     kgateway.dev/policy-weight: "10"

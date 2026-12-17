@@ -135,7 +135,7 @@ func conditionsForErrors(policy ir.PolicyAtt) []pluginreporter.PolicyCondition {
 }
 
 func winnerIndex(policies []ir.PolicyAtt) int {
-	return ir.WinnerPolicyIndex(policies)
+	return ir.WinnerPolicyIndexByCreationTimeAndRef(policies)
 }
 
 func samePolicy(a, b ir.PolicyAtt) bool {

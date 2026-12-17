@@ -55,8 +55,10 @@ func TestComparePolicyPrecedence(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			g := gomega.NewWithT(t)
-			winner := tt.policies[WinnerPolicyIndex(tt.policies)]
-			g.Expect(winner.PolicyRef.Name).To(gomega.Equal(tt.wantWinner), "WinnerPolicyIndex")
+			sorted := slices.Clone(tt.policies)
+			slices.SortStableFunc(sorted, ComparePolicyPrecedence)
+			winner := sorted[0]
+			g.Expect(winner.PolicyRef.Name).To(gomega.Equal(tt.wantWinner), "first after sorting")
 
 			// The comparator must agree with the winner in both argument orders.
 			for _, p := range tt.policies {
@@ -96,4 +98,24 @@ func TestComparePolicyPrecedenceAcrossKinds(t *testing.T) {
 		names = append(names, p.PolicyRef.Name)
 	}
 	g.Expect(names).To(gomega.Equal([]string{"a-high", "c-low", "b-traffic"}))
+}
+
+// TestWinnerPolicyIndexByCreationTimeAndRefIgnoresWeight checks the Gateway API ordering,
+// which BackendTLSPolicy must follow, is not affected by kgateway.dev/policy-weight.
+func TestWinnerPolicyIndexByCreationTimeAndRefIgnoresWeight(t *testing.T) {
+	g := gomega.NewWithT(t)
+	older := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	att := func(name string, weight int32, created time.Time) PolicyAtt {
+		return PolicyAtt{
+			PolicyIr:         mockPolicyIR{time: created},
+			PolicyRef:        &AttachedPolicyRef{Group: "gateway.networking.k8s.io", Kind: "BackendTLSPolicy", Namespace: "default", Name: name},
+			PrecedenceWeight: weight,
+		}
+	}
+
+	byAge := []PolicyAtt{att("newer", 10, older.Add(time.Hour)), att("older", -10, older)}
+	g.Expect(byAge[WinnerPolicyIndexByCreationTimeAndRef(byAge)].PolicyRef.Name).To(gomega.Equal("older"))
+
+	byName := []PolicyAtt{att("foo-baz", 10, older), att("foo-bar", 0, older)}
+	g.Expect(byName[WinnerPolicyIndexByCreationTimeAndRef(byName)].PolicyRef.Name).To(gomega.Equal("foo-bar"))
 }

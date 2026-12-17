@@ -17,7 +17,7 @@ Clusters:
         validationContext:
           matchTypedSubjectAltNames:
           - matcher:
-              exact: abc.example.com
+              exact: other.example.com
             sanType: DNS
           trustedCa:
             inlineString: |
@@ -39,7 +39,7 @@ Clusters:
               n9KpuK4SEloIycZUaKVXAaX7T42SFYw7msmB+Uu7z5oLOijsjX6TjeofdFBZ/Byl
               SxODgqhtaPnOxQ==
               -----END CERTIFICATE-----
-      sni: abc.example.com
+      sni: other.example.com
   type: EDS
   typedExtensionProtocolOptions:
     envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
@@ -161,7 +161,7 @@ Statuses:
           kind: ""
           name: example-gateway
   policies:
-    BackendTLSPolicy/default/weighted-default:
+    BackendTLSPolicy/default/newer-high-weight:
       ancestors:
       - ancestorRef:
           group: gateway.networking.k8s.io
@@ -180,7 +180,7 @@ Statuses:
           status: "False"
           type: Accepted
         controllerName: kgateway.dev/kgateway
-    BackendTLSPolicy/default/weighted-override:
+    BackendTLSPolicy/default/older-low-weight:
       ancestors:
       - ancestorRef:
           group: gateway.networking.k8s.io

@@ -2019,10 +2019,10 @@ func TestBasic(t *testing.T) {
 		})
 	})
 
-	t.Run("Backend TLS Policies ordered by policy-weight annotation", func(t *testing.T) {
+	t.Run("Backend TLS Policies ignore the policy-weight annotation", func(t *testing.T) {
 		test(t, translatorTestCase{
-			inputFiles: []string{"backendtlspolicy/policy-weight.yaml"},
-			outputFile: "backendtlspolicy/policy-weight.yaml",
+			inputFiles: []string{"backendtlspolicy/policy-weight-ignored.yaml"},
+			outputFile: "backendtlspolicy/policy-weight-ignored.yaml",
 			gwNN: types.NamespacedName{
 				Namespace: "default",
 				Name:      "example-gateway",
@@ -2030,7 +2030,7 @@ func TestBasic(t *testing.T) {
 		})
 	})
 
-	t.Run("Backend TLS Policy with an invalid policy-weight annotation", func(t *testing.T) {
+	t.Run("Backend TLS Policy ignores an invalid policy-weight annotation", func(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"backendtlspolicy/policy-weight-invalid.yaml"},
 			outputFile: "backendtlspolicy/policy-weight-invalid.yaml",

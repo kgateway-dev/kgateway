@@ -14,9 +14,11 @@ const (
 	// policies are preferred during a merge conflict or when ordering policies during a merge.
 	// Weight is compared first; policies with equal weight are ordered by creation time (oldest first), then by
 	// namespace and name.
-	// It orders TrafficPolicy, ListenerPolicy, BackendConfigPolicy and BackendTLSPolicy. On those kinds, a value
-	// that is not a 32-bit integer makes the policy invalid, which is reported in its status. DirectResponse
-	// ignores it: it attaches only through a route filter's extensionRef, so it has no conflicts to order.
+	// It orders TrafficPolicy, ListenerPolicy and BackendConfigPolicy. On those kinds, a value that is not a
+	// 32-bit integer makes the policy invalid, which is reported in its status.
+	// BackendTLSPolicy ignores it: it follows the Gateway API conflict rule (oldest first, then
+	// {namespace}/{name}), which its spec requires. DirectResponse ignores it too: it attaches only through a
+	// route filter's extensionRef, so it has no conflicts to order.
 	// Note: for policies that are implemented using GatewayExtensions (such as extAuth, etcProc), the weight specified on the GatewayExtension
 	// will be used instead. An invalid value on a GatewayExtension is logged and the weight falls back to 0.
 	PolicyPrecedenceWeight = "kgateway.dev/policy-weight"

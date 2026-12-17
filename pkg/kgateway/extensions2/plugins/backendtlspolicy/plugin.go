@@ -126,14 +126,6 @@ func NewPlugin(ctx context.Context, commoncol *collections.CommonCollections) sd
 
 	tlsPolicyCol := krt.NewCollection(col, func(krtctx krt.HandlerContext, i *gwv1.BackendTLSPolicy) *ir.PolicyWrapper {
 		tlsPolicyIR, err := translate(krtctx, i)
-		var errs []error
-		if err != nil {
-			errs = append(errs, err)
-		}
-		precedenceWeight, err := pluginsdkutils.PolicyPrecedenceWeight(i)
-		if err != nil {
-			errs = append(errs, err)
-		}
 
 		pol := &ir.PolicyWrapper{
 			ObjectSource: ir.ObjectSource{
@@ -142,11 +134,12 @@ func NewPlugin(ctx context.Context, commoncol *collections.CommonCollections) sd
 				Namespace: i.Namespace,
 				Name:      i.Name,
 			},
-			Policy:           i,
-			PolicyIR:         tlsPolicyIR,
-			TargetRefs:       pluginsdkutils.TargetRefsToPolicyRefsWithSectionNameV1(i.Spec.TargetRefs),
-			Errors:           errs,
-			PrecedenceWeight: precedenceWeight,
+			Policy:     i,
+			PolicyIR:   tlsPolicyIR,
+			TargetRefs: pluginsdkutils.TargetRefsToPolicyRefsWithSectionNameV1(i.Spec.TargetRefs),
+		}
+		if err != nil {
+			pol.Errors = []error{err}
 		}
 		return pol
 	})

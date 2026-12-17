@@ -1,5 +1,5 @@
-# A BackendTLSPolicy with an unparseable kgateway.dev/policy-weight annotation is reported
-# as invalid in its status, as for TrafficPolicy, and is not applied.
+# BackendTLSPolicy ignores the kgateway.dev/policy-weight annotation, so an unparseable value
+# does not make the policy invalid: it is accepted and applied (SNI abc.example.com).
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata:
