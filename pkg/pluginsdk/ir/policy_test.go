@@ -1,10 +1,12 @@
 package ir
 
 import (
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/onsi/gomega"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 func TestComparePolicyPrecedence(t *testing.T) {
@@ -66,4 +68,32 @@ func TestComparePolicyPrecedence(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestComparePolicyPrecedenceAcrossKinds checks the comparator is a consistent ordering when
+// policies of several kinds are sorted together: weight is compared regardless of kind, so
+// a higher-weight policy cannot lose to an older one through a policy of another kind.
+func TestComparePolicyPrecedenceAcrossKinds(t *testing.T) {
+	g := gomega.NewWithT(t)
+	base := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	att := func(kind, name string, weight int32, created time.Time) PolicyAtt {
+		return PolicyAtt{
+			GroupKind:        schema.GroupKind{Group: "gateway.kgateway.dev", Kind: kind},
+			PolicyIr:         mockPolicyIR{time: created},
+			PolicyRef:        &AttachedPolicyRef{Group: "gateway.kgateway.dev", Kind: kind, Namespace: "default", Name: name},
+			PrecedenceWeight: weight,
+		}
+	}
+	a := att("ListenerPolicy", "a-high", 10, base.Add(3*time.Second))
+	b := att("TrafficPolicy", "b-traffic", 0, base.Add(2*time.Second))
+	c := att("ListenerPolicy", "c-low", 0, base.Add(1*time.Second))
+
+	pols := []PolicyAtt{c, b, a}
+	slices.SortStableFunc(pols, ComparePolicyPrecedence)
+
+	names := make([]string, 0, len(pols))
+	for _, p := range pols {
+		names = append(names, p.PolicyRef.Name)
+	}
+	g.Expect(names).To(gomega.Equal([]string{"a-high", "c-low", "b-traffic"}))
 }
