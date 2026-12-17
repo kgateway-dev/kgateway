@@ -56,8 +56,24 @@ func BuildGWStatus(gwReport *GatewayReport, gw gwv1.Gateway, attachedRoutes map[
 	var invalidListeners []string
 	var invalidMessages []string
 
+	paramsGeneration, paramsErr, paramsFailed := gatewayParametersFailure(&gw, gwReport.observedGeneration, gwReport.parameters)
+
 	for _, lis := range gw.Spec.Listeners {
 		listenerStatus := listenerStatusFromGatewayReport(gwReport, lis)
+		if paramsFailed {
+			for i := range listenerStatus.Conditions {
+				if listenerStatus.Conditions[i].Type == string(gwv1.ListenerConditionProgrammed) &&
+					listenerStatus.Conditions[i].Status != metav1.ConditionFalse {
+					listenerStatus.Conditions[i] = metav1.Condition{
+						Type:               string(gwv1.ListenerConditionProgrammed),
+						Status:             metav1.ConditionFalse,
+						Reason:             string(gwv1.ListenerReasonInvalid),
+						Message:            paramsErr,
+						ObservedGeneration: paramsGeneration,
+					}
+				}
+			}
+		}
 		// Get attached routes for this listener
 		if attachedRoutes != nil {
 			if count, exists := attachedRoutes[string(lis.Name)]; exists {
@@ -124,6 +140,7 @@ func BuildGWStatus(gwReport *GatewayReport, gw gwv1.Gateway, attachedRoutes map[
 	// After every other Accepted the report or this builder derives, so the deployer's verdict
 	// takes precedence over all of them.
 	gwConditions = gatewayAccepted(gwConditions, &gw, gwReport.observedGeneration, gwReport.parameters)
+	gwConditions = gatewayProgrammed(gwConditions, &gw, gwReport.observedGeneration, gwReport.parameters)
 	gwConditions = gatewayConditionsWithDefaults(gwConditions, finalListeners)
 
 	finalConditions := make([]metav1.Condition, 0)
@@ -132,8 +149,8 @@ func BuildGWStatus(gwReport *GatewayReport, gw gwv1.Gateway, attachedRoutes map[
 		// skew between the translation cache and the syncer's cache cannot freeze
 		// observedGeneration.
 		//
-		// Only gatewayAccepted sets a generation of its own: the deployer's verdict is about
-		// the generation the deployer reconciled.
+		// Only gatewayAccepted and gatewayProgrammed set a generation of their own: the
+		// deployer's verdict is about the generation the deployer reconciled.
 		if gwCondition.ObservedGeneration == 0 {
 			gwCondition.ObservedGeneration = gwReport.observedGeneration
 		}
