@@ -925,6 +925,10 @@ func NewPolicyIndex(
 				// selectors of its kind in its namespace, not on every targetRef there too.
 				ret := make([]TargetRefIndexKey, 0, len(p.TargetRefs))
 				for _, tr := range p.TargetRefs {
+					if tr.Name == "" && !isTargetSelector(tr) {
+						// Neither a targetRef nor a targetSelector: it selects nothing.
+						continue
+					}
 					ret = append(ret, TargetRefIndexKey{
 						Group:       tr.Group,
 						Kind:        tr.Kind,
@@ -995,7 +999,7 @@ func (p *PolicyIndex) fetchByTargetRefLabels(
 						SectionName: ref.SectionName,
 						Namespace:   p.Namespace,
 					}
-					if ref.Name == "" && targetRef == targetRefKey && selectorMatches(ref.MatchLabels, targetLabels) {
+					if isTargetSelector(ref) && targetRef == targetRefKey && selectorMatches(ref.MatchLabels, targetLabels) {
 						return true
 					}
 				}
@@ -1005,6 +1009,14 @@ func (p *PolicyIndex) fetchByTargetRefLabels(
 		ret = append(ret, policies...)
 	}
 	return ret
+}
+
+// isTargetSelector reports whether ref comes from a targetSelector rather than a targetRef:
+// it has no Name and it has a selector. `matchLabels: {}` gives a non-nil empty map, which
+// selects every target; a ref with neither a Name nor a selector (nil MatchLabels) selects
+// nothing, so a plugin that builds an incomplete PolicyRef cannot attach its policy everywhere.
+func isTargetSelector(ref ir.PolicyRef) bool {
+	return ref.Name == "" && ref.MatchLabels != nil
 }
 
 // selectorMatches reports whether a targetSelector's matchLabels select an object with the
@@ -1020,6 +1032,18 @@ func selectorMatches(matchLabels, targetLabels map[string]string) bool {
 		}
 	}
 	return true
+}
+
+// appendUniquePolicies appends to dst the policies in src that dst does not already hold, so a
+// policy that selects a target both by targetRef and by targetSelector attaches to it once.
+// The lists are the few policies that target one object, so a linear check is cheapest.
+func appendUniquePolicies(dst, src []ir.PolicyWrapper) []ir.PolicyWrapper {
+	for _, p := range src {
+		if !slices.ContainsFunc(dst, func(q ir.PolicyWrapper) bool { return q.ObjectSource == p.ObjectSource }) {
+			dst = append(dst, p)
+		}
+	}
+	return dst
 }
 
 // Attachment happens during collection creation (i.e. this file), and not translation. so these methods don't need to be public!
@@ -1084,7 +1108,7 @@ func (p *PolicyIndex) getTargetingPoliciesMaybeForBackends(
 		SectionName: sectionName,
 	}
 	policiesByLabel := p.fetchByTargetRefLabels(kctx, refIndexKeyByNamespace, onlyBackends, targetLabels)
-	policies = append(policies, policiesByLabel...)
+	policies = appendUniquePolicies(policies, policiesByLabel)
 
 	// Check if policies defined in the global policy namespace target this ref.
 	// `targetRef.Namespace != p.globalPolicyNamespace` ensures we avoid a duplicate lookup as done
@@ -1092,7 +1116,7 @@ func (p *PolicyIndex) getTargetingPoliciesMaybeForBackends(
 	if p.globalPolicyNamespace != "" && targetRef.Namespace != p.globalPolicyNamespace {
 		refIndexKeyByNamespace.Namespace = p.globalPolicyNamespace
 		globalPolicies := p.fetchByTargetRefLabels(kctx, refIndexKeyByNamespace, onlyBackends, targetLabels)
-		policies = append(policies, globalPolicies...)
+		policies = appendUniquePolicies(policies, globalPolicies)
 	}
 
 	for _, p := range policies {

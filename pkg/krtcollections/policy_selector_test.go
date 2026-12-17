@@ -2,6 +2,7 @@ package krtcollections
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"testing"
 
@@ -16,6 +17,7 @@ import (
 	sdk "github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/krtutil"
+	pluginsdkutils "github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/utils"
 )
 
 func TestSelectorMatches(t *testing.T) {
@@ -113,6 +115,14 @@ func TestTargetSelectorAttachment(t *testing.T) {
 		selectorTestPolicy("other", "other-ns-match-all", svcSelector(map[string]string{})),
 		selectorTestPolicy(globalPolicyNs, "global-match-all", svcSelector(map[string]string{})),
 		selectorTestPolicy(globalPolicyNs, "global-team-a", svcSelector(map[string]string{"team": "a"})),
+		// A policy that targets "labeled" by name and also selects every Service attaches once.
+		selectorTestPolicy("gwtest", "by-name-and-selector",
+			ir.PolicyRef{Group: "", Kind: "Service", Name: "labeled"},
+			svcSelector(map[string]string{}),
+		),
+		// A ref with neither a Name nor a selector selects nothing, here or in the global namespace.
+		selectorTestPolicy("gwtest", "incomplete", ir.PolicyRef{Group: "", Kind: "Service"}),
+		selectorTestPolicy(globalPolicyNs, "global-incomplete", ir.PolicyRef{Group: "", Kind: "Service"}),
 		// targetRefs by name in the global policy namespace stay local to it.
 		selectorTestPolicy(globalPolicyNs, "global-by-name", ir.PolicyRef{Group: "", Kind: "Service", Name: "bare"}),
 	}
@@ -135,7 +145,7 @@ func TestTargetSelectorAttachment(t *testing.T) {
 			target:       svcRef("gwtest", "labeled"),
 			targetLabels: map[string]string{"team": "a"},
 			want: []string{
-				"gwtest/by-name", "gwtest/match-all", "gwtest/team-a",
+				"gwtest/by-name", "gwtest/by-name-and-selector", "gwtest/match-all", "gwtest/team-a",
 				globalPolicyNs + "/global-match-all", globalPolicyNs + "/global-team-a",
 			},
 		},
@@ -144,14 +154,14 @@ func TestTargetSelectorAttachment(t *testing.T) {
 			globalNs:     globalPolicyNs,
 			target:       svcRef("gwtest", "bare"),
 			targetLabels: nil,
-			want:         []string{"gwtest/match-all", globalPolicyNs + "/global-match-all"},
+			want:         []string{"gwtest/by-name-and-selector", "gwtest/match-all", globalPolicyNs + "/global-match-all"},
 		},
 		{
 			name:         "unlabelled Service with an empty label map gets the match-all policies only",
 			globalNs:     globalPolicyNs,
 			target:       svcRef("gwtest", "bare"),
 			targetLabels: map[string]string{},
-			want:         []string{"gwtest/match-all", globalPolicyNs + "/global-match-all"},
+			want:         []string{"gwtest/by-name-and-selector", "gwtest/match-all", globalPolicyNs + "/global-match-all"},
 		},
 		{
 			name:         "Service in a namespace without local policies gets the global match-all policy",
@@ -204,6 +214,40 @@ func TestTargetSelectorAttachment(t *testing.T) {
 	}
 }
 
+func TestIsTargetSelector(t *testing.T) {
+	tests := []struct {
+		name string
+		ref  ir.PolicyRef
+		want bool
+	}{
+		{name: "targetRef by name", ref: ir.PolicyRef{Kind: "Service", Name: "foo"}, want: false},
+		{name: "empty selector", ref: ir.PolicyRef{Kind: "Service", MatchLabels: map[string]string{}}, want: true},
+		{name: "label selector", ref: ir.PolicyRef{Kind: "Service", MatchLabels: map[string]string{"team": "a"}}, want: true},
+		{name: "neither name nor selector", ref: ir.PolicyRef{Kind: "Service"}, want: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			g := gomega.NewWithT(t)
+			g.Expect(isTargetSelector(tc.ref)).To(gomega.Equal(tc.want))
+		})
+	}
+}
+
+// TestEmptyMatchLabelsStaysASelector checks that `matchLabels: {}` survives decoding, the
+// informer's DeepCopy and the conversion into ir.PolicyRef as a non-nil map, which is what
+// makes it a match-all selector rather than a ref that selects nothing.
+func TestEmptyMatchLabelsStaysASelector(t *testing.T) {
+	g := gomega.NewWithT(t)
+	var spec kgateway.BackendConfigPolicySpec
+	g.Expect(json.Unmarshal([]byte(`{"targetSelectors":[{"group":"","kind":"Service","matchLabels":{}}]}`), &spec)).To(gomega.Succeed())
+	copied := spec.DeepCopy()
+
+	refs := pluginsdkutils.TargetRefsToPolicyRefs(copied.TargetRefs, copied.TargetSelectors)
+	g.Expect(refs).To(gomega.HaveLen(1))
+	g.Expect(refs[0].MatchLabels).NotTo(gomega.BeNil(), "matchLabels: {} must stay a non-nil map")
+	g.Expect(isTargetSelector(refs[0])).To(gomega.BeTrue())
+}
+
 // TestTargetRefIndexKeys checks that targetRefs and targetSelectors are indexed under disjoint
 // keys, so a target's namespace-wide selector lookup does not depend on targetRefs by name.
 func TestTargetRefIndexKeys(t *testing.T) {
@@ -211,6 +255,7 @@ func TestTargetRefIndexKeys(t *testing.T) {
 	idx := newSelectorTestPolicyIndex(t, []ir.PolicyWrapper{
 		selectorTestPolicy("gwtest", "by-name", ir.PolicyRef{Group: "", Kind: "Service", Name: "labeled"}),
 		selectorTestPolicy("gwtest", "match-all", svcSelector(map[string]string{})),
+		selectorTestPolicy("gwtest", "incomplete", ir.PolicyRef{Group: "", Kind: "Service"}),
 	}, "")
 	pi := idx.availablePolicies[wellknown.BackendConfigPolicyGVK.GroupKind()]
 
