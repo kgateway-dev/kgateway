@@ -53,7 +53,9 @@ spec:
     listener:
       perConnectionBufferLimitBytes: 4096
 ---
-# The same for an HTTPS listener.
+# The same for an HTTPS listener. The buffer limit configures the whole port, so it is not applied
+# from a policy that targets a listener. The entry also sets a server name, which keeps the policy
+# among those of the listener's filter chain.
 apiVersion: gateway.kgateway.dev/v1alpha1
 kind: ListenerPolicy
 metadata:
@@ -68,6 +70,8 @@ spec:
   - port: 9443
     listener:
       perConnectionBufferLimitBytes: 4096
+      httpSettings:
+        serverName: https
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: TLSRoute

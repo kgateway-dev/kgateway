@@ -5,6 +5,7 @@ import (
 
 	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	grpcstatsv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/grpc_stats/v3"
+	healthcheckv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/health_check/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -110,10 +111,13 @@ func TestGrpcStatsHttpFilter(t *testing.T) {
 	const port = uint32(8080)
 
 	t.Run("no grpc_stats filter when unset", func(t *testing.T) {
-		p := &listenerPolicyPluginGwPass{
-			grpcStats: map[uint32]*grpcstatsv3.FilterConfig{},
-		}
-		got, err := p.HttpFilters(ir.HttpFiltersContext{ListenerPort: port}, ir.FilterChainCommon{})
+		p := &listenerPolicyPluginGwPass{}
+		policy := &ListenerPolicyIR{defaultPolicy: listenerPolicy{http: &HttpListenerPolicyIr{}}}
+		got, err := p.PolicyHttpFilters(ir.HttpFiltersContext{ListenerPort: port}, ir.FilterChainCommon{}, policy)
+		require.NoError(t, err)
+		assert.Empty(t, got)
+
+		got, err = p.HttpFilters(ir.HttpFiltersContext{ListenerPort: port}, ir.FilterChainCommon{})
 		require.NoError(t, err)
 		assert.Empty(t, got)
 	})
@@ -124,10 +128,9 @@ func TestGrpcStatsHttpFilter(t *testing.T) {
 				StatsForAllMethods: wrapperspb.Bool(true),
 			},
 		}
-		p := &listenerPolicyPluginGwPass{
-			grpcStats: map[uint32]*grpcstatsv3.FilterConfig{port: cfg},
-		}
-		got, err := p.HttpFilters(ir.HttpFiltersContext{ListenerPort: port}, ir.FilterChainCommon{})
+		p := &listenerPolicyPluginGwPass{}
+		policy := &ListenerPolicyIR{defaultPolicy: listenerPolicy{http: &HttpListenerPolicyIr{grpcStats: cfg}}}
+		got, err := p.PolicyHttpFilters(ir.HttpFiltersContext{ListenerPort: port}, ir.FilterChainCommon{}, policy)
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 
@@ -138,4 +141,39 @@ func TestGrpcStatsHttpFilter(t *testing.T) {
 		require.NoError(t, got[0].Filter.GetTypedConfig().UnmarshalTo(&decoded))
 		assert.True(t, decoded.GetStatsForAllMethods().GetValue())
 	})
+}
+
+// TestHttpFiltersFollowTheChainPolicy verifies that the health check and gRPC stats filters come
+// from the policy of the filter chain they are asked for, with its entry for the chain's port.
+func TestHttpFiltersFollowTheChainPolicy(t *testing.T) {
+	p := &listenerPolicyPluginGwPass{}
+	withFilters := &HttpListenerPolicyIr{
+		healthCheckPolicy: &healthcheckv3.HealthCheck{PassThroughMode: wrapperspb.Bool(false)},
+		grpcStats: &grpcstatsv3.FilterConfig{
+			PerMethodStatSpecifier: &grpcstatsv3.FilterConfig_StatsForAllMethods{
+				StatsForAllMethods: wrapperspb.Bool(true),
+			},
+		},
+	}
+	policy := &ListenerPolicyIR{
+		defaultPolicy: listenerPolicy{http: withFilters},
+		perPortPolicy: map[uint32]listenerPolicy{9443: {http: &HttpListenerPolicyIr{}}},
+	}
+
+	got, err := p.PolicyHttpFilters(ir.HttpFiltersContext{ListenerPort: 8443}, ir.FilterChainCommon{FilterChainName: "https-a"}, policy)
+	require.NoError(t, err)
+	names := make([]string, 0, len(got))
+	for _, f := range got {
+		names = append(names, f.Filter.GetName())
+	}
+	assert.ElementsMatch(t, []string{"envoy.filters.http.health_check", "envoy.filters.http.grpc_stats"}, names,
+		"the chain whose policy sets them gets both filters")
+
+	got, err = p.PolicyHttpFilters(ir.HttpFiltersContext{ListenerPort: 9443}, ir.FilterChainCommon{FilterChainName: "https-b"}, policy)
+	require.NoError(t, err)
+	assert.Empty(t, got, "the entry for port 9443 replaces the default, and sets neither filter")
+
+	got, err = p.HttpFilters(ir.HttpFiltersContext{ListenerPort: 8443}, ir.FilterChainCommon{FilterChainName: "https-c"})
+	require.NoError(t, err)
+	assert.Empty(t, got, "without a policy, the plugin has no HTTP filter of its own")
 }

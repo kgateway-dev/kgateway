@@ -153,6 +153,27 @@ Statuses:
         - group: gateway.networking.k8s.io
           kind: TCPRoute
   policies:
+    ListenerPolicy/default/buffer-limit-only:
+      ancestors:
+      - ancestorRef:
+          group: gateway.networking.k8s.io
+          kind: Gateway
+          name: example-gateway
+          namespace: default
+        conditions:
+        - lastTransitionTime: null
+          message: 'Not applied: perConnectionBufferLimitBytes on listener tcp. perConnectionBufferLimitBytes
+            configures a whole port: set it in a policy that targets the Gateway,
+            under default or perPort.'
+          reason: Invalid
+          status: "False"
+          type: Accepted
+        - lastTransitionTime: null
+          message: ""
+          reason: Pending
+          status: "False"
+          type: Attached
+        controllerName: kgateway.dev/kgateway
     ListenerPolicy/default/gateway-wide-access-log:
       ancestors:
       - ancestorRef:
@@ -169,6 +190,46 @@ Statuses:
         - lastTransitionTime: null
           message: Overridden due to conflict with higher priority policy in target(s)
           reason: Overridden
+          status: "False"
+          type: Attached
+        controllerName: kgateway.dev/kgateway
+    ListenerPolicy/default/http-settings-only:
+      ancestors:
+      - ancestorRef:
+          group: gateway.networking.k8s.io
+          kind: Gateway
+          name: example-gateway
+          namespace: default
+        conditions:
+        - lastTransitionTime: null
+          message: 'Not applied: httpSettings on listener tcp.'
+          reason: Invalid
+          status: "False"
+          type: Accepted
+        - lastTransitionTime: null
+          message: ""
+          reason: Pending
+          status: "False"
+          type: Attached
+        controllerName: kgateway.dev/kgateway
+    ListenerPolicy/default/per-port-buffer-limit-only:
+      ancestors:
+      - ancestorRef:
+          group: gateway.networking.k8s.io
+          kind: Gateway
+          name: example-gateway
+          namespace: default
+        conditions:
+        - lastTransitionTime: null
+          message: 'Not applied: perConnectionBufferLimitBytes on listener tcp-2.
+            perConnectionBufferLimitBytes configures a whole port: set it in a policy
+            that targets the Gateway, under default or perPort.'
+          reason: Invalid
+          status: "False"
+          type: Accepted
+        - lastTransitionTime: null
+          message: ""
+          reason: Pending
           status: "False"
           type: Attached
         controllerName: kgateway.dev/kgateway

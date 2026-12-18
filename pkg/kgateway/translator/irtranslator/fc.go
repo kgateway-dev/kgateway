@@ -2,6 +2,7 @@ package irtranslator
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
@@ -279,6 +280,16 @@ func (h *hcmNetworkFilterTranslator) initializeHCM() *envoyhttp.HttpConnectionMa
 	}
 }
 
+// effectivePolicy returns the policy that results from merging policies, the attachments of one
+// kind in priority order. It returns nil when there are none, or when the kind's plugin does not
+// merge its policies.
+func effectivePolicy(pass *TranslationPass, policies []ir.PolicyAtt) ir.PolicyIR {
+	if pass.MergePolicies == nil || len(policies) == 0 {
+		return nil
+	}
+	return pass.MergePolicies(policies).PolicyIr
+}
+
 func (h *hcmNetworkFilterTranslator) computeHttpFilters(l ir.HttpFilterChainIR) []*envoyhttp.HttpFilter {
 	var httpFilters filters.StagedHttpFilterList
 	hCtx := ir.HttpFiltersContext{
@@ -286,8 +297,18 @@ func (h *hcmNetworkFilterTranslator) computeHttpFilters(l ir.HttpFilterChainIR) 
 	}
 
 	// 1. Generate the HTTP Filters
-	for _, plug := range h.pluginPass {
+	for gk, plug := range h.pluginPass {
 		stagedFilters, err := plug.HttpFilters(hCtx, l.FilterChainCommon)
+		if policyPass, ok := plug.ProxyTranslationPass.(ir.PolicyHttpFiltersPass); ok && err == nil {
+			// The policies that configure the chain's connection manager, in the order
+			// computeNetworkFilters applies them: listener policies take precedence.
+			policies := slices.Concat(l.AttachedPolicies.Policies[gk], h.gateway.AttachedHttpPolicies.Policies[gk])
+			if policy := effectivePolicy(plug, policies); policy != nil {
+				var policyFilters []filters.StagedHttpFilter
+				policyFilters, err = policyPass.PolicyHttpFilters(hCtx, l.FilterChainCommon, policy)
+				stagedFilters = append(stagedFilters, policyFilters...)
+			}
+		}
 		if err != nil {
 			// what to do with errors here? ignore the listener??
 			h.listenerReporter.SetCondition(sdkreporter.ListenerCondition{
@@ -509,11 +530,12 @@ func (h *filterChainTranslator) applyTcpProxyPolicies(l ir.TcpIR, out *envoytcp.
 		}
 		// Gateway-wide policies get their status from runListenerPlugins. Policies attached to
 		// this chain's Gateway listener only get it here, and only when they have an effect on
-		// TCP filter chains. The others are left out of the merge as well, so that they do not
-		// show up in the merge origins of the policies that do apply.
+		// this filter chain, which includes its TLS context when it terminates TLS. The others
+		// are left out of the merge as well, so that they do not show up in the merge origins
+		// of the policies that do apply.
 		pols = nil
 		for _, pol := range l.AttachedPolicies.Policies[gk] {
-			if tcpPass.AppliesToTcpFilterChain(pol.PolicyIr, h.listener.BindPort) {
+			if tcpPass.AppliesToTcpFilterChain(pol.PolicyIr, h.listener.BindPort, l.TLS != nil) {
 				pols = append(pols, pol)
 			}
 		}
