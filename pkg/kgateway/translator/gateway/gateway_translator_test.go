@@ -485,6 +485,17 @@ func TestBasic(t *testing.T) {
 			})
 	})
 
+	t.Run("TrafficPolicy and ListenerPolicy with match-all targetSelectors", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"traffic-policy/match_all_selectors.yaml"},
+			outputFile: "traffic-policy/match_all_selectors.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "infra",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
 	t.Run("TrafficPolicy gRPC ExtAuth different attachment points", func(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"traffic-policy/extauth-grpc.yaml"},
@@ -4352,6 +4363,9 @@ func TestSetupScenarios(t *testing.T) {
 		}}},
 		{name: "autodns", settingOpts: []translatortest.SettingsOpts{func(s *apisettings.Settings) {
 			s.DnsLookupFamily = apisettings.DnsLookupFamilyAuto
+		}}},
+		{name: "globalpolicyns", settingOpts: []translatortest.SettingsOpts{func(s *apisettings.Settings) {
+			s.GlobalPolicyNamespace = "kgateway-system"
 		}}},
 	}
 

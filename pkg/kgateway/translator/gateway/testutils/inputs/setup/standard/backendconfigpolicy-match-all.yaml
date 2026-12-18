@@ -1,0 +1,56 @@
+# kgateway-dev/kgateway#15263: an empty targetSelector (matchLabels: {}) selects every
+# Service in the policy's namespace, with or without labels. Both clusters get connectTimeout: 3s.
+kind: Gateway
+apiVersion: gateway.networking.k8s.io/v1
+metadata:
+  name: http-gw-for-test
+  namespace: gwtest
+spec:
+  gatewayClassName: kgateway
+  listeners:
+  - protocol: HTTP
+    port: 8080
+    name: http
+    allowedRoutes:
+      namespaces:
+        from: All
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: labeled
+  namespace: gwtest
+  labels:
+    team: a
+spec:
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+  selector:
+    app: labeled
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bare
+  namespace: gwtest
+spec:
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+  selector:
+    app: bare
+---
+kind: BackendConfigPolicy
+apiVersion: gateway.kgateway.dev/v1alpha1
+metadata:
+  name: match-all
+  namespace: gwtest
+spec:
+  targetSelectors:
+    - group: ""
+      kind: Service
+      matchLabels: {}
+  connectTimeout: 3s
