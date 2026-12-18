@@ -485,38 +485,25 @@ func applyDnsClusterConfig(pol *BackendConfigPolicyIR, out *envoyclusterv3.Clust
 		return
 	}
 
-	clusterType := out.GetClusterType()
-	if clusterType == nil || clusterType.GetName() != dnsClusterExtensionName || clusterType.GetTypedConfig() == nil {
-		return
-	}
-
-	dnsCluster := &envoydnsv3.DnsCluster{}
-	if err := clusterType.GetTypedConfig().UnmarshalTo(dnsCluster); err != nil {
-		logger.Error("failed to unpack dns cluster config", "cluster", out.GetName(), "error", err)
-		return
-	}
-
-	if pol.dnsRefreshRate != nil {
-		dnsCluster.DnsRefreshRate = pol.dnsRefreshRate
-	}
-	if pol.dnsJitter != nil {
-		dnsCluster.DnsJitter = pol.dnsJitter
-	}
-	if pol.respectDnsTtl != nil {
-		dnsCluster.RespectDnsTtl = *pol.respectDnsTtl
-	}
-	if pol.dnsLookupFamily != nil {
-		// Overrides the cluster-wide default that processDnsLookupFamily already
-		// stamped on this cluster before the policies ran.
-		dnsCluster.DnsLookupFamily = *pol.dnsLookupFamily
-	}
-
-	typedConfig, err := utils.MessageToAny(dnsCluster)
+	err := utils.UpdateDnsClusterConfig(out, func(dnsCluster *envoydnsv3.DnsCluster) {
+		if pol.dnsRefreshRate != nil {
+			dnsCluster.DnsRefreshRate = pol.dnsRefreshRate
+		}
+		if pol.dnsJitter != nil {
+			dnsCluster.DnsJitter = pol.dnsJitter
+		}
+		if pol.respectDnsTtl != nil {
+			dnsCluster.RespectDnsTtl = *pol.respectDnsTtl
+		}
+		if pol.dnsLookupFamily != nil {
+			// Overrides the cluster-wide default that processDnsLookupFamily already
+			// stamped on this cluster before the policies ran.
+			dnsCluster.DnsLookupFamily = *pol.dnsLookupFamily
+		}
+	})
 	if err != nil {
-		logger.Error("failed to pack dns cluster config", "cluster", out.GetName(), "error", err)
-		return
+		logger.Error("failed to apply dns config", "cluster", out.GetName(), "error", err)
 	}
-	clusterType.TypedConfig = typedConfig
 }
 
 func translateUpstreamProxyProtocol(cfg *kgateway.UpstreamProxyProtocol) *envoycorev3.ProxyProtocolConfig {
