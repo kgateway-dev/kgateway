@@ -87,6 +87,15 @@ func (c *requestConfig) executeNative() (*http.Response, error) {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 
+	// Send the request target as written, in place of the path and the query, as
+	// curl's --request-target does. The client writes an opaque URL to the request line
+	// without escaping it. It writes the URL's query after it, so the query is cleared.
+	if c.requestTarget != "" {
+		req.URL.Opaque = c.requestTarget
+		req.URL.RawQuery = ""
+		req.URL.ForceQuery = false
+	}
+
 	// Add headers
 	for key, values := range c.headers {
 		for _, value := range values {
