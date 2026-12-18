@@ -40,6 +40,10 @@ func (s *serviceEntryPlugin) buildInlineEndpoints(be ir.BackendObjectIR, se *net
 	// https://istio.io/latest/docs/reference/config/networking/service-entry/#ServiceEntry-Resolution
 	if isDNSServiceEntry(se) && len(inlineWorkloads) == 0 {
 		for i, hostname := range se.Spec.GetHosts() {
+			// Each host has its own backend, so resolve only this backend's host, like Istio.
+			if hostname != be.CanonicalHostname {
+				continue
+			}
 			converted := selectedWorkloadFromEntry(
 				fmt.Sprintf("%s-hosts-%d", se.Name, i), // synthetic name
 				se.Namespace,                           // inherit se namespace
@@ -51,6 +55,7 @@ func (s *serviceEntryPlugin) buildInlineEndpoints(be ir.BackendObjectIR, se *net
 				"",  // like Istio, endpoints made from hosts get no network
 			)
 			inlineWorkloads = append(inlineWorkloads, converted)
+			break // a duplicated host must not add a second endpoint
 		}
 	}
 
