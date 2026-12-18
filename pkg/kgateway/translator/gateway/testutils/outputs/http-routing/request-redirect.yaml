@@ -83,6 +83,36 @@ Routes:
         pathSeparatedPrefix: /rule0
       name: listener~8080~invalid-code-numeric_com-route-0-httproute-invalid-code-numeric-default-0-0-matcher-0
   - domains:
+    - path-formatters-invalid.com
+    name: listener~8080~path-formatters-invalid_com
+    routes:
+    - directResponse:
+        body:
+          inlineString: invalid route configuration detected and replaced with a direct
+            response.
+        status: 500
+      match:
+        pathSeparatedPrefix: /rule0
+      name: listener~8080~path-formatters-invalid_com-route-0-httproute-path-formatters-invalid-default-0-0-matcher-0
+  - domains:
+    - path-formatters.com
+    name: listener~8080~path-formatters_com
+    routes:
+    - match:
+        pathSeparatedPrefix: /rule0
+      name: listener~8080~path-formatters_com-route-0-httproute-path-formatters-default-0-0-rule0-matcher-0
+      redirect:
+        pathRewrite: /new/%REQ(x-version)%?from=%REQ(:path)%&pct=%%20
+        portRedirect: 8080
+        responseCode: FOUND
+    - match:
+        pathSeparatedPrefix: /rule1
+      name: listener~8080~path-formatters_com-route-1-httproute-path-formatters-default-1-0-rule1-matcher-0
+      redirect:
+        pathRedirect: /literal/%20
+        portRedirect: 8080
+        responseCode: FOUND
+  - domains:
     - replace-full-path-with-query.com
     name: listener~8080~replace-full-path-with-query_com
     routes:
@@ -158,7 +188,7 @@ Statuses:
         status: "True"
         type: ResolvedRefs
       listeners:
-      - attachedRoutes: 8
+      - attachedRoutes: 10
         conditions:
         - lastTransitionTime: null
           message: Successfully accepted Listener
@@ -264,6 +294,54 @@ Statuses:
         - lastTransitionTime: null
           message: |-
             Replaced Rule (0): invalid redirect status code: 200; must be one of 301, 302, 303, 307, 308
+            no action specified
+          reason: RouteRuleReplaced
+          status: "False"
+          type: kgateway.dev/Programmed
+        - lastTransitionTime: null
+          message: Successfully accepted Route
+          reason: Accepted
+          status: "True"
+          type: Accepted
+        - lastTransitionTime: null
+          message: Successfully resolved all references
+          reason: ResolvedRefs
+          status: "True"
+          type: ResolvedRefs
+        controllerName: kgateway
+        parentRef:
+          group: ""
+          kind: ""
+          name: test
+    default/path-formatters:
+      parents:
+      - conditions:
+        - lastTransitionTime: null
+          message: Successfully accepted Route
+          reason: Accepted
+          status: "True"
+          type: Accepted
+        - lastTransitionTime: null
+          message: Successfully resolved all references
+          reason: ResolvedRefs
+          status: "True"
+          type: ResolvedRefs
+        - lastTransitionTime: null
+          message: Successfully programmed Route
+          reason: Programmed
+          status: "True"
+          type: kgateway.dev/Programmed
+        controllerName: kgateway
+        parentRef:
+          group: ""
+          kind: ""
+          name: test
+    default/path-formatters-invalid:
+      parents:
+      - conditions:
+        - lastTransitionTime: null
+          message: |-
+            Replaced Rule (0): invalid redirect path "/new/%20" for kgateway.dev/http-redirect-path-formatters: no valid command at position 5; write a literal '%' as "%%"
             no action specified
           reason: RouteRuleReplaced
           status: "False"
