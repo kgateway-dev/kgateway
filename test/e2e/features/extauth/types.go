@@ -21,7 +21,9 @@ var (
 	// the buffer filter's default placement
 	bufferedRouteManifest             = getTestFile("buffered-route.yaml")
 	bufferedRouteDefaultStageManifest = getTestFile("buffered-route-default-stage.yaml")
-	bufferingOptOutManifest           = getTestFile("buffering-opt-out.yaml")
+	// an extension whose backend does not exist
+	invalidExtensionManifest = getTestFile("invalid-extension.yaml")
+	bufferingOptOutManifest  = getTestFile("buffering-opt-out.yaml")
 )
 
 func getTestFile(filename string) string {
