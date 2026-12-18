@@ -161,6 +161,7 @@ spec:
     name: backend
   tls:
     wellKnownCACertificates: System
+    sni: api.example.com
     autoSniSanValidation: true
     verifySubjectAltNames:
     - api.example.com
@@ -177,6 +178,7 @@ spec:
     name: backend
   tls:
     insecureSkipVerify: true
+    sni: api.example.com
     autoSniSanValidation: true
 ---
 _err: spec.tls.autoSni.header
@@ -193,3 +195,49 @@ spec:
     wellKnownCACertificates: System
     autoSni:
       header: "not a header"
+---
+_err: autoSniSanValidation requires sni, autoHostSni or autoSni
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: auto-sni-san-validation-no-sni
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: backend
+  tls:
+    secretRef:
+      name: backend-tls
+    autoSniSanValidation: true
+---
+_err: autoSniSanValidation requires sni, autoHostSni or autoSni
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: auto-sni-san-validation-auto-host-sni-false
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: backend
+  tls:
+    secretRef:
+      name: backend-tls
+    autoHostSni: false
+    autoSniSanValidation: true
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: auto-sni-san-validation-auto-host-sni
+spec:
+  targetRefs:
+  - group: gateway.kgateway.dev
+    kind: Backend
+    name: priority-groups
+  tls:
+    secretRef:
+      name: backend-tls
+    autoHostSni: true
+    autoSniSanValidation: true
