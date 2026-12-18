@@ -18,9 +18,13 @@ See [API Conventions](/api/README.md) for more details about API conventions and
 
 ### IR Conventions
 
-- IRs that are outputs of a KRT collection must implement the `Equals` method.
-- Generally, all fields in the IR must be compared in the `Equals` method. If a field is intentionally omitted, add the `+noKrtEquals` marker in the last line of its leading comments. The `+krtEqualsTODO` marker exists only to track legacy gaps; do not use it in new code.
-- Ensure that the `Equals` method is unit tested. This has been a high-risk area for introducing bugs in the past.
+IRs output by a KRT collection need an `Equals` that notices every change, or KRT silently drops updates.
+
+- Compare every field in `Equals`. A field that is safe to skip gets `+noKrtEquals` on the last line of its leading comment, followed by the reason it is safe (what covers it). The `krtequals` analyzer in `make analyze` enforces that every field is compared or marked, but it does not require the reason, and some older markers still have none: new ones should give it.
+- `make analyze` rejects `+krtEqualsTodo`.
+- Do not use `reflect.DeepEqual`; the analyzer rejects it. The exception is a large upstream or API type with no protos inside, where DeepEqual can only err toward a needless recompute and a hand-written comparison would miss fields added later. Mark that line `//nolint:krtequals` with this reason.
+- What the analyzer cannot check: compare protos with `proto.Equal`, not `==`, and unit test `Equals`. This has been a high-risk area for bugs.
+- `test/testutils/equalstest` runs a mutation case per field and fails when an exported field is neither covered by a case nor listed as exempt (pass `equalstest.IncludeUnexported()` to hold unexported fields to the same rule). For an exempt field, add a test that proves the omission is safe by mutating it the way the collection really would.
 
 ## Testing conventions
 
