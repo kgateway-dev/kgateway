@@ -1,0 +1,101 @@
+# A WorkloadEntry that sets the same label key to different values in metadata and
+# spec. Like Istio, selection lets the metadata label win: the "production"
+# ServiceEntries select it, the "staging" ones don't. Spec-only keys still count.
+kind: Gateway
+apiVersion: gateway.networking.k8s.io/v1
+metadata:
+  name: http-gw-for-test
+  namespace: gwtest
+spec:
+  gatewayClassName: kgateway
+  listeners:
+  - protocol: HTTP
+    port: 8080
+    name: http
+    allowedRoutes:
+      namespaces:
+        from: All
+---
+apiVersion: networking.istio.io/v1
+kind: ServiceEntry
+metadata:
+  name: static-production
+  namespace: gwtest
+spec:
+  hosts:
+  - static-production.example.com
+  ports:
+  - number: 80
+    name: http
+    protocol: TCP
+  resolution: STATIC
+  location: MESH_INTERNAL
+  workloadSelector:
+    labels:
+      app: production
+---
+apiVersion: networking.istio.io/v1
+kind: ServiceEntry
+metadata:
+  name: static-staging
+  namespace: gwtest
+spec:
+  hosts:
+  - static-staging.example.com
+  ports:
+  - number: 80
+    name: http
+    protocol: TCP
+  resolution: STATIC
+  location: MESH_INTERNAL
+  workloadSelector:
+    labels:
+      app: staging
+---
+apiVersion: networking.istio.io/v1
+kind: ServiceEntry
+metadata:
+  name: dns-production
+  namespace: gwtest
+spec:
+  hosts:
+  - dns-production.example.com
+  ports:
+  - number: 80
+    name: http
+    protocol: TCP
+  resolution: DNS
+  location: MESH_INTERNAL
+  workloadSelector:
+    labels:
+      app: production
+---
+apiVersion: networking.istio.io/v1
+kind: ServiceEntry
+metadata:
+  name: dns-staging
+  namespace: gwtest
+spec:
+  hosts:
+  - dns-staging.example.com
+  ports:
+  - number: 80
+    name: http
+    protocol: TCP
+  resolution: DNS
+  location: MESH_INTERNAL
+  workloadSelector:
+    labels:
+      app: staging
+---
+apiVersion: networking.istio.io/v1
+kind: WorkloadEntry
+metadata:
+  name: conflict-we
+  namespace: gwtest
+  labels:
+    app: production
+spec:
+  address: 4.4.4.4
+  labels:
+    app: staging
