@@ -1395,15 +1395,7 @@ func translateTLSConfig(
 	var certificates []ir.TLSCertificate
 	var certErr error
 	for _, certRef := range tls.CertificateRefs {
-		parentGVK := listener.Parent.GetObjectKind().GroupVersionKind()
-		if parentGVK.Empty() {
-			switch listener.Parent.(type) {
-			case *gwv1.Gateway:
-				parentGVK = wellknown.GatewayGVK
-			case *gwv1.ListenerSet:
-				parentGVK = wellknown.XListenerSetGVK
-			}
-		}
+		parentGVK := wellknown.ListenerParentGVK(listener.Parent)
 
 		// validate secret reference exists
 		secret, err := queries.GetSecretForRef(

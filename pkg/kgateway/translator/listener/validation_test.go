@@ -49,10 +49,7 @@ func gwToIr(gw *gwv1.Gateway, allowedLS, deniedLS *gwv1.ListenerSet) *ir.Gateway
 }
 
 func lsToIR(ls *gwv1.ListenerSet) ir.ListenerSet {
-	if ls.GroupVersionKind().Empty() {
-		ls.SetGroupVersionKind(wellknown.ListenerSetGVK)
-	}
-	lsGVK := ls.GroupVersionKind()
+	lsGVK := wellknown.ListenerParentGVK(ls)
 	out := ir.ListenerSet{
 		ObjectSource: ir.ObjectSource{
 			Group:     lsGVK.Group,
@@ -70,6 +67,21 @@ func lsToIR(ls *gwv1.ListenerSet) ir.ListenerSet {
 		})
 	}
 	return out
+}
+
+func TestListenerNamesDistinguishParentsWithoutTypeMeta(t *testing.T) {
+	g := NewWithT(t)
+	meta := metav1.ObjectMeta{Name: "shared", Namespace: "default"}
+	listener := ir.Listener{Listener: gwv1.Listener{Name: "http"}, Parent: &gwv1.Gateway{ObjectMeta: meta}}
+	g.Expect(generateUniqueListenerName(listener)).To(Equal("Gateway/default/shared.http"))
+
+	ls := &gwv1.ListenerSet{ObjectMeta: meta}
+	listener.Parent = ls
+	g.Expect(generateUniqueListenerName(listener)).To(Equal("ListenerSet/default/shared.http"))
+	g.Expect(ls.TypeMeta).To(Equal(metav1.TypeMeta{}))
+
+	ls.SetGroupVersionKind(wellknown.XListenerSetGVK)
+	g.Expect(generateUniqueListenerName(listener)).To(Equal("XListenerSet/default/shared.http"))
 }
 
 func TestValidate(t *testing.T) {

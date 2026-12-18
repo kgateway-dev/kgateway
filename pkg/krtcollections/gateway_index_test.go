@@ -446,6 +446,30 @@ func TestListenerSetIRSkipsOtherControllers(t *testing.T) {
 	}).Should(Equal([]string{"foreign"}), "moving the Gateway to an Envoy class builds its ListenerSet")
 }
 
+func TestListenerSetIRLeavesInformerObjectUntouched(t *testing.T) {
+	for _, want := range wellknown.AllListenerSetGVKs() {
+		t.Run(want.Kind, func(t *testing.T) {
+			g := NewWithT(t)
+			ls := testListenerSet("ls", "gw")
+			if want == wellknown.XListenerSetGVK {
+				ls.SetGroupVersionKind(want)
+			}
+			before := ls.TypeMeta
+			h := newGatewayIndexHarness(t, testGateway("gw"), []*gwv1.ListenerSet{ls})
+			out := h.gatewayIR("gw")
+			g.Expect(out).NotTo(BeNil())
+			sets := out.AllowedListenerSets[want]
+			g.Expect(sets).To(HaveLen(1))
+			g.Expect(ls.TypeMeta).To(Equal(before), "translation must preserve the cached object")
+			g.Expect(sets[0].Obj).To(BeIdenticalTo(ls))
+			g.Expect(sets[0].ObjectSource.GetGroupKind()).To(Equal(want.GroupKind()))
+			g.Expect(sets[0].Listeners).To(HaveLen(1))
+			g.Expect(sets[0].Listeners[0].Parent).To(BeIdenticalTo(ls))
+			g.Expect(wellknown.ListenerParentGVK(sets[0].Listeners[0].Parent)).To(Equal(want))
+		})
+	}
+}
+
 // gatewayIndexHarness runs the Envoy Gateway transformation over static collections holding
 // one Gateway under test, its ListenerSets and policies, and a barrier Gateway with one
 // ListenerSet and one policy of its own. Writes to the barrier objects re-run only the barrier

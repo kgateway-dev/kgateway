@@ -203,15 +203,7 @@ func isParentRefForResource(pRef *gwv1.ParentReference, resource client.Object, 
 		return false
 	}
 
-	gvk := resource.GetObjectKind().GroupVersionKind()
-	if gvk.Empty() {
-		switch resource.(type) {
-		case *gwv1.Gateway:
-			gvk = wellknown.GatewayGVK
-		case *gwv1.ListenerSet:
-			gvk = wellknown.ListenerSetGVK
-		}
-	}
+	gvk := wellknown.ListenerParentGVK(resource)
 
 	if pRef.Group != nil && *pRef.Group != gwv1.Group(gvk.Group) {
 		return false
