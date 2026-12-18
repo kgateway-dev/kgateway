@@ -12,6 +12,7 @@ import (
 	metadatav3 "github.com/envoyproxy/go-control-plane/envoy/type/metadata/v3"
 	tracingv3 "github.com/envoyproxy/go-control-plane/envoy/type/tracing/v3"
 	typev3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 	"istio.io/istio/pkg/kube/krt"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
@@ -24,6 +25,7 @@ import (
 
 const (
 	otelTracerName                  = "envoy.tracers.opentelemetry"
+	datadogTracerName               = "envoy.tracers.datadog"
 	environmentResourceDetectorName = "envoy.tracers.opentelemetry.resource_detectors.environment"
 	alwaysOnSamplerName             = "envoy.tracers.opentelemetry.samplers.always_on"
 )
@@ -33,21 +35,24 @@ func convertTracingConfig(
 	commoncol *collections.CommonCollections,
 	krtctx krt.HandlerContext,
 	parentSrc ir.ObjectSource,
-) (*envoytracev3.OpenTelemetryConfig, *envoy_hcm.HttpConnectionManager_Tracing, error) {
+) (proto.Message, *envoy_hcm.HttpConnectionManager_Tracing, error) {
 	config := policy.Tracing
 	if config == nil {
 		return nil, nil, nil
 	}
 
-	otelConfig := config.Provider.OpenTelemetry
 	var backendRef gwv1.BackendObjectReference
-	switch {
-	case otelConfig.GrpcService != nil:
-		backendRef = otelConfig.GrpcService.BackendRef.BackendObjectReference
-	case otelConfig.HttpService != nil:
-		backendRef = otelConfig.HttpService.BackendRef.BackendObjectReference
-	default:
+	switch provider := config.Provider; {
+	case provider.OpenTelemetry != nil && provider.OpenTelemetry.GrpcService != nil:
+		backendRef = provider.OpenTelemetry.GrpcService.BackendRef.BackendObjectReference
+	case provider.OpenTelemetry != nil && provider.OpenTelemetry.HttpService != nil:
+		backendRef = provider.OpenTelemetry.HttpService.BackendRef.BackendObjectReference
+	case provider.OpenTelemetry != nil:
 		return nil, nil, errors.New("either grpcService or httpService must be configured for OpenTelemetry tracing")
+	case provider.Datadog != nil:
+		backendRef = provider.Datadog.BackendRef.BackendObjectReference
+	default:
+		return nil, nil, errors.New("a tracing provider must be configured")
 	}
 
 	backend, err := commoncol.BackendIndex.GetBackendFromRef(krtctx, parentSrc, backendRef)
@@ -58,17 +63,29 @@ func convertTracingConfig(
 	return translateTracing(config, backend)
 }
 
+// translateTracing returns the tracer provider config (an *OpenTelemetryConfig or a
+// *DatadogConfig) and the HCM tracing config. The provider is kept apart from the HCM
+// config so that updateTracingConfig can fill in the per-Gateway default service name.
 func translateTracing(
 	config *kgateway.Tracing,
 	backend *ir.BackendObjectIR,
-) (*envoytracev3.OpenTelemetryConfig, *envoy_hcm.HttpConnectionManager_Tracing, error) {
+) (proto.Message, *envoy_hcm.HttpConnectionManager_Tracing, error) {
 	if config == nil {
 		return nil, nil, nil
 	}
 
-	provider, err := convertOTelTracingConfig(config.Provider.OpenTelemetry, backend)
-	if err != nil {
-		return nil, nil, err
+	var provider proto.Message
+	switch {
+	case config.Provider.OpenTelemetry != nil:
+		otel, err := convertOTelTracingConfig(config.Provider.OpenTelemetry, backend)
+		if err != nil {
+			return nil, nil, err
+		}
+		provider = otel
+	case config.Provider.Datadog != nil:
+		provider = convertDatadogTracingConfig(config.Provider.Datadog, backend)
+	default:
+		return nil, nil, errors.New("a tracing provider must be configured")
 	}
 
 	tracingConfig := &envoy_hcm.HttpConnectionManager_Tracing{}
@@ -172,22 +189,70 @@ func convertOTelTracingConfig(
 	return tracingCfg, nil
 }
 
-func updateTracingConfig(pCtx *ir.HcmContext, tracingProvider *envoytracev3.OpenTelemetryConfig, tracingConfig *envoy_hcm.HttpConnectionManager_Tracing) {
+func convertDatadogTracingConfig(
+	config *kgateway.DatadogTracingConfig,
+	backend *ir.BackendObjectIR,
+) *envoytracev3.DatadogConfig {
+	tracingCfg := &envoytracev3.DatadogConfig{
+		CollectorCluster: backend.ClusterName(),
+		// Envoy defaults the Host header to the cluster name, which is an internal
+		// name; the backend's own hostname is what a collector behind a proxy expects.
+		CollectorHostname: backend.CanonicalHostname,
+	}
+	if config.ServiceName != nil {
+		tracingCfg.ServiceName = *config.ServiceName
+	}
+	if config.CollectorHostname != nil {
+		tracingCfg.CollectorHostname = *config.CollectorHostname
+	}
+	if config.RemoteConfig != nil {
+		tracingCfg.RemoteConfig = &envoytracev3.DatadogRemoteConfig{}
+		if config.RemoteConfig.PollingInterval != nil {
+			tracingCfg.RemoteConfig.PollingInterval = utils.DurationToProto(config.RemoteConfig.PollingInterval.Duration)
+		}
+	}
+	return tracingCfg
+}
+
+// updateTracingConfig returns the HCM tracing config for the Gateway in pCtx, with the
+// provider's default service name set. The policy IR is shared by every Gateway the policy
+// attaches to, so it is cloned rather than changed in place.
+func updateTracingConfig(
+	pCtx *ir.HcmContext,
+	tracingProvider proto.Message,
+	tracingConfig *envoy_hcm.HttpConnectionManager_Tracing,
+) *envoy_hcm.HttpConnectionManager_Tracing {
 	if tracingProvider == nil || tracingConfig == nil {
-		return
+		return tracingConfig
 	}
-	if tracingProvider.ServiceName == "" {
-		tracingProvider.ServiceName = GenerateDefaultServiceName(pCtx.Gateway.SourceObject.GetName(), pCtx.Gateway.SourceObject.GetNamespace())
+	defaultServiceName := GenerateDefaultServiceName(pCtx.Gateway.SourceObject.GetName(), pCtx.Gateway.SourceObject.GetNamespace())
+
+	var name string
+	provider := proto.Clone(tracingProvider)
+	switch p := provider.(type) {
+	case *envoytracev3.OpenTelemetryConfig:
+		name = otelTracerName
+		if p.GetServiceName() == "" {
+			p.ServiceName = defaultServiceName
+		}
+	case *envoytracev3.DatadogConfig:
+		name = datadogTracerName
+		if p.GetServiceName() == "" {
+			p.ServiceName = defaultServiceName
+		}
+	default:
+		logger.Error("unexpected tracing provider type", "type", fmt.Sprintf("%T", tracingProvider))
+		return nil
 	}
 
-	otelCfg := utils.MustMessageToAny(tracingProvider)
-
-	tracingConfig.Provider = &envoytracev3.Tracing_Http{
-		Name: otelTracerName,
+	out := proto.CloneOf(tracingConfig)
+	out.Provider = &envoytracev3.Tracing_Http{
+		Name: name,
 		ConfigType: &envoytracev3.Tracing_Http_TypedConfig{
-			TypedConfig: otelCfg,
+			TypedConfig: utils.MustMessageToAny(provider),
 		},
 	}
+	return out
 }
 
 // GenerateDefaultServiceName returns the default service name that matches the cluster name

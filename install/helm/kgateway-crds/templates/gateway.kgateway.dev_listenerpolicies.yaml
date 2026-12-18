@@ -3069,8 +3069,8 @@ spec:
                         type: boolean
                       tracing:
                         description: |-
-                          Tracing contains various settings for Envoy's OpenTelemetry tracer.
-                          See here for more information: https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/trace/v3/opentelemetry.proto.html
+                          Tracing contains various settings for Envoy's tracer.
+                          See here for more information: https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/filters/network/http_connection_manager/v3/http_connection_manager.proto#extensions-filters-network-http-connection-manager-v3-httpconnectionmanager-tracing
                         properties:
                           attributes:
                             description: A list of attributes with a unique name to
@@ -3224,6 +3224,143 @@ spec:
                             maxProperties: 1
                             minProperties: 1
                             properties:
+                              datadog:
+                                description: |-
+                                  Datadog configures Envoy's Datadog tracer, which sends spans to a
+                                  Datadog Agent (or another collector that accepts the Datadog trace
+                                  intake API, such as the OpenTelemetry Collector's datadog receiver).
+                                properties:
+                                  backendRef:
+                                    description: |-
+                                      BackendRef is the collector that receives the traces, typically the
+                                      trace intake port (8126) of a Datadog Agent. Envoy sends the traces
+                                      over HTTP/1.1 to the /v0.4/traces path.
+                                      Can be any type of supported backend (Kubernetes Service, kgateway Backend, etc..)
+                                    properties:
+                                      group:
+                                        default: ""
+                                        description: |-
+                                          Group is the group of the referent. For example, "gateway.networking.k8s.io".
+                                          When unspecified or empty string, core API group is inferred.
+                                        maxLength: 253
+                                        pattern: ^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                        type: string
+                                      kind:
+                                        default: Service
+                                        description: |-
+                                          Kind is the Kubernetes resource kind of the referent. For example
+                                          "Service".
+
+                                          Defaults to "Service" when not specified.
+
+                                          ExternalName services can refer to CNAME DNS records that may live
+                                          outside of the cluster and as such are difficult to reason about in
+                                          terms of conformance. They also may not be safe to forward to (see
+                                          CVE-2021-25740 for more information). Implementations SHOULD NOT
+                                          support ExternalName Services.
+
+                                          Support: Core (Services with a type other than ExternalName)
+
+                                          Support: Implementation-specific (Services with type ExternalName)
+                                        maxLength: 63
+                                        minLength: 1
+                                        pattern: ^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$
+                                        type: string
+                                      name:
+                                        description: Name is the name of the referent.
+                                        maxLength: 253
+                                        minLength: 1
+                                        type: string
+                                      namespace:
+                                        description: |-
+                                          Namespace is the namespace of the backend. When unspecified, the local
+                                          namespace is inferred.
+
+                                          Note that when a namespace different than the local namespace is specified,
+                                          a ReferenceGrant object is required in the referent namespace to allow that
+                                          namespace's owner to accept the reference. See the ReferenceGrant
+                                          documentation for details.
+
+                                          Support: Core
+                                        maxLength: 63
+                                        minLength: 1
+                                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                                        type: string
+                                      port:
+                                        description: |-
+                                          Port specifies the destination port number to use for this resource.
+                                          Port is required when the referent is a Kubernetes Service. In this
+                                          case, the port number is the service port number, not the target port.
+                                          For other resources, destination port might be derived from the referent
+                                          resource or this field.
+                                        format: int32
+                                        maximum: 65535
+                                        minimum: 1
+                                        type: integer
+                                      weight:
+                                        default: 1
+                                        description: |-
+                                          Weight specifies the proportion of requests forwarded to the referenced
+                                          backend. This is computed as weight/(sum of all weights in this
+                                          BackendRefs list). For non-zero values, there may be some epsilon from
+                                          the exact proportion defined here depending on the precision an
+                                          implementation supports. Weight is not a percentage and the sum of
+                                          weights does not need to equal 100.
+
+                                          If only one backend is specified and it has a weight greater than 0, 100%
+                                          of the traffic is forwarded to that backend. If weight is set to 0, no
+                                          traffic should be forwarded for this entry. If unspecified, weight
+                                          defaults to 1.
+
+                                          Support for this field varies based on the context where used.
+                                        format: int32
+                                        maximum: 1000000
+                                        minimum: 0
+                                        type: integer
+                                    required:
+                                    - name
+                                    type: object
+                                    x-kubernetes-validations:
+                                    - message: Must have port for Service reference
+                                      rule: '(size(self.group) == 0 && self.kind ==
+                                        ''Service'') ? has(self.port) : true'
+                                  collectorHostname:
+                                    description: |-
+                                      CollectorHostname is the Host header Envoy sends with the traces.
+                                      Useful for collectors that require a specific hostname.
+                                      Defaults to the hostname of the backend referenced by backendRef.
+                                    minLength: 1
+                                    type: string
+                                  remoteConfig:
+                                    description: |-
+                                      RemoteConfig enables Datadog Remote Configuration, which lets the
+                                      tracer be configured from the Datadog UI. Set it to an empty object to
+                                      enable it with the default polling interval. This can greatly increase
+                                      the number of connections to the Datadog Agent, since every worker
+                                      thread of every listener polls for updates.
+                                    properties:
+                                      pollingInterval:
+                                        description: |-
+                                          PollingInterval is how often the tracer polls for configuration updates.
+                                          Defaults to the Datadog tracing library's default.
+                                        maxLength: 32
+                                        type: string
+                                        x-kubernetes-validations:
+                                        - message: invalid duration value
+                                          rule: matches(self, '^([0-9]{1,5}(h|m|s|ms)){1,4}$')
+                                        - message: pollingInterval must be at least
+                                            1s
+                                          rule: duration(self) >= duration('1s')
+                                    type: object
+                                  serviceName:
+                                    description: |-
+                                      ServiceName is the service name reported for the spans Envoy creates.
+                                      Defaults to the envoy cluster name. Ie: `<gateway-name>.<gateway-namespace>`
+                                    minLength: 1
+                                    type: string
+                                required:
+                                - backendRef
+                                type: object
                               openTelemetry:
                                 description: Tracing contains various settings for
                                   Envoy's OTel tracer.
@@ -8180,8 +8317,8 @@ spec:
                               type: boolean
                             tracing:
                               description: |-
-                                Tracing contains various settings for Envoy's OpenTelemetry tracer.
-                                See here for more information: https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/trace/v3/opentelemetry.proto.html
+                                Tracing contains various settings for Envoy's tracer.
+                                See here for more information: https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/filters/network/http_connection_manager/v3/http_connection_manager.proto#extensions-filters-network-http-connection-manager-v3-httpconnectionmanager-tracing
                               properties:
                                 attributes:
                                   description: A list of attributes with a unique
@@ -8340,6 +8477,144 @@ spec:
                                   maxProperties: 1
                                   minProperties: 1
                                   properties:
+                                    datadog:
+                                      description: |-
+                                        Datadog configures Envoy's Datadog tracer, which sends spans to a
+                                        Datadog Agent (or another collector that accepts the Datadog trace
+                                        intake API, such as the OpenTelemetry Collector's datadog receiver).
+                                      properties:
+                                        backendRef:
+                                          description: |-
+                                            BackendRef is the collector that receives the traces, typically the
+                                            trace intake port (8126) of a Datadog Agent. Envoy sends the traces
+                                            over HTTP/1.1 to the /v0.4/traces path.
+                                            Can be any type of supported backend (Kubernetes Service, kgateway Backend, etc..)
+                                          properties:
+                                            group:
+                                              default: ""
+                                              description: |-
+                                                Group is the group of the referent. For example, "gateway.networking.k8s.io".
+                                                When unspecified or empty string, core API group is inferred.
+                                              maxLength: 253
+                                              pattern: ^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                              type: string
+                                            kind:
+                                              default: Service
+                                              description: |-
+                                                Kind is the Kubernetes resource kind of the referent. For example
+                                                "Service".
+
+                                                Defaults to "Service" when not specified.
+
+                                                ExternalName services can refer to CNAME DNS records that may live
+                                                outside of the cluster and as such are difficult to reason about in
+                                                terms of conformance. They also may not be safe to forward to (see
+                                                CVE-2021-25740 for more information). Implementations SHOULD NOT
+                                                support ExternalName Services.
+
+                                                Support: Core (Services with a type other than ExternalName)
+
+                                                Support: Implementation-specific (Services with type ExternalName)
+                                              maxLength: 63
+                                              minLength: 1
+                                              pattern: ^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$
+                                              type: string
+                                            name:
+                                              description: Name is the name of the
+                                                referent.
+                                              maxLength: 253
+                                              minLength: 1
+                                              type: string
+                                            namespace:
+                                              description: |-
+                                                Namespace is the namespace of the backend. When unspecified, the local
+                                                namespace is inferred.
+
+                                                Note that when a namespace different than the local namespace is specified,
+                                                a ReferenceGrant object is required in the referent namespace to allow that
+                                                namespace's owner to accept the reference. See the ReferenceGrant
+                                                documentation for details.
+
+                                                Support: Core
+                                              maxLength: 63
+                                              minLength: 1
+                                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                                              type: string
+                                            port:
+                                              description: |-
+                                                Port specifies the destination port number to use for this resource.
+                                                Port is required when the referent is a Kubernetes Service. In this
+                                                case, the port number is the service port number, not the target port.
+                                                For other resources, destination port might be derived from the referent
+                                                resource or this field.
+                                              format: int32
+                                              maximum: 65535
+                                              minimum: 1
+                                              type: integer
+                                            weight:
+                                              default: 1
+                                              description: |-
+                                                Weight specifies the proportion of requests forwarded to the referenced
+                                                backend. This is computed as weight/(sum of all weights in this
+                                                BackendRefs list). For non-zero values, there may be some epsilon from
+                                                the exact proportion defined here depending on the precision an
+                                                implementation supports. Weight is not a percentage and the sum of
+                                                weights does not need to equal 100.
+
+                                                If only one backend is specified and it has a weight greater than 0, 100%
+                                                of the traffic is forwarded to that backend. If weight is set to 0, no
+                                                traffic should be forwarded for this entry. If unspecified, weight
+                                                defaults to 1.
+
+                                                Support for this field varies based on the context where used.
+                                              format: int32
+                                              maximum: 1000000
+                                              minimum: 0
+                                              type: integer
+                                          required:
+                                          - name
+                                          type: object
+                                          x-kubernetes-validations:
+                                          - message: Must have port for Service reference
+                                            rule: '(size(self.group) == 0 && self.kind
+                                              == ''Service'') ? has(self.port) : true'
+                                        collectorHostname:
+                                          description: |-
+                                            CollectorHostname is the Host header Envoy sends with the traces.
+                                            Useful for collectors that require a specific hostname.
+                                            Defaults to the hostname of the backend referenced by backendRef.
+                                          minLength: 1
+                                          type: string
+                                        remoteConfig:
+                                          description: |-
+                                            RemoteConfig enables Datadog Remote Configuration, which lets the
+                                            tracer be configured from the Datadog UI. Set it to an empty object to
+                                            enable it with the default polling interval. This can greatly increase
+                                            the number of connections to the Datadog Agent, since every worker
+                                            thread of every listener polls for updates.
+                                          properties:
+                                            pollingInterval:
+                                              description: |-
+                                                PollingInterval is how often the tracer polls for configuration updates.
+                                                Defaults to the Datadog tracing library's default.
+                                              maxLength: 32
+                                              type: string
+                                              x-kubernetes-validations:
+                                              - message: invalid duration value
+                                                rule: matches(self, '^([0-9]{1,5}(h|m|s|ms)){1,4}$')
+                                              - message: pollingInterval must be at
+                                                  least 1s
+                                                rule: duration(self) >= duration('1s')
+                                          type: object
+                                        serviceName:
+                                          description: |-
+                                            ServiceName is the service name reported for the spans Envoy creates.
+                                            Defaults to the envoy cluster name. Ie: `<gateway-name>.<gateway-namespace>`
+                                          minLength: 1
+                                          type: string
+                                      required:
+                                      - backendRef
+                                      type: object
                                     openTelemetry:
                                       description: Tracing contains various settings
                                         for Envoy's OTel tracer.

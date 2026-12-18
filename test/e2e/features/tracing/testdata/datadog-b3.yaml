@@ -1,0 +1,74 @@
+# A separate Gateway whose proxy reads and writes Datadog, W3C and B3 trace context.
+# The propagation styles are environment variables of the proxy, so they apply to
+# the whole Gateway and need their own GatewayParameters.
+kind: GatewayParameters
+apiVersion: gateway.kgateway.dev/v1alpha1
+metadata:
+  name: tracing-params-dd-b3
+  namespace: default
+spec:
+  kube:
+    envoyContainer:
+      env:
+      - name: DD_TRACE_PROPAGATION_STYLE_EXTRACT
+        value: "datadog,tracecontext,b3multi"
+      - name: DD_TRACE_PROPAGATION_STYLE_INJECT
+        value: "datadog,tracecontext,b3multi"
+---
+kind: Gateway
+apiVersion: gateway.networking.k8s.io/v1
+metadata:
+  name: gw-dd-b3
+  namespace: default
+spec:
+  gatewayClassName: kgateway
+  infrastructure:
+    parametersRef:
+      name: tracing-params-dd-b3
+      group: gateway.kgateway.dev
+      kind: GatewayParameters
+  listeners:
+    - protocol: HTTP
+      port: 8080
+      name: http
+      allowedRoutes:
+        namespaces:
+          from: All
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: httpbin-dd-b3
+  namespace: httpbin
+spec:
+  parentRefs:
+    - name: gw-dd-b3
+      namespace: default
+  hostnames:
+    - "www.example.com"
+  rules:
+    - backendRefs:
+        - name: httpbin
+          port: 8000
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: tracing-policy-datadog-b3
+  namespace: default
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: gw-dd-b3
+  default:
+    httpSettings:
+      tracing:
+        provider:
+          datadog:
+            serviceName: dd-b3-service
+            backendRef:
+              name: otel-collector
+              namespace: default
+              port: 8126
+        spawnUpstreamSpan: true
