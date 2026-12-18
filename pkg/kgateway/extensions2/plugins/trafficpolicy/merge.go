@@ -5,9 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
+	mutation_rulesv3 "github.com/envoyproxy/go-control-plane/envoy/config/common/mutation_rules/v3"
+	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	extensiondynamicmodulev3 "github.com/envoyproxy/go-control-plane/envoy/extensions/dynamic_modules/v3"
+	corsv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/cors/v3"
 	dynamicmodulesv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/dynamic_modules/v3"
+	header_mutationv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/header_mutation/v3"
+	envoytypematcher "github.com/envoyproxy/go-control-plane/envoy/type/matcher/v3"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
@@ -620,7 +626,88 @@ func mergeCORS(
 		Get: func(spec *trafficPolicySpecIr) *corsIR { return spec.cors },
 		Set: func(spec *trafficPolicySpecIr, val *corsIR) { spec.cors = val },
 	}
-	defaultMerge(p1, p2, p2Ref, p2MergeOrigins, opts, mergeOrigins, accessor, "cors")
+	if !policy.IsMergeable(p1.spec.cors, p2.spec.cors, opts) {
+		return
+	}
+
+	switch opts.Strategy {
+	case policy.AugmentedDeepMerge, policy.OverridableDeepMerge:
+		// If either policy disables CORS, disabling conflicts with enabling so fall back to shallow semantics.
+		if isCorsDisabled(p1.spec.cors) || isCorsDisabled(p2.spec.cors) {
+			if opts.Strategy == policy.OverridableDeepMerge {
+				opts.Strategy = policy.OverridableShallowMerge
+				defaultMerge(p1, p2, p2Ref, p2MergeOrigins, opts, mergeOrigins, accessor, "cors")
+			}
+			return
+		}
+		var merged *corsv3.CorsPolicy
+		if opts.Strategy == policy.AugmentedDeepMerge {
+			merged = deepMergeCorsPolicy(p1.spec.cors.policy, p2.spec.cors.policy)
+		} else {
+			merged = deepMergeCorsPolicy(p2.spec.cors.policy, p1.spec.cors.policy)
+		}
+		p1.spec.cors = &corsIR{policy: merged}
+		mergeOrigins.Append("cors", p2Ref, p2MergeOrigins)
+
+	default:
+		defaultMerge(p1, p2, p2Ref, p2MergeOrigins, opts, mergeOrigins, accessor, "cors")
+	}
+}
+
+func isCorsDisabled(c *corsIR) bool {
+	if c == nil || c.policy == nil {
+		return false
+	}
+	fe := c.policy.GetFilterEnabled()
+	return fe != nil && fe.GetDefaultValue().GetNumerator() == 0
+}
+
+// deepMergeCorsPolicy returns a new CorsPolicy with fields from preferred taking
+// precedence over fallback. Neither input policy is mutated.
+func deepMergeCorsPolicy(preferred, fallback *corsv3.CorsPolicy) *corsv3.CorsPolicy {
+	if preferred == nil {
+		return proto.Clone(fallback).(*corsv3.CorsPolicy)
+	}
+	out := proto.Clone(preferred).(*corsv3.CorsPolicy)
+	if fallback == nil {
+		return out
+	}
+
+	for _, m := range fallback.GetAllowOriginStringMatch() {
+		if !slices.ContainsFunc(out.GetAllowOriginStringMatch(), func(existing *envoytypematcher.StringMatcher) bool {
+			return proto.Equal(existing, m)
+		}) {
+			out.AllowOriginStringMatch = append(out.AllowOriginStringMatch, proto.Clone(m).(*envoytypematcher.StringMatcher))
+		}
+	}
+	if out.GetAllowMethods() == "" {
+		out.AllowMethods = fallback.GetAllowMethods()
+	}
+	if out.GetAllowHeaders() == "" {
+		out.AllowHeaders = fallback.GetAllowHeaders()
+	}
+	if out.GetExposeHeaders() == "" {
+		out.ExposeHeaders = fallback.GetExposeHeaders()
+	}
+	if out.GetMaxAge() == "" {
+		out.MaxAge = fallback.GetMaxAge()
+	}
+	if out.GetAllowCredentials() == nil && fallback.GetAllowCredentials() != nil {
+		out.AllowCredentials = proto.Clone(fallback.GetAllowCredentials()).(*wrapperspb.BoolValue)
+	}
+	if out.GetAllowPrivateNetworkAccess() == nil && fallback.GetAllowPrivateNetworkAccess() != nil {
+		out.AllowPrivateNetworkAccess = proto.Clone(fallback.GetAllowPrivateNetworkAccess()).(*wrapperspb.BoolValue)
+	}
+	if out.GetForwardNotMatchingPreflights() == nil && fallback.GetForwardNotMatchingPreflights() != nil {
+		out.ForwardNotMatchingPreflights = proto.Clone(fallback.GetForwardNotMatchingPreflights()).(*wrapperspb.BoolValue)
+	}
+	if out.GetFilterEnabled() == nil && fallback.GetFilterEnabled() != nil {
+		out.FilterEnabled = proto.Clone(fallback.GetFilterEnabled()).(*envoycorev3.RuntimeFractionalPercent)
+	}
+	if out.GetShadowEnabled() == nil && fallback.GetShadowEnabled() != nil {
+		out.ShadowEnabled = proto.Clone(fallback.GetShadowEnabled()).(*envoycorev3.RuntimeFractionalPercent)
+	}
+	return out
 }
 
 func mergeCSRF(
@@ -665,8 +752,68 @@ func mergeHeaderModifiers(
 		Get: func(spec *trafficPolicySpecIr) *headerModifiersIR { return spec.headerModifiers },
 		Set: func(spec *trafficPolicySpecIr, val *headerModifiersIR) { spec.headerModifiers = val },
 	}
+	if !policy.IsMergeable(p1.spec.headerModifiers, p2.spec.headerModifiers, opts) {
+		return
+	}
 
-	defaultMerge(p1, p2, p2Ref, p2MergeOrigins, opts, mergeOrigins, accessor, "headerModifiers")
+	switch opts.Strategy {
+	case policy.AugmentedDeepMerge, policy.OverridableDeepMerge:
+		var merged *header_mutationv3.HeaderMutationPerRoute
+		if opts.Strategy == policy.AugmentedDeepMerge {
+			merged = deepMergeHeaderMutations(p1.spec.headerModifiers.policy, p2.spec.headerModifiers.policy)
+		} else {
+			merged = deepMergeHeaderMutations(p2.spec.headerModifiers.policy, p1.spec.headerModifiers.policy)
+		}
+		p1.spec.headerModifiers = &headerModifiersIR{policy: merged}
+		mergeOrigins.Append("headerModifiers", p2Ref, p2MergeOrigins)
+
+	default:
+		defaultMerge(p1, p2, p2Ref, p2MergeOrigins, opts, mergeOrigins, accessor, "headerModifiers")
+	}
+}
+
+func deepMergeHeaderMutations(preferred, fallback *header_mutationv3.HeaderMutationPerRoute) *header_mutationv3.HeaderMutationPerRoute {
+	out := &header_mutationv3.HeaderMutationPerRoute{
+		Mutations: &header_mutationv3.Mutations{
+			RequestMutations:  mergeHeaderMutationSlice(preferred.GetMutations().GetRequestMutations(), fallback.GetMutations().GetRequestMutations()),
+			ResponseMutations: mergeHeaderMutationSlice(preferred.GetMutations().GetResponseMutations(), fallback.GetMutations().GetResponseMutations()),
+		},
+	}
+	if len(out.Mutations.RequestMutations) == 0 && len(out.Mutations.ResponseMutations) == 0 {
+		out.Mutations = nil
+	}
+	return out
+}
+
+func mergeHeaderMutationSlice(preferred, fallback []*mutation_rulesv3.HeaderMutation) []*mutation_rulesv3.HeaderMutation {
+	out := make([]*mutation_rulesv3.HeaderMutation, 0, len(preferred)+len(fallback))
+	seenHeaders := make(sets.Set[string], len(preferred))
+	for _, m := range preferred {
+		out = append(out, proto.Clone(m).(*mutation_rulesv3.HeaderMutation))
+		if name := headerMutationTarget(m); name != "" {
+			seenHeaders.Insert(name)
+		}
+	}
+	for _, m := range fallback {
+		if name := headerMutationTarget(m); name != "" && seenHeaders.Has(name) {
+			continue
+		}
+		out = append(out, proto.Clone(m).(*mutation_rulesv3.HeaderMutation))
+	}
+	return out
+}
+
+func headerMutationTarget(m *mutation_rulesv3.HeaderMutation) string {
+	if m == nil {
+		return ""
+	}
+	if a := m.GetAppend(); a != nil && a.GetHeader() != nil {
+		return strings.ToLower(a.GetHeader().GetKey())
+	}
+	if r := m.GetRemove(); r != "" {
+		return strings.ToLower(r)
+	}
+	return ""
 }
 
 func mergeRequestMirror(

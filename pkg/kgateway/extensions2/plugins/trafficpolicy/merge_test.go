@@ -5,10 +5,16 @@ import (
 	"testing"
 	"time"
 
+	mutation_rulesv3 "github.com/envoyproxy/go-control-plane/envoy/config/common/mutation_rules/v3"
+	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	envoymatchingv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/common/matching/v3"
 	bufferv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/buffer/v3"
+	corsv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/cors/v3"
 	envoy_ext_authz_v3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/ext_authz/v3"
 	envoy_ext_proc_v3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/ext_proc/v3"
+	header_mutationv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/header_mutation/v3"
+	envoytypematcher "github.com/envoyproxy/go-control-plane/envoy/type/matcher/v3"
+	envoytypev3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/wrapperspb"
@@ -993,5 +999,147 @@ func TestMergeHttpACL(t *testing.T) {
 		conflicts := detectHttpACLMergeConflict(m1, m2)
 		assert.Len(t, conflicts, 1)
 		assert.Contains(t, conflicts[0].Error(), "defaultAction conflict")
+	})
+}
+
+func TestMergeHeaderModifiersDeepMerge(t *testing.T) {
+	p2Ref := &ir.AttachedPolicyRef{Name: "child"}
+	mkHeaderPolicy := func(reqKey, reqVal, respRemove string) *TrafficPolicy {
+		hm := &header_mutationv3.HeaderMutationPerRoute{
+			Mutations: &header_mutationv3.Mutations{},
+		}
+		if reqKey != "" {
+			hm.Mutations.RequestMutations = append(hm.Mutations.RequestMutations, &mutation_rulesv3.HeaderMutation{
+				Action: &mutation_rulesv3.HeaderMutation_Append{
+					Append: &envoycorev3.HeaderValueOption{
+						Header: &envoycorev3.HeaderValue{Key: reqKey, Value: reqVal},
+					},
+				},
+			})
+		}
+		if respRemove != "" {
+			hm.Mutations.ResponseMutations = append(hm.Mutations.ResponseMutations, &mutation_rulesv3.HeaderMutation{
+				Action: &mutation_rulesv3.HeaderMutation_Remove{Remove: respRemove},
+			})
+		}
+		return &TrafficPolicy{spec: trafficPolicySpecIr{headerModifiers: &headerModifiersIR{policy: hm}}}
+	}
+
+	t.Run("AugmentedDeepMerge prefers p1 on conflicting key and appends p2 non-conflicting", func(t *testing.T) {
+		p1 := mkHeaderPolicy("X-Shared", "parent", "X-Remove-Parent")
+		p2 := mkHeaderPolicy("x-shared", "child", "")
+		p2.spec.headerModifiers.policy.Mutations.RequestMutations = append(
+			p2.spec.headerModifiers.policy.Mutations.RequestMutations,
+			&mutation_rulesv3.HeaderMutation{
+				Action: &mutation_rulesv3.HeaderMutation_Append{
+					Append: &envoycorev3.HeaderValueOption{
+						Header: &envoycorev3.HeaderValue{Key: "X-Child-Only", Value: "yes"},
+					},
+				},
+			},
+		)
+		origins := ir.MergeOrigins{}
+		mergeHeaderModifiers(p1, p2, p2Ref, nil, policy.MergeOptions{Strategy: policy.AugmentedDeepMerge}, origins, TrafficPolicyMergeOpts{})
+
+		req := p1.spec.headerModifiers.policy.GetMutations().GetRequestMutations()
+		require.Len(t, req, 2)
+		assert.Equal(t, "X-Shared", req[0].GetAppend().GetHeader().GetKey())
+		assert.Equal(t, "parent", req[0].GetAppend().GetHeader().GetValue())
+		assert.Equal(t, "X-Child-Only", req[1].GetAppend().GetHeader().GetKey())
+		assert.Len(t, p1.spec.headerModifiers.policy.GetMutations().GetResponseMutations(), 1)
+	})
+
+	t.Run("OverridableDeepMerge prefers p2 on conflicting key and preserves p1 non-conflicting", func(t *testing.T) {
+		p1 := mkHeaderPolicy("X-Shared", "parent", "X-Remove-Parent")
+		p1.spec.headerModifiers.policy.Mutations.RequestMutations = append(
+			p1.spec.headerModifiers.policy.Mutations.RequestMutations,
+			&mutation_rulesv3.HeaderMutation{
+				Action: &mutation_rulesv3.HeaderMutation_Append{
+					Append: &envoycorev3.HeaderValueOption{
+						Header: &envoycorev3.HeaderValue{Key: "X-Parent-Only", Value: "keep"},
+					},
+				},
+			},
+		)
+		p2 := mkHeaderPolicy("x-shared", "child", "")
+		origins := ir.MergeOrigins{}
+		mergeHeaderModifiers(p1, p2, p2Ref, nil, policy.MergeOptions{Strategy: policy.OverridableDeepMerge}, origins, TrafficPolicyMergeOpts{})
+
+		req := p1.spec.headerModifiers.policy.GetMutations().GetRequestMutations()
+		require.Len(t, req, 2)
+		assert.Equal(t, "x-shared", req[0].GetAppend().GetHeader().GetKey())
+		assert.Equal(t, "child", req[0].GetAppend().GetHeader().GetValue())
+		assert.Equal(t, "X-Parent-Only", req[1].GetAppend().GetHeader().GetKey())
+		assert.Len(t, p1.spec.headerModifiers.policy.GetMutations().GetResponseMutations(), 1)
+		// Source p2 IR must remain untouched.
+		assert.Len(t, p2.spec.headerModifiers.policy.GetMutations().GetRequestMutations(), 1)
+	})
+}
+
+func TestMergeCORSDeepMerge(t *testing.T) {
+	p2Ref := &ir.AttachedPolicyRef{Name: "child"}
+	originMatcher := func(exact string) *envoytypematcher.StringMatcher {
+		return &envoytypematcher.StringMatcher{
+			MatchPattern: &envoytypematcher.StringMatcher_Exact{Exact: exact},
+		}
+	}
+
+	t.Run("AugmentedDeepMerge unions origins and inherits unset fields from p2", func(t *testing.T) {
+		p1 := &TrafficPolicy{spec: trafficPolicySpecIr{cors: &corsIR{policy: &corsv3.CorsPolicy{
+			AllowOriginStringMatch: []*envoytypematcher.StringMatcher{originMatcher("https://parent.example")},
+			AllowMethods:           "GET",
+		}}}}
+		p2 := &TrafficPolicy{spec: trafficPolicySpecIr{cors: &corsIR{policy: &corsv3.CorsPolicy{
+			AllowOriginStringMatch: []*envoytypematcher.StringMatcher{
+				originMatcher("https://parent.example"),
+				originMatcher("https://child.example"),
+			},
+			AllowMethods:     "POST",
+			AllowHeaders:     "Authorization",
+			AllowCredentials: wrapperspb.Bool(true),
+		}}}}
+
+		mergeCORS(p1, p2, p2Ref, nil, policy.MergeOptions{Strategy: policy.AugmentedDeepMerge}, ir.MergeOrigins{}, TrafficPolicyMergeOpts{})
+		got := p1.spec.cors.policy
+		assert.Equal(t, "GET", got.GetAllowMethods())
+		assert.Equal(t, "Authorization", got.GetAllowHeaders())
+		require.NotNil(t, got.GetAllowCredentials())
+		assert.True(t, got.GetAllowCredentials().GetValue())
+		require.Len(t, got.GetAllowOriginStringMatch(), 2)
+	})
+
+	t.Run("OverridableDeepMerge prefers p2 fields and inherits unset fields from p1", func(t *testing.T) {
+		p1 := &TrafficPolicy{spec: trafficPolicySpecIr{cors: &corsIR{policy: &corsv3.CorsPolicy{
+			AllowOriginStringMatch: []*envoytypematcher.StringMatcher{originMatcher("https://parent.example")},
+			AllowMethods:           "GET",
+			ExposeHeaders:          "X-Request-Id",
+		}}}}
+		p2 := &TrafficPolicy{spec: trafficPolicySpecIr{cors: &corsIR{policy: &corsv3.CorsPolicy{
+			AllowOriginStringMatch: []*envoytypematcher.StringMatcher{originMatcher("https://child.example")},
+			AllowMethods:           "POST",
+		}}}}
+
+		mergeCORS(p1, p2, p2Ref, nil, policy.MergeOptions{Strategy: policy.OverridableDeepMerge}, ir.MergeOrigins{}, TrafficPolicyMergeOpts{})
+		got := p1.spec.cors.policy
+		assert.Equal(t, "POST", got.GetAllowMethods())
+		assert.Equal(t, "X-Request-Id", got.GetExposeHeaders())
+		require.Len(t, got.GetAllowOriginStringMatch(), 2)
+		// Source p2 IR must remain untouched.
+		assert.Empty(t, p2.spec.cors.policy.GetExposeHeaders())
+	})
+
+	t.Run("OverridableDeepMerge with disabled p2 overrides p1", func(t *testing.T) {
+		p1 := &TrafficPolicy{spec: trafficPolicySpecIr{cors: &corsIR{policy: &corsv3.CorsPolicy{
+			AllowMethods: "GET",
+		}}}}
+		p2 := &TrafficPolicy{spec: trafficPolicySpecIr{cors: &corsIR{policy: &corsv3.CorsPolicy{
+			FilterEnabled: &envoycorev3.RuntimeFractionalPercent{
+				DefaultValue: &envoytypev3.FractionalPercent{Numerator: 0},
+			},
+		}}}}
+
+		mergeCORS(p1, p2, p2Ref, nil, policy.MergeOptions{Strategy: policy.OverridableDeepMerge}, ir.MergeOrigins{}, TrafficPolicyMergeOpts{})
+		assert.True(t, isCorsDisabled(p1.spec.cors))
+		assert.Empty(t, p1.spec.cors.policy.GetAllowMethods())
 	})
 }
