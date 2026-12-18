@@ -40,6 +40,7 @@ spec:
     ringHash:
       minimumRingSize: 1024
       maximumRingSize: 2048
+      hashBalanceFactor: 150
       hashPolicies:
       - header:
           name: "x-user-id"
@@ -75,6 +76,7 @@ spec:
       kind: Service
   loadBalancer:
     maglev:
+      hashBalanceFactor: 200
       hashPolicies:
       - cookie:
           name: "session-id"
