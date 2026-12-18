@@ -34,6 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/certwatcher"
 
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/xds"
+	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/xds/delta"
 	"github.com/kgateway-dev/kgateway/v2/pkg/logging"
 	"github.com/kgateway-dev/kgateway/v2/pkg/metrics"
 )
@@ -320,6 +321,8 @@ func NewControlPlane(
 	// The rejection metrics consume the role resolved by unique-client processing.
 	// Keep that callback first so failed requests never reach the metric callback.
 	allCallbacks := chainCallbacks(callbacks, lnc)
+	// Delta streams see the same callbacks, minus the SotW watch policy's.
+	streamCallbacks := allCallbacks
 
 	// Create separate gRPC servers for each listener
 	// The interceptor uses the per-stream context supplied by gRPC, not the control-plane lifecycle context.
@@ -332,7 +335,11 @@ func NewControlPlane(
 	// a reconnect's first EDS, RDS and SDS requests even at the held version.
 	policy := newWatchPolicy(newSnapshotCache(hasher, envoyLoggerAdapter), hasher, respondOnReconnect)
 	allCallbacks = chainCallbacks(allCallbacks, policy.callbacks())
-	var snapshotCache envoycache.SnapshotCache = policy
+	// SotW streams are served by go-control-plane from the policy-wrapped
+	// caches. Delta streams are served by deltaServer from the same published
+	// snapshots; publishing through its cache wakes them.
+	deltaServer := delta.NewServer(policy, hasher, streamCallbacks)
+	snapshotCache := deltaServer.Cache()
 
 	var xdsOpts []serverconfig.XDSOption
 	if orderedADS {
@@ -348,7 +355,7 @@ func NewControlPlane(
 	envoy_service_cluster_v3.RegisterClusterDiscoveryServiceServer(kgwGRPCServer, xdsServer)
 	envoy_service_route_v3.RegisterRouteDiscoveryServiceServer(kgwGRPCServer, xdsServer)
 	envoy_service_listener_v3.RegisterListenerDiscoveryServiceServer(kgwGRPCServer, xdsServer)
-	envoy_service_discovery_v3.RegisterAggregatedDiscoveryServiceServer(kgwGRPCServer, xdsServer)
+	envoy_service_discovery_v3.RegisterAggregatedDiscoveryServiceServer(kgwGRPCServer, adsServer{Server: xdsServer, delta: deltaServer})
 
 	// Start both servers on their respective listeners
 	go kgwGRPCServer.Serve(lis)
@@ -360,6 +367,18 @@ func NewControlPlane(
 	}()
 
 	return snapshotCache
+}
+
+// adsServer serves SotW ADS with go-control-plane and delta ADS with kgateway's
+// delta server. A proxy's bootstrap picks one (ads_config.api_type), so both
+// kinds of proxy can be connected at once, as during a rollout.
+type adsServer struct {
+	xdsserver.Server
+	delta *delta.Server
+}
+
+func (a adsServer) DeltaAggregatedResources(stream envoy_service_discovery_v3.AggregatedDiscoveryService_DeltaAggregatedResourcesServer) error {
+	return a.delta.DeltaAggregatedResources(stream)
 }
 
 func getGRPCServerOpts(

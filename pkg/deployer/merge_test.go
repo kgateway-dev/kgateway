@@ -1018,3 +1018,24 @@ func TestDeepMergeEnvoyBootstrapMaxDownstreamConnections(t *testing.T) {
 		})
 	}
 }
+
+func TestDeepMergeEnvoyBootstrapXdsTransport(t *testing.T) {
+	delta, sotw := kgateway.XdsTransportDelta, kgateway.XdsTransportSotW
+	tests := []struct {
+		name string
+		dst  *kgateway.EnvoyBootstrap
+		src  *kgateway.EnvoyBootstrap
+		want *kgateway.XdsTransport
+	}{
+		{name: "nil src keeps dst", dst: &kgateway.EnvoyBootstrap{XdsTransport: &delta}, src: &kgateway.EnvoyBootstrap{}, want: &delta},
+		{name: "src overrides dst", dst: &kgateway.EnvoyBootstrap{XdsTransport: &delta}, src: &kgateway.EnvoyBootstrap{XdsTransport: &sotw}, want: &sotw},
+		{name: "src populates empty dst", dst: &kgateway.EnvoyBootstrap{}, src: &kgateway.EnvoyBootstrap{XdsTransport: &delta}, want: &delta},
+		{name: "both unset stays unset", dst: &kgateway.EnvoyBootstrap{}, src: &kgateway.EnvoyBootstrap{}, want: nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := deepMergeEnvoyBootstrap(tt.dst, tt.src)
+			assert.Equal(t, tt.want, got.GetXdsTransport(), "xdsTransport should follow src-wins-when-set semantics")
+		})
+	}
+}

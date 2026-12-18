@@ -736,6 +736,10 @@ func deepMergeEnvoyBootstrap(dst, src *kgateway.EnvoyBootstrap) *kgateway.EnvoyB
 		dst.MaxDownstreamConnections = src.GetMaxDownstreamConnections()
 	}
 
+	if src.GetXdsTransport() != nil {
+		dst.XdsTransport = src.GetXdsTransport()
+	}
+
 	return dst
 }
 
