@@ -2,6 +2,7 @@ package backendconfigpolicy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"slices"
@@ -28,6 +29,7 @@ import (
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/endpoints"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/extensions2/pluginutils"
+	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/translator/metrics"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/utils"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/wellknown"
 	"github.com/kgateway-dev/kgateway/v2/pkg/logging"
@@ -167,10 +169,16 @@ func NewPlugin(ctx context.Context, commoncol *collections.CommonCollections, v 
 	gk := wellknown.BackendConfigPolicyGVK.GroupKind()
 
 	backendConfigPolicyCol := krt.NewCollection(col, func(krtctx krt.HandlerContext, b *kgateway.BackendConfigPolicy) *ir.PolicyWrapper {
+		finishMetrics := metrics.CollectTranslationMetrics(metrics.TranslatorMetricLabels{
+			Name:       b.Name,
+			Namespace:  b.Namespace,
+			Translator: gk.Kind,
+		})
 		policyIR, errs := translate(commoncol, krtctx, b)
 		if err := validateXDS(ctx, policyIR, v, commoncol.Settings.ValidationMode); err != nil {
 			errs = append(errs, err)
 		}
+		finishMetrics(errors.Join(errs...))
 
 		pol := &ir.PolicyWrapper{
 			ObjectSource: ir.ObjectSource{
