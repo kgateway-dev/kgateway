@@ -54,7 +54,7 @@ var (
 		},
 		"TestAccessLogOnTCPListener": {
 			Manifests:       []string{tcpManifest},
-			MinGwApiVersion: base.GwApiRequireTcpRoutes,
+			MinGwApiVersion: base.GwApiRequireTcpRoutesV1,
 		},
 	}
 )
