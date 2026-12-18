@@ -2019,6 +2019,28 @@ func TestBasic(t *testing.T) {
 		})
 	})
 
+	t.Run("Backend TLS Policies ignore the policy-weight annotation", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"backendtlspolicy/policy-weight-ignored.yaml"},
+			outputFile: "backendtlspolicy/policy-weight-ignored.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("Backend TLS Policy ignores an invalid policy-weight annotation", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"backendtlspolicy/policy-weight-invalid.yaml"},
+			outputFile: "backendtlspolicy/policy-weight-invalid.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
 	t.Run("Backend TLS Policy with Gateway backend client certificate", func(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"backendtlspolicy/gateway-client-certificate.yaml"},
@@ -3316,6 +3338,28 @@ func TestBasic(t *testing.T) {
 		})
 	})
 
+	t.Run("Backend Config Policies ordered by policy-weight annotation", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"backendconfigpolicy/policy-weight.yaml"},
+			outputFile: "backendconfigpolicy/policy-weight.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("Backend Config Policy with an invalid policy-weight annotation", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"backendconfigpolicy/policy-weight-invalid.yaml"},
+			outputFile: "backendconfigpolicy/policy-weight-invalid.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
 	t.Run("TrafficPolicy with explicit generation", func(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"traffic-policy/generation.yaml"},
@@ -3865,6 +3909,39 @@ func TestBasic(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"listener-policy/per-connection-buffer-limit.yaml"},
 			outputFile: "listener-policy/per-connection-buffer-limit.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("ListenerPolicies ordered by policy-weight annotation", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/policy-weight.yaml"},
+			outputFile: "listener-policy/policy-weight.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("ListenerPolicies ordered by policy-weight next to a TrafficPolicy", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/policy-weight-mixed-kinds.yaml"},
+			outputFile: "listener-policy/policy-weight-mixed-kinds.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("ListenerPolicy with an invalid policy-weight annotation", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/policy-weight-invalid.yaml"},
+			outputFile: "listener-policy/policy-weight-invalid.yaml",
 			gwNN: types.NamespacedName{
 				Namespace: "default",
 				Name:      "example-gateway",

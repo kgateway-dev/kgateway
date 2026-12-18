@@ -1,0 +1,85 @@
+# Weight ordering must stay consistent when policies of different kinds target the same
+# Gateway. a-low (ListenerPolicy, weight 0, oldest), b-traffic (TrafficPolicy, weight 0) and
+# c-high (ListenerPolicy, weight 10, newest) used to form a cycle: c-high < a-low by weight,
+# a-low < b-traffic and b-traffic < c-high by creation time. The stable sort then left a-low
+# first and its 65536 buffer limit won. c-high has the higher weight, so 32768 must win.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: example-gateway
+spec:
+  gatewayClassName: example-gateway-class
+  listeners:
+  - name: http
+    protocol: HTTP
+    port: 80
+  - name: http2
+    protocol: HTTP
+    port: 3000
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: example-svc
+spec:
+  selector:
+    test: test
+  ports:
+    - protocol: HTTP
+      port: 80
+      targetPort: test
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: example-route
+spec:
+  parentRefs:
+  - name: example-gateway
+  hostnames:
+  - "example.com"
+  rules:
+  - backendRefs:
+    - name: example-svc
+      port: 80
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: a-low
+  creationTimestamp: "2020-01-01T00:00:01Z"
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+  default:
+    perConnectionBufferLimitBytes: 65536
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: b-traffic
+  creationTimestamp: "2020-01-01T00:00:02Z"
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+  timeouts:
+    request: 10s
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: c-high
+  creationTimestamp: "2020-01-01T00:00:03Z"
+  annotations:
+    kgateway.dev/policy-weight: "10"
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+  default:
+    perConnectionBufferLimitBytes: 32768

@@ -5,10 +5,12 @@ import (
 	"maps"
 	"strconv"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 	gwv1a2 "sigs.k8s.io/gateway-api/apis/v1alpha2"
 
+	apiannotations "github.com/kgateway-dev/kgateway/v2/api/annotations"
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/shared"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
 )
@@ -85,6 +87,18 @@ func TargetRefsToPolicyRefsWithSectionNameV1Alpha2(targetRefs []gwv1a2.LocalPoli
 	}
 
 	return refs
+}
+
+// PolicyPrecedenceWeight returns the weight a policy object sets with the
+// kgateway.dev/policy-weight annotation, for ir.PolicyWrapper.PrecedenceWeight.
+// A policy without the annotation has weight 0. Negative weights are allowed, so a
+// default policy can rank below policies that leave the annotation unset.
+//
+// An invalid value returns weight 0 and an error for the caller to add to
+// ir.PolicyWrapper.Errors, so the policy is reported as invalid in its status.
+// Every policy plugin calls this when it builds its PolicyWrapper.
+func PolicyPrecedenceWeight(obj metav1.Object) (int32, error) {
+	return ParsePrecedenceWeightAnnotation(obj.GetAnnotations(), apiannotations.PolicyPrecedenceWeight)
 }
 
 // ParsePrecedenceWeightAnnotation parses the given route/policy weight value from the given annotations and key
