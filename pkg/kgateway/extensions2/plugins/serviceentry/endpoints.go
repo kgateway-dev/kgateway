@@ -8,6 +8,7 @@ import (
 	networking "istio.io/api/networking/v1alpha3"
 	networkingclient "istio.io/client-go/pkg/apis/networking/v1"
 	"istio.io/istio/pkg/kube/krt"
+	"istio.io/istio/pkg/slices"
 
 	"github.com/kgateway-dev/kgateway/v2/pkg/krtcollections"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
@@ -84,7 +85,13 @@ func endpointsCollection(
 			if !isEDSServiceEntry(se) {
 				return nil
 			}
-			workloads := krt.Fetch(ctx, SelectedWorkloads, krt.FilterIndex(selectedWorkloadsIndex, serviceEntryKey(se)))
+			// An index lookup returns workloads in no particular order, and
+			// endpointsFromWorkloads keeps that order within each locality.
+			// Sort by key so the endpoint order is the same on every recompute.
+			workloads := slices.SortBy(
+				krt.Fetch(ctx, SelectedWorkloads, krt.FilterIndex(selectedWorkloadsIndex, serviceEntryKey(se))),
+				krt.GetKey[selectedWorkload],
+			)
 
 			return endpointsFromWorkloads(se, be, workloads)
 		},
