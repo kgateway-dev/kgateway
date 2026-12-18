@@ -24,6 +24,14 @@ var (
 		},
 		[]string{nameLabel, namespaceLabel, translatorNameLabel, resultLabel},
 	)
+	delegationBudgetExhausted = metrics.NewCounter(
+		metrics.CounterOpts{
+			Subsystem: translatorSubsystem,
+			Name:      "delegation_budget_exhausted_total",
+			Help:      "Total number of Gateway translations that left delegated routes unresolved after reaching the expansion limit",
+		},
+		[]string{nameLabel, namespaceLabel},
+	)
 	translationDuration = metrics.NewHistogram(
 		metrics.HistogramOpts{
 			Subsystem:                       translatorSubsystem,
@@ -78,9 +86,22 @@ func CollectTranslationMetrics(labels TranslatorMetricLabels) func(error) {
 	}
 }
 
+// IncDelegationBudgetExhausted counts a Gateway translation that reached the delegated
+// route expansion limit.
+func IncDelegationBudgetExhausted(name, namespace string) {
+	if !metrics.Active() {
+		return
+	}
+	delegationBudgetExhausted.Inc(
+		metrics.Label{Name: nameLabel, Value: name},
+		metrics.Label{Name: namespaceLabel, Value: namespace},
+	)
+}
+
 // ResetMetrics resets the metrics from this package.
 // This is provided for testing purposes only.
 func ResetMetrics() {
 	translationsTotal.Reset()
 	translationDuration.Reset()
+	delegationBudgetExhausted.Reset()
 }

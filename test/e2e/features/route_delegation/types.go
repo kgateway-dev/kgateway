@@ -52,6 +52,7 @@ var (
 	}
 	pathTeam1 = "anything/team1/foo"
 	pathTeam2 = "anything/team2/foo"
+	pathDeep  = "anything/deep"
 )
 
 // ref: common.yaml (http-gateway-test) and invalid_child_valid_standalone.yaml
@@ -79,4 +80,5 @@ var (
 	matcherInheritanceManifest          = filepath.Join(fsutils.MustGetThisDir(), "testdata", "matcher_inheritance.yaml")
 	routeWeightManifest                 = filepath.Join(fsutils.MustGetThisDir(), "testdata", "route_weight.yaml")
 	policyMergingManifest               = filepath.Join(fsutils.MustGetThisDir(), "testdata", "policy_merging.yaml")
+	delegationDepthManifest             = filepath.Join(fsutils.MustGetThisDir(), "testdata", "delegation_depth.yaml")
 )

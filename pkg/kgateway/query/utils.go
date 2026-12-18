@@ -35,7 +35,7 @@ func ProcessBackendError(err error, reporter reports.ParentRefReporter) {
 			Reason:  gwv1.RouteReasonRefNotPermitted,
 			Message: err.Error(),
 		})
-	case errors.Is(err, ErrCyclicReference):
+	case errors.Is(err, ErrCyclicReference), errors.Is(err, ErrDelegationDepthExceeded):
 		reporter.SetCondition(reports.RouteCondition{
 			Type:    gwv1.RouteConditionResolvedRefs,
 			Status:  metav1.ConditionFalse,

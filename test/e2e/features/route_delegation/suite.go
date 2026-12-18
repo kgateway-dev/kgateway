@@ -63,6 +63,9 @@ var (
 		"TestPolicyMerging": {
 			Manifests: []string{policyMergingManifest},
 		},
+		"TestDelegationDepthLimit": {
+			Manifests: []string{delegationDepthManifest},
+		},
 	}
 )
 
@@ -323,4 +326,18 @@ func (s *testingSuite) TestPolicyMerging() {
 		curl.WithPath(pathTeam2),
 		curl.WithHostHeader(routeParent2Host),
 	)
+}
+
+func (s *testingSuite) TestDelegationDepthLimit() {
+	// The healthy sibling path must still serve, proving the deep chain does not stall translation.
+	s.gateway.Send(s.T(), &testmatchers.HttpResponse{StatusCode: http.StatusOK, Body: ContainSubstring(pathTeam1)},
+		curl.WithPath(pathTeam1))
+
+	// The path through the truncated chain fails closed.
+	s.gateway.Send(s.T(), &testmatchers.HttpResponse{StatusCode: http.StatusInternalServerError},
+		curl.WithPath(pathDeep))
+
+	// The route at the depth boundary reports the truncation.
+	s.TestInstallation.AssertionsT(s.T()).EventuallyHTTPRouteStatusContainsMessage(s.Ctx, "r10", "infra",
+		"delegation chain exceeds the maximum depth", 10*time.Second, 1*time.Second)
 }
