@@ -6,35 +6,17 @@ This directory contains Go types for kgateway APIs & custom resources.
 
 These are the steps required to add a new CRD to be used in the Kubernetes Gateway integration:
 
-1. If creating a new API version (e.g. `v1`, `v2alpha1`), create a new directory for the version and create a `doc.go` file with the `// +kubebuilder:object:generate=true` annotation, so that Go types in that directory will be converted into CRDs when codegen is run.
-    - The `groupName` marker specifies the API group name for the generated CRD.
-    - RBAC rules are defined via the `+kubebuilder:rbac` annotation (note: this annotation should not belong to the type, but rather the file or package).
-2. Create a `_types.go` file in the API version directory. Following [gateway_parameters_types.go](/api/v1alpha1/kgateway/gateway_parameters_types.go) as an example:
-    - Define a struct for the resource (containing the metadata fields, `Spec`, and `Status`). Follow the [API guidelines](#api-guidelines) below.
-    - Define a struct for the resource list (containing the metadata fields and `Items`)
-3. Run codegen via `make generated-code -B`. This will invoke the `controller-gen` command specified in [generate.go](/hack/generate.go), which should result in the following:
-    - A `zz_generated.deepcopy.go` file is created in the same directory as the Go types.
-    - A `zz_generated.register.go` file is created in the same directory as the Go types, to help with registering the Go types with the scheme.
-    - CRDs are generated in the CRD helm chart template dir: [install/helm/kgateway-crds/templates](/install/helm/kgateway-crds/templates)
-    - RBAC roles are generated in [install/helm/kgateway/templates/role.yaml](/install/helm/kgateway/templates/role.yaml)
-    - Updates the [api/applyconfiguration](/api/applyconfiguration), [pkg/generated](/pkg/generated) and [pkg/client](/pkg/client) folders with kube clients. These are used in plugin initialization and the fake client is used in tests.
-4. Register the CRD with the client in [pkg/apiclient/types.go](/pkg/apiclient/types.go).
-5. Register the CRD for tests, in both places:
-    - `filterObjects` in [pkg/apiclient/fake/fake.go](/pkg/apiclient/fake/fake.go)
-    - `AllCRDs` in [test/testutils/crd.go](/test/testutils/crd.go)
+1. If creating a new API version (e.g. `v1`, `v2alpha1`), create a directory for it with a `doc.go` carrying the `// +kubebuilder:object:generate=true` and `groupName` markers, and add the version to `VERSIONS` in [hack/generate.sh](/hack/generate.sh). RBAC rules go in `+kubebuilder:rbac` markers on the package, not on a type.
+2. Create a `_types.go` file in the API version directory, following [gateway_parameters_types.go](/api/v1alpha1/kgateway/gateway_parameters_types.go): a struct for the resource (metadata, `Spec`, `Status`) and one for its list.
+3. Run `make generated-code`. [hack/generate.sh](/hack/generate.sh) writes the deepcopy and register files next to the types, the CRDs into [install/helm/kgateway-crds/templates](/install/helm/kgateway-crds/templates), the RBAC role, and the clientset under [pkg/client](/pkg/client).
+4. Register the CRD with the API client, the fake client and the test CRD list. `TestEveryKgatewayCRDIsRegistered` in [pkg/apiclient/fake](/pkg/apiclient/fake/registration_test.go) fails and names each place you missed.
 
 ## API guidelines
-- Include documentation as well as any appropriate json and kubebuilder annotations on all fields.
-- Document the default value for each field, if applicable.
-- For optional fields:
-    - Use the `+optional` marker.
-    - Use the `omitempty` json struct tag.
-    - Use pointer types (e.g. `*string`), unless the type has a nil zero value (e.g. slices/maps). An exception is if the field has a default value (`+kubebuilder:default=...`); then it it acceptable to use a non-pointer type.
-- For required fields:
-    - Use the `+required` marker.
-    - Required fields MUST NOT set the `omitempty` json struct tag.
-- Avoid using slices with pointers (e.g. use `[]string` instead of `[]*string`). See: https://github.com/kubernetes/code-generator/issues/166
-- For time duration fields, use the `metav1.Duration` type and use CEL validation rules to ensure it is within the correct range.
+kube-api-linter (`make analyze`) enforces the optional/required markers, `omitempty` rules and most field conventions. On top of that:
+- Document each field, including its default value.
+- Prefer pointers for optional fields unless the zero value is never meaningful or the field has a `+kubebuilder:default`.
+- Avoid slices of pointers (`[]string`, not `[]*string`). See https://github.com/kubernetes/code-generator/issues/166
+- Durations use `metav1.Duration` with CEL rules for the allowed range.
 - For constraints across a group of fields, use `+kubebuilder:validation:AtLeastOneOf` or `+kubebuilder:validation:ExactlyOneOf` rather than hand-written CEL.
 
 ### Replicating Gateway API policies in TrafficPolicy API

@@ -16,7 +16,7 @@ var (
 	jsonpbMarshalerIndented       = &protojson.MarshalOptions{UseProtoNames: false, Indent: "  "}
 	jsonpbUnmarshalerAllowUnknown = &protojson.UnmarshalOptions{DiscardUnknown: true}
 
-	NilStructError = errors.New("cannot unmarshal nil struct")
+	NilStructError = errors.New("cannot unmarshal nil struct") //nolint:staticcheck // ST1012: exported name predates the check
 )
 
 // this function is designed for converting go object (that is not a proto.Message) into a

@@ -11,8 +11,8 @@ Merging a pull request requires the following steps to be completed before the p
     - Manually copying the [.githooks/prepare-commit-msg](/.githooks/prepare-commit-msg) file to `.git/hooks/prepare-commit-msg` in your copy of this repo
     - Making sure to use the `-s` / `--signoff` [flag](https://git-scm.com/docs/git-commit#Documentation/git-commit.txt--s) on each commit
 - Before opening a PR, it is recommended to run the following commands and fix any errors reported:
-    - `make verify -B`: This will run codegen and return an error if it results in any local diffs. See more details in [Code Generation](./code-generation.md).
-    - `make analyze -B`: This will run a linter and return any errors.
+    - `make verify`: This will run codegen and return an error if it results in any local diffs. See more details in [Code Generation](./code-generation.md).
+    - `make analyze`: This will run a linter and return any errors.
 - [Open a pull request](https://help.github.com/articles/about-pull-requests/)
 - Pass all [required CI checks](/.github/workflows/README.md#pull-request-ci-checks)
 - Get all necessary approvals from reviewers and code owners
@@ -56,6 +56,8 @@ Almost every PR that changes code, should also change or introduce tests. If for
 If you do not know how to test a give feature, please ask, and we'll be happy to suggest appropriate test cases.
 
 ### PR Body Guidelines
+Fill in [the PR template](/.github/PULL_REQUEST_TEMPLATE.md). The required `labeler` check parses its `/kind` line and `release-note` block, so a body passed with `gh pr create --body` or `--body-file` must reproduce that structure.
+
 The PR body is generally the first place reviewers will look to gather context on the set of proposed changes. As such, we recommend the following:
 - Include a description of the change in the PR body, where the *why* is made clear. This makes it easier to understand the change in the future
 - Enumerate all changes, even/especially minor ones, so the reviewer knows they are intentional

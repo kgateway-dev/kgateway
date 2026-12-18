@@ -161,13 +161,29 @@ get_sources = $(shell find $(1) -name "*.go" | grep -v test | grep -v generated.
 init-git-hooks:  ## Use the tracked version of Git hooks from this repo
 	git config core.hooksPath .githooks
 
+# go fix applies the modernize rewrites `make analyze` would otherwise reject, e.g. ptr.To(x) -> new(x).
+GO_FIX_FLAGS ?= -tags e2e -newexpr
+
 .PHONY: fmt-go
 fmt-go:
+	go fix $(GO_FIX_FLAGS) ./...
 	$(CUSTOM_GOLANGCI_LINT_FMT) ./...
 
+# Formats changed and new (untracked) Go files. go fix runs once per Go module
+# (the repo root and tools/ are separate modules), from that module's directory.
 .PHONY: fmt-go-changed
 fmt-go-changed:
-	git status -s -uno | awk '{print $$2}' | grep '.*.go$$' | xargs -r -I{} bash -lc '[ -f "{}" ] && $(CUSTOM_GOLANGCI_LINT_FMT) "{}" || true'
+	@files=$$(git status -s --untracked-files=all | awk '{print $$NF}' | grep '\.go$$' | while read -r f; do [ -f "$$f" ] && echo "$$f"; done); \
+	if [ -n "$$files" ]; then \
+		pkgs=$$(for f in $$files; do d=$$(dirname "$$f"); m=$$d; \
+			while [ "$$m" != "." ] && [ ! -f "$$m/go.mod" ]; do m=$$(dirname "$$m"); done; \
+			if [ "$$d" = "$$m" ]; then r=.; else r="./$${d#$$m/}"; fi; \
+			echo "$$m $$r"; done | sort -u); \
+		for m in $$(echo "$$pkgs" | cut -d' ' -f1 | sort -u); do \
+			go -C "$$m" fix $(GO_FIX_FLAGS) $$(echo "$$pkgs" | awk -v m="$$m" '$$1==m {print $$2}') || echo "go fix failed in $$m; fix the build and rerun"; \
+		done; \
+		$(CUSTOM_GOLANGCI_LINT_FMT) $$files; \
+	fi
 
 YAMLFMT ?= go tool -modfile tools/go.mod yamlfmt
 YAML_PATHSPEC = '*.[Yy][Mm][Ll]' '*.[Yy][Aa][Mm][Ll]'
