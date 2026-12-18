@@ -947,7 +947,7 @@ type ZoneAwareForce struct {
 // HealthCheck contains the options to configure the health check.
 // See [Envoy documentation](https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/core/v3/health_check.proto) for more details.
 
-// +kubebuilder:validation:XValidation:rule="has(self.http) != has(self.grpc)",message="exactly one of http or grpc must be set"
+// +kubebuilder:validation:XValidation:rule="[has(self.http), has(self.grpc), has(self.tcp)].filter(x, x).size() == 1",message="exactly one of http, grpc, or tcp must be set"
 type HealthCheck struct {
 	// Timeout is time to wait for a health check response. If the timeout is reached the
 	// health check attempt will be considered a failure. Must be at least 1ms.
@@ -999,7 +999,14 @@ type HealthCheck struct {
 	// Grpc contains the options to configure the gRPC health check.
 	// +optional
 	Grpc *HealthCheckGrpc `json:"grpc,omitempty"`
+
+	// Tcp contains the options to configure the TCP health check. An empty
+	// object (`tcp: {}`) configures a connect-only check: the host is healthy
+	// when a TCP connection to it succeeds.
+	// +optional
+	Tcp *HealthCheckTcp `json:"tcp,omitempty"`
 }
+
 type HealthCheckHttp struct {
 	// Host is the value of the host header in the HTTP health check request. If
 	// unset, the name of the cluster this health check is associated
@@ -1028,6 +1035,47 @@ type HealthCheckGrpc struct {
 	// with will be used.
 	// +optional
 	Authority *string `json:"authority,omitempty"`
+}
+
+// HealthCheckTcp contains the options to configure a TCP health check.
+// See [Envoy documentation](https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/core/v3/health_check.proto#config-core-v3-healthcheck-tcphealthcheck) for more details.
+type HealthCheckTcp struct {
+	// Send is the payload written to the backend once the connection is
+	// established. If unset, nothing is sent. Send only takes effect when
+	// Receive is set: without Receive the check passes as soon as the
+	// connection is established.
+	// +optional
+	Send *HealthCheckPayload `json:"send,omitempty"`
+
+	// Receive lists the payloads the backend response must contain for the
+	// host to be considered healthy. Each payload must be found in the
+	// response, in the order listed, but not necessarily contiguously.
+	// If empty, the check is connect-only: the host is healthy as soon as a
+	// connection is established, and Send is not used.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=16
+	Receive []HealthCheckPayload `json:"receive,omitempty"`
+}
+
+// HealthCheckPayload is a payload sent or expected by a TCP health check.
+// Exactly one of Text or Hex must be set.
+// +kubebuilder:validation:XValidation:rule="has(self.text) != has(self.hex)",message="exactly one of text or hex must be set"
+type HealthCheckPayload struct {
+	// Text is a payload given as plain text. It is sent or matched as its
+	// raw UTF-8 bytes, for example `PING` for a line-based protocol.
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=4096
+	Text *string `json:"text,omitempty"`
+
+	// Hex is a payload given as a hex-encoded byte string, for example
+	// `000000FF`. Use it for binary protocols.
+	// +optional
+	// +kubebuilder:validation:MinLength=2
+	// +kubebuilder:validation:MaxLength=8192
+	// +kubebuilder:validation:Pattern=`^([0-9a-fA-F]{2})+$`
+	Hex *string `json:"hex,omitempty"`
 }
 
 // OutlierDetection contains the options to configure passive health checks.
