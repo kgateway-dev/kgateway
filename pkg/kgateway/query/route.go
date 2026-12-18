@@ -10,6 +10,7 @@ import (
 
 	"istio.io/istio/pkg/kube/krt"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -362,7 +363,9 @@ func (r *gatewayQueries) fetchRoutesByRef(
 	return refChildren, nil
 }
 
-func (r *gatewayQueries) GetRoutesForResource(kctx krt.HandlerContext, ctx context.Context, resource client.Object) (*RoutesForGwResult, error) {
+// GetRoutesForResource finds the routes attached to a Gateway or ListenerSet. gvk is the kind
+// the resource was read as (ir.ListenerSet.GVK for a ListenerSet).
+func (r *gatewayQueries) GetRoutesForResource(kctx krt.HandlerContext, ctx context.Context, gvk schema.GroupVersionKind, resource client.Object) (*RoutesForGwResult, error) {
 	nns := types.NamespacedName{
 		Namespace: resource.GetNamespace(),
 		Name:      resource.GetName(),
@@ -371,20 +374,10 @@ func (r *gatewayQueries) GetRoutesForResource(kctx krt.HandlerContext, ctx conte
 	// Process each route
 	ret := NewRoutesForGwResult()
 
-	gvk := resource.GetObjectKind().GroupVersionKind()
-	if gvk.Empty() {
-		switch resource.(type) {
-		case *gwv1.Gateway:
-			gvk = wellknown.GatewayGVK
-		case *gwv1.ListenerSet:
-			gvk = wellknown.ListenerSetGVK
-		}
-	}
-
 	routes := r.collections.Routes.RoutesFor(kctx, nns, gvk.Group, gvk.Kind)
 
 	for _, route := range routes {
-		if err := r.processRoute(kctx, ctx, resource, route, ret); err != nil {
+		if err := r.processRoute(kctx, ctx, gvk, resource, route, ret); err != nil {
 			return nil, err
 		}
 	}
@@ -393,14 +386,14 @@ func (r *gatewayQueries) GetRoutesForResource(kctx krt.HandlerContext, ctx conte
 }
 
 func (r *gatewayQueries) GetRoutesForGateway(kctx krt.HandlerContext, ctx context.Context, gw *ir.Gateway) (*RoutesForGwResult, error) {
-	routes, err := r.GetRoutesForResource(kctx, ctx, gw.Obj)
+	routes, err := r.GetRoutesForResource(kctx, ctx, wellknown.GatewayGVK, gw.Obj)
 	if err != nil {
 		return nil, err
 	}
 
 	for _, gvkLS := range gw.AllowedListenerSets {
 		for _, ls := range gvkLS {
-			lsRoutes, err := r.GetRoutesForResource(kctx, ctx, ls.Obj)
+			lsRoutes, err := r.GetRoutesForResource(kctx, ctx, ls.GVK(), ls.Obj)
 			if err != nil {
 				return nil, err
 			}
@@ -439,11 +432,12 @@ func getListeners(resource client.Object) ([]gwv1.Listener, error) {
 func (r *gatewayQueries) processRoute(
 	kctx krt.HandlerContext,
 	ctx context.Context,
+	gvk schema.GroupVersionKind,
 	resource client.Object,
 	route ir.Route,
 	ret *RoutesForGwResult,
 ) error {
-	refs := getParentRefsForResource(resource, route)
+	refs := getParentRefsForResource(gvk, resource, route)
 	routeKind := route.GetGroupKind().Kind
 
 	for _, ref := range refs {

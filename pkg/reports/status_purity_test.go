@@ -13,6 +13,7 @@ import (
 
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/shared"
+	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/wellknown"
 	pluginreporter "github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/reporter"
 )
 
@@ -138,7 +139,7 @@ func TestBuildListenerSetStatusDoesNotMutateReportMapEntry(t *testing.T) {
 		}}},
 	}
 
-	listenerSetReport := rep.ListenerSet(listenerSet)
+	listenerSetReport := rep.ListenerSet(wellknown.ListenerSetGVK, listenerSet)
 	listenerSetReport.SetCondition(pluginreporter.GatewayCondition{
 		Type:   gwv1.GatewayConditionAccepted,
 		Status: metav1.ConditionTrue,
@@ -154,7 +155,7 @@ func TestBuildListenerSetStatusDoesNotMutateReportMapEntry(t *testing.T) {
 		Status: metav1.ConditionTrue,
 		Reason: gwv1.ListenerReasonProgrammed,
 	})
-	lsr := rm.ListenerSet(listenerSet)
+	lsr := rm.ListenerSet(wellknown.ListenerSetGVK, listenerSet)
 	before := cloneListenerSetReport(lsr)
 
 	status := BuildListenerSetStatus(lsr, *listenerSet)

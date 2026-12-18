@@ -7,7 +7,6 @@ import (
 
 	istioprotocol "istio.io/istio/pkg/config/protocol"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/validate"
@@ -320,8 +319,7 @@ func validateListeners(gw *ir.Gateway, reporter reports.Reporter) []ir.Listener 
 
 	validListenersPerParent := map[string]int{}
 	for _, l := range validListeners {
-		kind := inferKind(l.Parent)
-		parentKey := fmt.Sprintf("%s/%s/%s", kind, l.Parent.GetNamespace(), l.Parent.GetName())
+		parentKey := fmt.Sprintf("%s/%s/%s", l.ParentGVK.Kind, l.Parent.GetNamespace(), l.Parent.GetName())
 		validListenersPerParent[parentKey]++
 	}
 	if validListenersPerParent[fmt.Sprintf("Gateway/%s/%s", gw.Obj.Namespace, gw.Obj.Name)] < len(gw.Obj.Spec.Listeners) {
@@ -335,7 +333,7 @@ func validateListeners(gw *ir.Gateway, reporter reports.Reporter) []ir.Listener 
 		for _, lsIR := range lsSets {
 			key := fmt.Sprintf("%s/%s/%s", lsIR.Kind, lsIR.Namespace, lsIR.Name)
 			if validListenersPerParent[key] < len(lsIR.Listeners) {
-				reporter.ListenerSet(lsIR.Obj).SetCondition(reports.GatewayCondition{
+				reporter.ListenerSet(lsIR.GVK(), lsIR.Obj).SetCondition(reports.GatewayCondition{
 					Type:   gwv1.GatewayConditionAccepted,
 					Status: metav1.ConditionTrue,
 					Reason: gwv1.GatewayReasonListenersNotValid,
@@ -436,7 +434,7 @@ func rejectDeniedListenerSets(consolidatedGateway *ir.Gateway, reporter reports.
 			if ls.Err != nil {
 				acceptedCond.Message = ls.Err.Error()
 			}
-			reporter.ListenerSet(ls.Obj).SetCondition(acceptedCond)
+			reporter.ListenerSet(ls.GVK(), ls.Obj).SetCondition(acceptedCond)
 			programmedCond := reports.GatewayCondition{
 				Type:   gwv1.GatewayConditionType(gwv1.ListenerSetConditionProgrammed),
 				Status: metav1.ConditionFalse,
@@ -445,7 +443,7 @@ func rejectDeniedListenerSets(consolidatedGateway *ir.Gateway, reporter reports.
 			if ls.Err != nil {
 				programmedCond.Message = ls.Err.Error()
 			}
-			reporter.ListenerSet(ls.Obj).SetCondition(programmedCond)
+			reporter.ListenerSet(ls.GVK(), ls.Obj).SetCondition(programmedCond)
 		}
 	}
 }
@@ -512,7 +510,7 @@ func rejectConflictedListener(parentReporter reports.GatewayReporter, listener i
 // generateUniqueListenerName returns a unique name per listener of the form
 // <parent-kind>/<parent-namespace>/<parent-name>.<listener-name>
 func generateUniqueListenerName(listener ir.Listener) string {
-	return fmt.Sprintf("%s/%s/%s.%s", listener.Parent.GetObjectKind().GroupVersionKind().Kind, listener.Parent.GetNamespace(), listener.Parent.GetName(), listener.Name)
+	return fmt.Sprintf("%s/%s/%s.%s", listener.ParentGVK.Kind, listener.Parent.GetNamespace(), listener.Parent.GetName(), listener.Name)
 }
 
 // getOrDefaultHostname returns the hostname if not nil or blank. Else returns `DefaultHostname`. Ie: '*'
@@ -524,17 +522,4 @@ func getOrDefaultHostname(hostname *gwv1.Hostname) gwv1.Hostname {
 		ret = *hostname
 	}
 	return ret
-}
-
-func inferKind(obj client.Object) string {
-	if obj.GetObjectKind().GroupVersionKind().Kind != "" {
-		return obj.GetObjectKind().GroupVersionKind().Kind
-	}
-	if _, ok := obj.(*gwv1.Gateway); ok {
-		return "Gateway"
-	}
-	if _, ok := obj.(*gwv1.ListenerSet); ok {
-		return "ListenerSet"
-	}
-	return ""
 }

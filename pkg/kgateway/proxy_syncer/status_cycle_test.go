@@ -270,7 +270,7 @@ func newStatusCycleFixture(t *testing.T) statusCycleFixture {
 	reporter := reports.NewReporter(&reportMap)
 	reporter.Gateway(gw)
 	reporter.Route(route).ParentRef(&cycleParentRef)
-	reporter.ListenerSet(ls)
+	reporter.ListenerSet(wellknown.ListenerSetGVK, ls)
 	translated := krt.NewStaticCollection(nil,
 		reports.StatusContributionsFromReportMap(
 			reports.StatusSource{Kind: reports.GatewayStatusSource, Name: cycleNamespace + "/gw"}, reportMap),
