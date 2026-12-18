@@ -168,7 +168,14 @@ func BuildServiceEntryBackendObjectIR(
 	// include ourselves as alias to fix issues with one-to-many se-to-backend
 	backend.Aliases = []ir.ObjectSource{objSrc}
 	if aliaser != nil {
-		backend.Aliases = append(backend.Aliases, aliaser(se)...)
+		// The aliaser returns a Hostname alias for every host of the ServiceEntry, but this
+		// backend serves one host: keep only its own, so refs and policies resolve per host.
+		for _, a := range aliaser(se) {
+			if a.Group == wellknown.HostnameGVK.Group && a.Kind == wellknown.HostnameGVK.Kind && a.Name != hostname {
+				continue
+			}
+			backend.Aliases = append(backend.Aliases, a)
+		}
 	}
 
 	// We support specifying the Istio traffic distribution in the annotations of the ServicEntry.
