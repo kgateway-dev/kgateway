@@ -42,6 +42,23 @@ spec:
       healthCheck:
         path: /health
 ---
+# The policy has no settings for 8080. Targeting the Gateway would not change that.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: http-unmatched-port
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+    sectionName: http-a
+  perPort:
+  - port: 9443
+    listener:
+      httpSettings:
+        serverName: other-port
+---
 # The supported way to configure the HTTP listeners of port 8080: its server name and buffer limit
 # are applied.
 apiVersion: gateway.kgateway.dev/v1alpha1

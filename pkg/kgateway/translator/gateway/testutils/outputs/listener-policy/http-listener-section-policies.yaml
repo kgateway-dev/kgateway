@@ -317,6 +317,25 @@ Statuses:
           status: "False"
           type: Attached
         controllerName: kgateway.dev/kgateway
+    ListenerPolicy/default/http-unmatched-port:
+      ancestors:
+      - ancestorRef:
+          group: gateway.networking.k8s.io
+          kind: Gateway
+          name: example-gateway
+          namespace: default
+        conditions:
+        - lastTransitionTime: null
+          message: The policy has no settings for the port of listener http-a.
+          reason: Invalid
+          status: "False"
+          type: Accepted
+        - lastTransitionTime: null
+          message: ""
+          reason: Pending
+          status: "False"
+          type: Attached
+        controllerName: kgateway.dev/kgateway
     ListenerPolicy/default/invalid-no-routes-policy:
       ancestors:
       - ancestorRef:

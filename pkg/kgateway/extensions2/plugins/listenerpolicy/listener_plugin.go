@@ -217,14 +217,18 @@ func (d *ListenerPolicyIR) ResolveForFilterChain(protocol gwv1.ProtocolType, por
 	if d == nil {
 		return result
 	}
-	if protocol == gwv1.HTTPProtocolType {
-		result.SharedHTTP = true
-		return result
-	}
 	// Work on a value copy of just this port. Client validation lives in
 	// default even when a per-port entry replaces the other settings.
 	chain := d.forPort(port)
 	chain.clientCertificateValidation = d.GetClientCertificateValidation()
+	// A policy for another port has nothing to apply, even on a shared HTTP chain.
+	if chain == (listenerPolicy{}) {
+		return result
+	}
+	if protocol == gwv1.HTTPProtocolType {
+		result.SharedHTTP = true
+		return result
+	}
 	for _, setting := range listenerPolicySettings {
 		if !setting.isSet(&chain) || setting.usable(protocol, terminatesTLS) {
 			continue

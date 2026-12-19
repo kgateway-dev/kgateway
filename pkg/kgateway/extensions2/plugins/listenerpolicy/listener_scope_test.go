@@ -66,6 +66,14 @@ func TestResolveForFilterChain(t *testing.T) {
 		})
 	}
 
+	t.Run("HTTP only reports a shared chain for a matching port", func(t *testing.T) {
+		pol := &ListenerPolicyIR{perPortPolicy: map[uint32]listenerPolicy{
+			9443: {http: &HttpListenerPolicyIr{serverName: new("other-port")}},
+		}}
+		assert.Equal(t, FilterChainResolution{}, pol.ResolveForFilterChain(gwv1.HTTPProtocolType, 8080, false))
+		assert.Equal(t, FilterChainResolution{SharedHTTP: true}, pol.ResolveForFilterChain(gwv1.HTTPProtocolType, 9443, false))
+	})
+
 	t.Run("fully applicable settings still isolate the selected port", func(t *testing.T) {
 		validation := &ir.ClientCertificateValidationIR{RequireClientCertificate: true}
 		pol := &ListenerPolicyIR{
