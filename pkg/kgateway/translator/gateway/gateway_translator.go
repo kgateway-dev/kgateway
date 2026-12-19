@@ -88,7 +88,7 @@ func (t *translator) Translate(
 
 	setAttachedRoutes(gateway, routesForGw, reporter)
 
-	listeners := listener.TranslateListeners(
+	listeners, policyReports := listener.TranslateListeners(
 		kctx,
 		ctx,
 		t.queries,
@@ -104,6 +104,7 @@ func (t *translator) Translate(
 		AttachedPolicies:              gateway.AttachedListenerPolicies,
 		AttachedHttpPolicies:          gateway.AttachedHttpPolicies,
 		PerConnectionBufferLimitBytes: gateway.PerConnectionBufferLimitBytes,
+		PolicyReports:                 policyReports,
 	}
 }
 

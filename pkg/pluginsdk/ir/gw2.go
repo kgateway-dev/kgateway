@@ -8,6 +8,7 @@ import (
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/filters"
+	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/reporter"
 )
 
 // This is the IR that is used in the translation to XDS. it is self contained and no IO/krt is
@@ -174,6 +175,19 @@ type GatewayIR struct {
 	// PerConnectionBufferLimitBytes is the listener-level per connection buffer limit.
 	// Applied to all listeners in the gateway.
 	PerConnectionBufferLimitBytes *uint32
+
+	// PolicyReports are policy conditions found while translating the Gateway to this IR, to set
+	// once its xDS translation is done. They replace the conditions the xDS translation sets for
+	// the same policies and ancestors, as they know more about them.
+	PolicyReports []PolicyReport
+}
+
+// PolicyReport is a condition of a policy, for one of its ancestors.
+type PolicyReport struct {
+	Policy      reporter.PolicyKey
+	Generation  int64
+	AncestorRef gwv1.ParentReference
+	Condition   reporter.PolicyCondition
 }
 
 // this assumes that GatewayIR was constructed correctly and SourceObject !nil and Obj contained within it is also !nil

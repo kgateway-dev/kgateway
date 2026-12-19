@@ -242,13 +242,11 @@ type BackendObjectPolicyApplier interface {
 }
 
 // TcpFilterChainPolicyPass is implemented by a ProxyTranslationPass whose policies can apply to
-// TCP filter chains: through ApplyTcpProxy or ApplyPostListener, or to the TLS context of a filter
-// chain that terminates TLS. A policy targeting a TCP or TLS Gateway listener only gets status for
-// it when AppliesToTcpFilterChain reports that the policy has an effect there; policies of kinds
-// that don't implement this interface never do. terminatesTLS says whether the filter chain
-// terminates TLS.
+// TCP filter chains, through ApplyTcpProxy or ApplyPostListener. A policy targeting a TCP or TLS
+// Gateway listener only gets status for it when AppliesToTcpFilterChain reports that the policy
+// has an effect there; policies of kinds that don't implement this interface never do.
 type TcpFilterChainPolicyPass interface {
-	AppliesToTcpFilterChain(policy PolicyIR, listenerPort uint32, terminatesTLS bool) bool
+	AppliesToTcpFilterChain(policy PolicyIR, listenerPort uint32) bool
 }
 
 // PolicyHttpFiltersPass is implemented by a ProxyTranslationPass that derives HTTP filters from its

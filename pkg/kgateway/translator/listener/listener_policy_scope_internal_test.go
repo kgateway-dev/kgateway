@@ -15,6 +15,7 @@ import (
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/shared"
+	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/extensions2/plugins/listenerpolicy"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
 	sdkreporter "github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/reporter"
 	"github.com/kgateway-dev/kgateway/v2/pkg/reports"
@@ -36,24 +37,33 @@ func (s stubPolicyIR) Equals(in any) bool {
 		s.terminatedOnly == other.terminatedOnly
 }
 
-func (s stubPolicyIR) PortScopedSettings(uint32) []string { return s.portScoped }
-
-func (s stubPolicyIR) WithoutPortScoped() ir.PolicyIR {
-	s.portScoped = nil
-	return s
-}
-
-// FilterChainSettings names the stub's filter-chain settings after the protocols they are for.
-func (s stubPolicyIR) FilterChainSettings(uint32) []string {
-	var names []string
-	for _, protocol := range s.filterChain {
-		names = append(names, strings.ToLower(string(protocol))+"Settings")
+// ResolveForFilterChain resolves the stub as ListenerPolicyIR does: it names its filter-chain
+// settings after the protocols they are for.
+func (s stubPolicyIR) ResolveForFilterChain(protocol gwv1.ProtocolType, _ uint32, terminatesTLS bool) listenerpolicy.FilterChainResolution {
+	if protocol == gwv1.HTTPProtocolType {
+		return listenerpolicy.FilterChainResolution{SharedFilterChain: true}
 	}
-	return names
-}
-
-func (s stubPolicyIR) AppliesToFilterChain(protocol gwv1.ProtocolType, terminatesTLS bool, _ uint32) bool {
-	return slices.Contains(s.filterChain, protocol) && (terminatesTLS || !s.terminatedOnly)
+	res := listenerpolicy.FilterChainResolution{
+		NotApplied: slices.Clone(s.portScoped),
+		PortWide:   slices.Clone(s.portScoped),
+	}
+	applied := stubPolicyIR{terminatedOnly: s.terminatedOnly}
+	for _, p := range s.filterChain {
+		if p == protocol && (terminatesTLS || !s.terminatedOnly) {
+			applied.filterChain = append(applied.filterChain, p)
+			continue
+		}
+		res.NotApplied = append(res.NotApplied, strings.ToLower(string(p))+"Settings")
+	}
+	if len(applied.filterChain) == 0 {
+		return res
+	}
+	if len(res.NotApplied) == 0 {
+		res.Policy = s
+	} else {
+		res.Policy = applied
+	}
+	return res
 }
 
 var testAncestor = gwv1.ParentReference{
@@ -85,6 +95,13 @@ func testListener(name string, protocol gwv1.ProtocolType, pols ...ir.PolicyAtt)
 		Listener:          gwv1.Listener{Name: gwv1.SectionName(name), Protocol: protocol, Port: 8443, TLS: tls},
 		PolicyAncestorRef: testAncestor,
 		AttachedPolicies:  ir.AttachedPolicies{Policies: map[schema.GroupKind][]ir.PolicyAtt{listenerPolicyGK: pols}},
+	}
+}
+
+// writePolicyReports sets the conditions as the translator does once the xDS translation is done.
+func writePolicyReports(reporter sdkreporter.Reporter, policyReports []ir.PolicyReport) {
+	for _, pr := range policyReports {
+		reporter.Policy(pr.Policy, pr.Generation).AncestorRef(pr.AncestorRef).SetCondition(pr.Condition)
 	}
 }
 
@@ -152,7 +169,7 @@ func TestResolveSectionListenerPolicies(t *testing.T) {
 		got := resolveSectionListenerPolicies(in, &report)
 		assert.Equal(t, []string{"chain-only"}, policyNames(got))
 		rm := reports.NewReportMap()
-		report.report(reports.NewReporter(&rm), ir.Gateway{})
+		writePolicyReports(reports.NewReporter(&rm), report.policyReports(ir.Gateway{}))
 		assert.Nil(t, acceptedCondition(t, rm, "chain-only"), "a policy that is applied in full is reported where it is applied")
 	})
 
@@ -190,7 +207,7 @@ func TestSectionPolicyReport(t *testing.T) {
 			resolveSectionListenerPolicies(listener, &collected)
 		}
 		rm := reports.NewReportMap()
-		collected.report(reports.NewReporter(&rm), gateway)
+		writePolicyReports(reports.NewReporter(&rm), collected.policyReports(gateway))
 		return rm
 	}
 
@@ -269,6 +286,44 @@ func TestSectionPolicyReport(t *testing.T) {
 		cond = acceptedCondition(t, report(t, ir.Gateway{}, passthrough("tls", stubPolicyIR{})), "mtls-and-port")
 		require.NotNil(t, cond)
 		assert.Equal(t, "The policy has no settings for the port of listener tls.", cond.Message)
+	})
+
+	t.Run("a policy with settings for another protocol next to applied ones is partially valid", func(t *testing.T) {
+		httpsAndTCP := stubPolicyIR{filterChain: []gwv1.ProtocolType{gwv1.HTTPSProtocolType, gwv1.TCPProtocolType}}
+		in := testListener("https", gwv1.HTTPSProtocolType, listenerPolicyAtt("https-and-tcp", httpsAndTCP))
+		var collected sectionPolicyReport
+		got := resolveSectionListenerPolicies(in, &collected)
+		assert.Equal(t, chainOnly, got.AttachedPolicies.Policies[listenerPolicyGK][0].PolicyIr,
+			"the filter chain takes the policy without the settings it does not apply")
+
+		rm := reports.NewReportMap()
+		writePolicyReports(reports.NewReporter(&rm), collected.policyReports(ir.Gateway{}))
+		cond := acceptedCondition(t, rm, "https-and-tcp")
+		require.NotNil(t, cond)
+		assert.Equal(t, string(shared.PolicyReasonPartiallyValid), cond.Reason)
+		assert.Equal(t, "Not applied: tcpSettings on listener https.", cond.Message)
+	})
+
+	t.Run("policy reports come in the same order whatever order the listeners come in", func(t *testing.T) {
+		listeners := []ir.Listener{
+			testListener("https-a", gwv1.HTTPSProtocolType, listenerPolicyAtt("b", portOnly), listenerPolicyAtt("a", portOnly)),
+			testListener("https-b", gwv1.HTTPSProtocolType, listenerPolicyAtt("c", portOnly)),
+		}
+		var names [][]string
+		for range 2 {
+			var collected sectionPolicyReport
+			for _, l := range listeners {
+				resolveSectionListenerPolicies(l, &collected)
+			}
+			var got []string
+			for _, pr := range collected.policyReports(ir.Gateway{}) {
+				got = append(got, pr.Policy.Name)
+			}
+			names = append(names, got)
+			slices.Reverse(listeners)
+		}
+		assert.Equal(t, []string{"a", "b", "c"}, names[0])
+		assert.Equal(t, names[0], names[1])
 	})
 
 	t.Run("a policy applied to another listener is partially valid", func(t *testing.T) {

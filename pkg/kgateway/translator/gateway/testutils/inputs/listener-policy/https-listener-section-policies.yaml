@@ -108,6 +108,27 @@ spec:
       grpcStats:
         statsForAllMethods: true
 ---
+# tcpSettings configure TCP and TLS filter chains, so an HTTPS listener does not apply them: the
+# policy is reported as partially valid, and its serverName is applied to https-c.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: https-c-http-and-tcp
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+    sectionName: https-c
+  default:
+    httpSettings:
+      serverName: https-c-server
+    tcpSettings:
+      accessLog:
+      - fileSink:
+          path: /dev/stdout
+          stringFormat: "%DOWNSTREAM_REMOTE_ADDRESS%\n"
+---
 # proxyProtocol and the buffer limit configure the whole port, so they are not applied and the
 # policy is reported as partially valid. Its serverName is applied to https-b. The settings that
 # are not applied do not take part in the merge of the policies of https-b either:

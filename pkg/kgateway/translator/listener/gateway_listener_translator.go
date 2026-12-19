@@ -45,7 +45,9 @@ type ListenerTranslatorConfig struct {
 	EnableExperimentalGatewayAPIFeatures bool
 }
 
-// TranslateListeners translates the set of ListenerIRs required to produce a full output proxy (either from one Gateway or multiple merged Gateways)
+// TranslateListeners translates the set of ListenerIRs required to produce a full output proxy (either from one Gateway or multiple merged Gateways).
+// It also returns the conditions of the ListenerPolicies that target a listener by sectionName and have settings
+// that are not applied, to set once the xDS translation is done: see ir.GatewayIR.PolicyReports.
 func TranslateListeners(
 	kctx krt.HandlerContext,
 	ctx context.Context,
@@ -54,7 +56,7 @@ func TranslateListeners(
 	routesForGw *query.RoutesForGwResult,
 	reporter reports.Reporter,
 	settings ListenerTranslatorConfig,
-) []ir.ListenerIR {
+) ([]ir.ListenerIR, []ir.PolicyReport) {
 	defer metrics.CollectTranslationMetrics(metrics.TranslatorMetricLabels{
 		Name:       gateway.Name,
 		Namespace:  gateway.Namespace,
@@ -62,10 +64,10 @@ func TranslateListeners(
 	})(nil)
 
 	validatedListeners := validateGateway(gateway, reporter)
-	mergedListeners := mergeGWListeners(queries, validatedListeners, *gateway, routesForGw, reporter, settings)
+	mergedListeners, policyReports := mergeGWListeners(queries, validatedListeners, *gateway, routesForGw, reporter, settings)
 	translatedListeners := mergedListeners.translateListeners(kctx, ctx, queries, reporter)
 
-	return translatedListeners
+	return translatedListeners, policyReports
 }
 
 func mergeGWListeners(
@@ -75,7 +77,7 @@ func mergeGWListeners(
 	routesForGw *query.RoutesForGwResult,
 	reporter reports.Reporter,
 	settings ListenerTranslatorConfig,
-) *MergedListeners {
+) (*MergedListeners, []ir.PolicyReport) {
 	ml := &MergedListeners{
 		parentGw: parentGw,
 		Queries:  queries,
@@ -94,8 +96,7 @@ func mergeGWListeners(
 		}
 		ml.AppendListener(listener, routes, listenerReporter)
 	}
-	sectionPolicies.report(reporter, parentGw)
-	return ml
+	return ml, sectionPolicies.policyReports(parentGw)
 }
 
 type MergedListeners struct {

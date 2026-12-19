@@ -149,6 +149,9 @@ func (s *CombinedTranslator) TranslateGateway(kctx krt.HandlerContext, ctx conte
 
 	// we are recomputing xds snapshots as proxies have changed, signal that we need to sync xds with these new snapshots
 	xdsSnap := s.irtranslator.Translate(ctx, *gwir, r)
+	for _, pr := range gwir.PolicyReports {
+		r.Policy(pr.Policy, pr.Generation).AncestorRef(pr.AncestorRef).SetCondition(pr.Condition)
+	}
 
 	return &xdsSnap, rm
 }

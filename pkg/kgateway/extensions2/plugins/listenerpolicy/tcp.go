@@ -142,14 +142,13 @@ func validateTcpAccessLogFilter(f kgateway.FilterType) error {
 }
 
 // AppliesToTcpFilterChain reports whether a ListenerPolicy targeting a TCP or TLS Gateway listener
-// has an effect on its filter chains: tcpSettings and transportSocketConnectTimeout, and client
-// certificate validation when the filter chain terminates TLS. The port-scoped settings only apply
-// to gateway-wide policies. It is the decision the listener translator makes when it resolves what
-// the policy configures: see ListenerPolicyIR.AppliesToFilterChain.
-func (p *listenerPolicyPluginGwPass) AppliesToTcpFilterChain(policy ir.PolicyIR, listenerPort uint32, terminatesTLS bool) bool {
+// has an effect on its filter chains. The listener translator has already resolved such a policy
+// for the listener's filter chain (see ListenerPolicyIR.ResolveForFilterChain), and left out the
+// ones that have nothing for it, so this only says whether anything of it is left. Client
+// certificate validation counts: the resolution keeps it only on a listener that terminates TLS.
+func (p *listenerPolicyPluginGwPass) AppliesToTcpFilterChain(policy ir.PolicyIR, listenerPort uint32) bool {
 	pol, ok := policy.(*ListenerPolicyIR)
-	// A TCP listener never terminates TLS, so the TLS case covers it too.
-	return ok && pol.AppliesToFilterChain(gwv1.TLSProtocolType, terminatesTLS, listenerPort)
+	return ok && pol.ResolveForFilterChain(gwv1.TLSProtocolType, listenerPort, true).Policy != nil
 }
 
 var _ ir.TcpFilterChainPolicyPass = &listenerPolicyPluginGwPass{}

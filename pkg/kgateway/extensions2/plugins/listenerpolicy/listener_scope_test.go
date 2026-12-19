@@ -14,119 +14,132 @@ import (
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
 )
 
-func TestPortScopedSettings(t *testing.T) {
-	pol := &ListenerPolicyIR{
-		defaultPolicy: listenerPolicy{
-			proxyProtocol: &anypb.Any{},
-			tcpKeepalive:  &envoycorev3.TcpKeepalive{KeepaliveProbes: wrapperspb.UInt32(3)},
-			http:          &HttpListenerPolicyIr{serverName: new("server")},
-		},
-		perPortPolicy: map[uint32]listenerPolicy{
-			8443: {perConnectionBufferLimitBytes: new(uint32(4096))},
-			9443: {tcp: &tcpListenerPolicyIR{}},
-		},
-	}
-
-	assert.Equal(t, []string{"proxyProtocol", "tcpKeepalive"}, pol.PortScopedSettings(8080),
-		"a port without an entry uses the default")
-	assert.Equal(t, []string{"perConnectionBufferLimitBytes"}, pol.PortScopedSettings(8443),
-		"the entry for a port replaces the default")
-	assert.Empty(t, pol.PortScopedSettings(9443), "the entry for 9443 has no port-scoped setting")
-
-	stripped, ok := pol.WithoutPortScoped().(*ListenerPolicyIR)
-	require.True(t, ok)
-	assert.Empty(t, stripped.PortScopedSettings(8080))
-	assert.Empty(t, stripped.PortScopedSettings(8443))
-	assert.NotNil(t, stripped.defaultPolicy.http, "the other settings stay")
-	assert.NotNil(t, stripped.perPortPolicy[9443].tcp)
-	assert.Equal(t, []string{"proxyProtocol", "tcpKeepalive"}, pol.PortScopedSettings(8080), "the policy is not changed")
-
-	var none *ListenerPolicyIR
-	assert.Empty(t, none.PortScopedSettings(8080))
-}
-
-func TestFilterChainSettings(t *testing.T) {
-	pol := &ListenerPolicyIR{
-		defaultPolicy: listenerPolicy{proxyProtocol: &anypb.Any{}, http: &HttpListenerPolicyIr{}},
-		perPortPolicy: map[uint32]listenerPolicy{
-			8443: {tcp: &tcpListenerPolicyIR{}, transportSocketConnectTimeout: durationpb.New(0)},
-			9443: {perConnectionBufferLimitBytes: new(uint32(4096))},
-		},
-	}
-	assert.Equal(t, []string{"httpSettings"}, pol.FilterChainSettings(8080), "port-scoped settings are not named")
-	assert.Equal(t, []string{"tcpSettings", "transportSocketConnectTimeout"}, pol.FilterChainSettings(8443),
-		"the entry for a port replaces the default")
-	assert.Empty(t, pol.FilterChainSettings(9443))
-
-	pol.defaultPolicy.clientCertificateValidation = &ir.ClientCertificateValidationIR{}
-	assert.Equal(t, []string{"clientCertificateValidation"}, pol.FilterChainSettings(9443),
-		"client certificate validation is only set in the default, and counts on every port")
-
-	var none *ListenerPolicyIR
-	assert.Empty(t, none.FilterChainSettings(8080))
-}
-
-func TestAppliesToFilterChain(t *testing.T) {
+func TestResolveForFilterChain(t *testing.T) {
 	const port = uint32(8443)
+	var (
+		http       = &HttpListenerPolicyIr{serverName: new("server")}
+		tcp        = &tcpListenerPolicyIR{}
+		timeout    = durationpb.New(0)
+		clientCert = &ir.ClientCertificateValidationIR{}
+	)
 	tests := []struct {
-		name   string
-		policy listenerPolicy
-		want   map[gwv1.ProtocolType]bool
+		name          string
+		policy        listenerPolicy
+		protocol      gwv1.ProtocolType
+		terminatesTLS bool
+		// want is what the filter chain applies, nil for nothing.
+		want           *listenerPolicy
+		wantNotApplied []string
+		wantPortWide   []string
 	}{
 		{
-			name:   "httpSettings configure an HTTPS filter chain",
-			policy: listenerPolicy{http: &HttpListenerPolicyIr{}},
-			want:   map[gwv1.ProtocolType]bool{gwv1.HTTPSProtocolType: true},
+			name:     "an HTTPS filter chain applies httpSettings and the transport socket connect timeout",
+			policy:   listenerPolicy{http: http, transportSocketConnectTimeout: timeout},
+			protocol: gwv1.HTTPSProtocolType,
+			want:     &listenerPolicy{http: http, transportSocketConnectTimeout: timeout},
 		},
 		{
-			name:   "tcpSettings configure a TLS or TCP filter chain",
-			policy: listenerPolicy{tcp: &tcpListenerPolicyIR{}},
-			want:   map[gwv1.ProtocolType]bool{gwv1.TLSProtocolType: true, gwv1.TCPProtocolType: true},
+			name:     "a TLS or TCP filter chain applies tcpSettings",
+			policy:   listenerPolicy{tcp: tcp},
+			protocol: gwv1.TCPProtocolType,
+			want:     &listenerPolicy{tcp: tcp},
 		},
 		{
-			name:   "the transport socket connect timeout configures every filter chain but the shared HTTP one",
-			policy: listenerPolicy{transportSocketConnectTimeout: durationpb.New(0)},
-			want:   map[gwv1.ProtocolType]bool{gwv1.HTTPSProtocolType: true, gwv1.TLSProtocolType: true, gwv1.TCPProtocolType: true},
+			name: "port-wide settings are not applied, and the rest is",
+			policy: listenerPolicy{
+				proxyProtocol: &anypb.Any{}, tcpKeepalive: &envoycorev3.TcpKeepalive{KeepaliveProbes: wrapperspb.UInt32(3)},
+				perConnectionBufferLimitBytes: new(uint32(1)), http: http,
+			},
+			protocol:       gwv1.HTTPSProtocolType,
+			want:           &listenerPolicy{http: http},
+			wantNotApplied: []string{"proxyProtocol", "tcpKeepalive", "perConnectionBufferLimitBytes"},
+			wantPortWide:   []string{"proxyProtocol", "tcpKeepalive", "perConnectionBufferLimitBytes"},
 		},
 		{
-			name:   "client certificate validation configures the filter chains that terminate TLS",
-			policy: listenerPolicy{clientCertificateValidation: &ir.ClientCertificateValidationIR{}},
-			want:   map[gwv1.ProtocolType]bool{gwv1.HTTPSProtocolType: true, gwv1.TLSProtocolType: true},
+			name:           "settings for the filter chains of other protocols are not applied, and the rest is",
+			policy:         listenerPolicy{http: http, tcp: tcp},
+			protocol:       gwv1.HTTPSProtocolType,
+			want:           &listenerPolicy{http: http},
+			wantNotApplied: []string{"tcpSettings"},
 		},
 		{
-			name:   "port-scoped settings configure no filter chain",
-			policy: listenerPolicy{proxyProtocol: &anypb.Any{}, perConnectionBufferLimitBytes: new(uint32(1))},
-			want:   map[gwv1.ProtocolType]bool{},
+			name:           "nothing is applied when only port-wide settings are set",
+			policy:         listenerPolicy{proxyProtocol: &anypb.Any{}},
+			protocol:       gwv1.TLSProtocolType,
+			terminatesTLS:  true,
+			wantNotApplied: []string{"proxyProtocol"},
+			wantPortWide:   []string{"proxyProtocol"},
+		},
+		{
+			name:          "client certificate validation applies where the listener terminates TLS",
+			policy:        listenerPolicy{clientCertificateValidation: clientCert},
+			protocol:      gwv1.TLSProtocolType,
+			terminatesTLS: true,
+			want:          &listenerPolicy{clientCertificateValidation: clientCert},
+		},
+		{
+			name:           "client certificate validation does not apply to a passthrough listener",
+			policy:         listenerPolicy{proxyProtocol: &anypb.Any{}, clientCertificateValidation: clientCert},
+			protocol:       gwv1.TLSProtocolType,
+			wantNotApplied: []string{"proxyProtocol", "clientCertificateValidation"},
+			wantPortWide:   []string{"proxyProtocol"},
+		},
+		{
+			name:           "client certificate validation does not apply to a TCP listener",
+			policy:         listenerPolicy{clientCertificateValidation: clientCert, tcp: tcp},
+			protocol:       gwv1.TCPProtocolType,
+			want:           &listenerPolicy{tcp: tcp},
+			wantNotApplied: []string{"clientCertificateValidation"},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			pol := &ListenerPolicyIR{defaultPolicy: tt.policy}
-			for _, protocol := range []gwv1.ProtocolType{gwv1.HTTPProtocolType, gwv1.HTTPSProtocolType, gwv1.TLSProtocolType, gwv1.TCPProtocolType} {
-				assert.Equal(t, tt.want[protocol], pol.AppliesToFilterChain(protocol, true, port), "protocol %s", protocol)
+			got := pol.ResolveForFilterChain(tt.protocol, port, tt.terminatesTLS)
+			assert.Equal(t, tt.wantNotApplied, got.NotApplied)
+			assert.Equal(t, tt.wantPortWide, got.PortWide)
+			assert.False(t, got.SharedFilterChain)
+			if tt.want == nil {
+				assert.Nil(t, got.Policy)
+				return
+			}
+			resolved, ok := got.Policy.(*ListenerPolicyIR)
+			require.True(t, ok)
+			assert.Equal(t, *tt.want, resolved.defaultPolicy)
+			if len(tt.wantNotApplied) == 0 {
+				assert.Same(t, pol, resolved, "a policy applied in full is returned as is")
 			}
 		})
 	}
 
-	t.Run("the entry for a port replaces the default", func(t *testing.T) {
-		pol := &ListenerPolicyIR{
-			defaultPolicy: listenerPolicy{http: &HttpListenerPolicyIr{}},
-			perPortPolicy: map[uint32]listenerPolicy{port: {proxyProtocol: &anypb.Any{}}},
-		}
-		assert.False(t, pol.AppliesToFilterChain(gwv1.HTTPSProtocolType, true, port))
-		assert.True(t, pol.AppliesToFilterChain(gwv1.HTTPSProtocolType, true, 9443))
+	t.Run("an HTTP listener applies nothing: its filter chain is shared", func(t *testing.T) {
+		pol := &ListenerPolicyIR{defaultPolicy: listenerPolicy{http: http, proxyProtocol: &anypb.Any{}}}
+		got := pol.ResolveForFilterChain(gwv1.HTTPProtocolType, port, false)
+		assert.Equal(t, FilterChainResolution{SharedFilterChain: true}, got)
 	})
 
-	t.Run("client certificate validation does not apply to a listener that does not terminate TLS", func(t *testing.T) {
-		pol := &ListenerPolicyIR{defaultPolicy: listenerPolicy{clientCertificateValidation: &ir.ClientCertificateValidationIR{}}}
-		assert.True(t, pol.AppliesToFilterChain(gwv1.TLSProtocolType, true, port))
-		assert.False(t, pol.AppliesToFilterChain(gwv1.TLSProtocolType, false, port), "a passthrough listener")
-		assert.False(t, pol.AppliesToFilterChain(gwv1.HTTPSProtocolType, false, port))
+	t.Run("the entry for a port replaces the default, except for client certificate validation", func(t *testing.T) {
+		pol := &ListenerPolicyIR{
+			defaultPolicy: listenerPolicy{http: http, clientCertificateValidation: clientCert},
+			perPortPolicy: map[uint32]listenerPolicy{port: {perConnectionBufferLimitBytes: new(uint32(4096))}},
+		}
+		got := pol.ResolveForFilterChain(gwv1.HTTPSProtocolType, port, true)
+		assert.Equal(t, []string{"perConnectionBufferLimitBytes"}, got.NotApplied)
+		resolved, ok := got.Policy.(*ListenerPolicyIR)
+		require.True(t, ok, "client certificate validation, set in the default, applies on every port")
+		assert.Nil(t, resolved.perPortPolicy[port].perConnectionBufferLimitBytes)
+		assert.Equal(t, http, resolved.defaultPolicy.http, "the default stays, for the merge with other policies")
+		assert.Equal(t, uint32(4096), *pol.perPortPolicy[port].perConnectionBufferLimitBytes, "the policy is not changed")
 
-		pol.defaultPolicy.tcp = &tcpListenerPolicyIR{}
-		assert.True(t, pol.AppliesToFilterChain(gwv1.TLSProtocolType, false, port), "tcpSettings still apply to it")
+		got = pol.ResolveForFilterChain(gwv1.HTTPSProtocolType, 9443, true)
+		assert.Empty(t, got.NotApplied, "a port without an entry uses the default")
+	})
+
+	t.Run("a policy with no setting for the port applies nothing and leaves nothing out", func(t *testing.T) {
+		pol := &ListenerPolicyIR{perPortPolicy: map[uint32]listenerPolicy{8080: {http: http}}}
+		assert.Equal(t, FilterChainResolution{}, pol.ResolveForFilterChain(gwv1.HTTPSProtocolType, port, true))
 	})
 
 	var none *ListenerPolicyIR
-	assert.False(t, none.AppliesToFilterChain(gwv1.HTTPSProtocolType, true, port))
+	assert.Equal(t, FilterChainResolution{}, none.ResolveForFilterChain(gwv1.HTTPSProtocolType, port, true))
 }

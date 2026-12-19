@@ -181,6 +181,7 @@ Listeners:
             ads: {}
             resourceApiVersion: V3
           routeConfigName: https-c
+        serverName: https-c-server
         statPrefix: https_9443_https-c
         streamIdleTimeout: 60s
         useRemoteAddress: true
@@ -370,18 +371,24 @@ Routes:
         - gateway.kgateway.dev/ListenerPolicy/default/https-c-mtls-and-port
         default.httpSettings.mergeStreamIdleTimeout:
         - gateway.kgateway.dev/ListenerPolicy/default/two-ports
+        default.httpSettings.serverName:
+        - gateway.kgateway.dev/ListenerPolicy/default/https-c-http-and-tcp
         default.perConnectionBufferLimitBytes:
         - gateway.kgateway.dev/ListenerPolicy/default/gateway-and-section
         perPortPolicy[8443].clientCertificateValidation:
         - gateway.kgateway.dev/ListenerPolicy/default/https-c-mtls-and-port
         perPortPolicy[8443].httpSettings.mergeStreamIdleTimeout:
         - gateway.kgateway.dev/ListenerPolicy/default/two-ports
+        perPortPolicy[8443].httpSettings.serverName:
+        - gateway.kgateway.dev/ListenerPolicy/default/https-c-http-and-tcp
         perPortPolicy[8443].perConnectionBufferLimitBytes:
         - gateway.kgateway.dev/ListenerPolicy/default/gateway-per-port
         perPortPolicy[9443].clientCertificateValidation:
         - gateway.kgateway.dev/ListenerPolicy/default/https-c-mtls-and-port
         perPortPolicy[9443].httpSettings.mergeStreamIdleTimeout:
         - gateway.kgateway.dev/ListenerPolicy/default/two-ports
+        perPortPolicy[9443].httpSettings.serverName:
+        - gateway.kgateway.dev/ListenerPolicy/default/https-c-http-and-tcp
         perPortPolicy[9443].perConnectionBufferLimitBytes:
         - gateway.kgateway.dev/ListenerPolicy/default/gateway-and-section
   name: https-c
@@ -866,6 +873,25 @@ Statuses:
           message: ""
           reason: Pending
           status: "False"
+          type: Attached
+        controllerName: kgateway.dev/kgateway
+    ListenerPolicy/default/https-c-http-and-tcp:
+      ancestors:
+      - ancestorRef:
+          group: gateway.networking.k8s.io
+          kind: Gateway
+          name: example-gateway
+          namespace: default
+        conditions:
+        - lastTransitionTime: null
+          message: 'Not applied: tcpSettings on listener https-c.'
+          reason: PartiallyValid
+          status: "True"
+          type: Accepted
+        - lastTransitionTime: null
+          message: Merged with other policies in target(s) and attached
+          reason: Merged
+          status: "True"
           type: Attached
         controllerName: kgateway.dev/kgateway
     ListenerPolicy/default/https-c-mtls-and-port:
