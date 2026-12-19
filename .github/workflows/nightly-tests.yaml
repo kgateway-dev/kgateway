@@ -1,7 +1,10 @@
 name: Nightly Tests
 
 env:
-  GITHUB_TOKEN: ${{ secrets.PERSONAL_ACCESS_TOKEN }} # necessary to pass upgrade tests
+  # Authenticates GitHub API requests, such as the Gateway API CRD download.
+  # Unauthenticated requests share a per-IP rate limit with every other job on
+  # the runner's IP address.
+  GITHUB_TOKEN: ${{ github.token }}
   ENVOYINIT_CACHE_REF: ghcr.io/${{ github.repository_owner }}/envoy-wrapper-cache
   CONTROLLER_CACHE_REF: ghcr.io/${{ github.repository_owner }}/kgateway-cache
   SDS_CACHE_REF: ghcr.io/${{ github.repository_owner }}/sds-cache
@@ -35,8 +38,6 @@ concurrency:
 
 # Declared so this workflow does not depend on the repository's default
 # GITHUB_TOKEN permissions. actions: read is for prep-go-runner's cancel step.
-# The upgrade tests use secrets.PERSONAL_ACCESS_TOKEN, which these permissions
-# do not affect.
 permissions:
   contents: read
   actions: read
@@ -277,7 +278,6 @@ jobs:
         uses: ./.github/actions/kubernetes-e2e-tests
         env:
           VERSION: 'v1.0.0-ci1'
-          GITHUB_TOKEN: ${{ github.token }}
           GO_TEST_RETRIES: '2' # There are so many tests and we don't want to rerun, but some failures are persistent
           # A single test failure counts as a failure for each of its parent suites, and these tests run for a long time, so use a higher max failure count
           GOTESTSUM_ARGS: '--format=standard-verbose --rerun-fails-max-failures 25'
