@@ -24,6 +24,7 @@ import (
 )
 
 func TestHelmChartVersionAndAppVersion(t *testing.T) {
+	t.Parallel()
 	goldenFile := filepath.Join("testdata", "helm-version-output.golden")
 	helmChartPath := filepath.Join("..", "..", "install", "helm", "kgateway")
 
@@ -93,6 +94,7 @@ func TestHelmChartVersionAndAppVersion(t *testing.T) {
 // TestImageTagVPrefix verifies that image tags always have a 'v' prefix,
 // regardless of whether AppVersion or explicit image.tag values include one.
 func TestImageTagVPrefix(t *testing.T) {
+	t.Parallel()
 	charts := []struct {
 		name             string
 		path             string
@@ -156,6 +158,7 @@ func TestImageTagVPrefix(t *testing.T) {
 		for _, tc := range testCases {
 			testName := chart.name + "/" + tc.name
 			t.Run(testName, func(t *testing.T) {
+				t.Parallel()
 				absHelmChartPath, err := filepath.Abs(chart.path)
 				require.NoError(t, err, "failed to get absolute path for helm chart")
 
@@ -200,6 +203,7 @@ func TestImageTagVPrefix(t *testing.T) {
 }
 
 func TestHelmChartProbeHandlerOverrides(t *testing.T) {
+	t.Parallel()
 	valuesYAML := `controller:
   readinessProbe:
     exec:
@@ -235,7 +239,9 @@ func TestHelmChartProbeHandlerOverrides(t *testing.T) {
 }
 
 func TestHelmChartRBACToggle(t *testing.T) {
+	t.Parallel()
 	t.Run("rbac disabled omits ClusterRole and ClusterRoleBinding", func(t *testing.T) {
+		t.Parallel()
 		output := string(renderHelmTemplate(t, "kgateway", `rbac:
   create: false
 `, nil))
@@ -249,6 +255,7 @@ func TestHelmChartRBACToggle(t *testing.T) {
 	})
 
 	t.Run("rbac enabled emits ClusterRole and ClusterRoleBinding", func(t *testing.T) {
+		t.Parallel()
 		output := string(renderHelmTemplate(t, "kgateway", `rbac:
   create: true
 `, nil))
@@ -363,7 +370,9 @@ func lookupContainerEnvVar(container corev1.Container, name string) (corev1.EnvV
 }
 
 func TestControllerGOMAXPROCS(t *testing.T) {
+	t.Parallel()
 	t.Run("uses the Go runtime's container-aware default", func(t *testing.T) {
+		t.Parallel()
 		output := renderHelmTemplate(t, "kgateway", "", nil)
 		deployment := findDeployment(t, output)
 		container := deployment.Spec.Template.Spec.Containers[0]
@@ -372,6 +381,7 @@ func TestControllerGOMAXPROCS(t *testing.T) {
 	})
 
 	t.Run("preserves an explicit extraEnv value", func(t *testing.T) {
+		t.Parallel()
 		output := renderHelmTemplate(t, "kgateway", `controller:
   extraEnv:
     GOMAXPROCS: "4"
@@ -385,6 +395,7 @@ func TestControllerGOMAXPROCS(t *testing.T) {
 }
 
 func TestControllerGoMemLimitPercent(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		percent int
 		want    string
@@ -394,6 +405,7 @@ func TestControllerGoMemLimitPercent(t *testing.T) {
 		{percent: 100, want: "1.00"},
 	} {
 		t.Run(fmt.Sprintf("%d percent", test.percent), func(t *testing.T) {
+			t.Parallel()
 			values := fmt.Sprintf(`controller:
   goMemLimitPercent: %d
 `, test.percent)
@@ -409,6 +421,7 @@ func TestControllerGoMemLimitPercent(t *testing.T) {
 	}
 
 	t.Run("preserves resourceFieldRef when container-aware calculation is disabled", func(t *testing.T) {
+		t.Parallel()
 		output := renderHelmTemplate(t, "kgateway", `controller:
   goMemLimitPercent: 0
 `, nil)
@@ -421,6 +434,7 @@ func TestControllerGoMemLimitPercent(t *testing.T) {
 	})
 
 	t.Run("allows extraEnv to override the generated fallback", func(t *testing.T) {
+		t.Parallel()
 		output := renderHelmTemplate(t, "kgateway", `controller:
   extraEnv:
     GOMEMLIMIT: 700MiB
@@ -441,6 +455,7 @@ func TestControllerGoMemLimitPercent(t *testing.T) {
 	})
 
 	t.Run("allows extraEnv to configure container awareness directly", func(t *testing.T) {
+		t.Parallel()
 		output := renderHelmTemplate(t, "kgateway", `controller:
   extraEnv:
     AUTOMEMLIMIT: "0.75"
@@ -454,6 +469,7 @@ func TestControllerGoMemLimitPercent(t *testing.T) {
 	})
 
 	t.Run("allows extraEnv to disable container awareness", func(t *testing.T) {
+		t.Parallel()
 		output := renderHelmTemplate(t, "kgateway", `controller:
   extraEnv:
     AUTOMEMLIMIT: "off"
@@ -467,6 +483,7 @@ func TestControllerGoMemLimitPercent(t *testing.T) {
 	})
 
 	t.Run("allows a null percentage as unset", func(t *testing.T) {
+		t.Parallel()
 		output := renderHelmTemplate(t, "kgateway", `controller:
   goMemLimitPercent: null
 `, nil)
@@ -559,6 +576,7 @@ func TestControllerGoMemLimitPercent(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			_, stderr, err := runHelmTemplate(t, "kgateway", test.valuesYAML, nil)
 			require.Error(t, err)
 			require.Contains(t, stderr, test.message)
@@ -567,6 +585,7 @@ func TestControllerGoMemLimitPercent(t *testing.T) {
 }
 
 func TestControllerGoMemLimitPercentNotes(t *testing.T) {
+	t.Parallel()
 	const (
 		warning  = "WARNING: controller.goMemLimitPercent is 90"
 		moveHint = "controller.resources replaces the deprecated top-level resources"
@@ -637,6 +656,7 @@ controller:
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			notes := renderHelmNotes(t, "kgateway", test.valuesYAML)
 			require.Equal(t, test.wantWarning, strings.Contains(notes, warning), "missing memory limit warning in notes:\n%s", notes)
 			require.Equal(t, test.wantMoveHint, strings.Contains(notes, moveHint), "deprecated resources hint in notes:\n%s", notes)
@@ -667,6 +687,7 @@ func renderHelmNotes(t *testing.T, chartName string, valuesYAML string) string {
 }
 
 func TestControllerXdsScoping(t *testing.T) {
+	t.Parallel()
 	xdsScopingEnv := []string{
 		"KGW_XDS_SCOPING_MODE",
 		"KGW_XDS_SCOPING_REFERENCE_AHEAD",
@@ -789,6 +810,7 @@ func TestControllerXdsScoping(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			output := renderHelmTemplate(t, "kgateway", test.valuesYAML, nil)
 			container := findDeployment(t, output).Spec.Template.Spec.Containers[0]
 			for _, name := range xdsScopingEnv {
@@ -919,6 +941,7 @@ func TestControllerXdsScoping(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			_, stderr, err := runHelmTemplate(t, "kgateway", test.valuesYAML, nil)
 			require.Error(t, err)
 			require.Contains(t, stderr, test.message)
@@ -1303,6 +1326,7 @@ controller:
 // TestHelmChartTemplate tests helm template output for the kgateway chart
 // with different values configurations.
 func TestHelmChartTemplate(t *testing.T) {
+	t.Parallel()
 	charts := []string{"kgateway"}
 
 	valuesCases := helmChartTemplateCases
@@ -1311,6 +1335,7 @@ func TestHelmChartTemplate(t *testing.T) {
 		for _, vc := range valuesCases {
 			testName := chart + "/" + vc.name
 			t.Run(testName, func(t *testing.T) {
+				t.Parallel()
 				helmChartPath := filepath.Join("..", "..", "install", "helm", chart)
 				absHelmChartPath, err := filepath.Abs(helmChartPath)
 				require.NoError(t, err, "failed to get absolute path for helm chart")

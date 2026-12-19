@@ -45,7 +45,6 @@ import (
 	"sigs.k8s.io/yaml"
 
 	apisettings "github.com/kgateway-dev/kgateway/v2/api/settings"
-	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/proxy_syncer"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
 	"github.com/kgateway-dev/kgateway/v2/pkg/utils/envutils"
 	"github.com/kgateway-dev/kgateway/v2/test/envtestassets"
@@ -117,6 +116,7 @@ func init() {
 }
 
 func TestServiceEntry(t *testing.T) {
+	t.Parallel()
 	st, err := envtestutil.BuildSettings()
 	if err != nil {
 		t.Fatalf("can't get settings %v", err)
@@ -128,6 +128,7 @@ func TestServiceEntry(t *testing.T) {
 }
 
 func TestDestinationRule(t *testing.T) {
+	t.Parallel()
 	st, err := envtestutil.BuildSettings()
 	st.EnableIstioIntegration = true
 	if err != nil {
@@ -137,6 +138,7 @@ func TestDestinationRule(t *testing.T) {
 }
 
 func TestTrafficDistribution(t *testing.T) {
+	t.Parallel()
 	st, err := envtestutil.BuildSettings()
 	if err != nil {
 		t.Fatalf("can't get settings %v", err)
@@ -148,6 +150,7 @@ func TestTrafficDistribution(t *testing.T) {
 }
 
 func TestWithIstioAutomtlsSettings(t *testing.T) {
+	t.Parallel()
 	st, err := envtestutil.BuildSettings()
 	st.EnableIstioIntegration = true
 	st.EnableIstioAutoMtls = true
@@ -171,6 +174,7 @@ func TestWithIstioAutomtlsSettings(t *testing.T) {
 //     client in the translator harness drops the route and the gateway reports
 //     attachedRoutes: 0.
 func TestWithStandardSettings(t *testing.T) {
+	t.Parallel()
 	st, err := envtestutil.BuildSettings()
 	if err != nil {
 		t.Fatalf("can't get settings %v", err)
@@ -179,6 +183,7 @@ func TestWithStandardSettings(t *testing.T) {
 }
 
 func TestPolicyUpdate(t *testing.T) {
+	t.Parallel()
 	st, err := envtestutil.BuildSettings()
 	if err != nil {
 		t.Fatalf("can't get settings %v", err)
@@ -277,6 +282,7 @@ spec:
 }
 
 func TestServiceAppProtocolUpdate(t *testing.T) {
+	t.Parallel()
 	st, err := envtestutil.BuildSettings()
 	if err != nil {
 		t.Fatalf("can't get settings %v", err)
@@ -432,7 +438,6 @@ func setupEnvTestAndRun(t *testing.T, globalSettings *apisettings.Settings, run 
 	xdsPort int,
 ),
 ) {
-	proxy_syncer.UseDetailedUnmarshalling = true
 	writer.set(t)
 	t.Cleanup(func() {
 		writer.set(nil)

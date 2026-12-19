@@ -3,6 +3,10 @@ package setup_test
 import (
 	"os"
 	"testing"
+
+	apisettings "github.com/kgateway-dev/kgateway/v2/api/settings"
+	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/proxy_syncer"
+	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/setup"
 )
 
 func TestMain(m *testing.M) {
@@ -19,5 +23,17 @@ func TestMain(m *testing.M) {
 	if os.Getenv("KGW_XDS_FIRST_CONNECT_DELAY") == "" {
 		os.Setenv("KGW_XDS_FIRST_CONNECT_DELAY", "0")
 	}
+	// Set package-level state once, before any test runs: the envtest tests run
+	// in parallel, each with its own controller. UseDetailedUnmarshalling is read
+	// by every controller, and setup.New installs the global klog and
+	// controller-runtime loggers on its first call, which would race with another
+	// test's envtest already logging through them. Later SetupLogging calls only
+	// reset levels.
+	proxy_syncer.UseDetailedUnmarshalling = true
+	st, err := apisettings.BuildSettings()
+	if err != nil {
+		panic(err)
+	}
+	setup.SetupLogging(st.LogLevel)
 	os.Exit(m.Run())
 }
