@@ -1,6 +1,7 @@
 package listenerpolicy
 
 import (
+	"reflect"
 	"testing"
 
 	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
@@ -12,6 +13,16 @@ import (
 
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
 )
+
+func TestListenerPolicySettings(t *testing.T) {
+	// An unlisted setting would survive filtering on every protocol.
+	require.Len(t, listenerPolicySettings, reflect.TypeFor[listenerPolicy]().NumField())
+	names := make(map[string]bool)
+	for _, setting := range listenerPolicySettings {
+		assert.False(t, names[setting.name], "duplicate setting %s", setting.name)
+		names[setting.name] = true
+	}
+}
 
 func TestResolveForFilterChain(t *testing.T) {
 	const port = uint32(8443)
@@ -54,6 +65,30 @@ func TestResolveForFilterChain(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("fully applicable settings still isolate the selected port", func(t *testing.T) {
+		validation := &ir.ClientCertificateValidationIR{RequireClientCertificate: true}
+		pol := &ListenerPolicyIR{
+			defaultPolicy: listenerPolicy{http: &HttpListenerPolicyIr{}, clientCertificateValidation: validation},
+			perPortPolicy: map[uint32]listenerPolicy{
+				port: {http: &HttpListenerPolicyIr{serverName: new("selected")}},
+				9443: {tcp: &tcpListenerPolicyIR{}, proxyProtocol: &anypb.Any{}},
+			},
+		}
+		for _, selected := range []uint32{port, 10443} {
+			result := pol.ResolveForFilterChain(gwv1.HTTPSProtocolType, selected, true)
+			require.Empty(t, result.NotApplied)
+			require.NotNil(t, result.Policy)
+			resolved := result.Policy.(*ListenerPolicyIR)
+			assert.Same(t, validation, resolved.GetClientCertificateValidation())
+			assert.Same(t, pol.forPort(selected).http, resolved.forPort(selected).http)
+			assert.NotContains(t, resolved.perPortPolicy, uint32(9443))
+			if selected != port {
+				assert.Empty(t, resolved.perPortPolicy)
+			}
+		}
+		assert.Len(t, pol.perPortPolicy, 2)
+	})
 
 	t.Run("per-port replaces default except for validation", func(t *testing.T) {
 		validation := &ir.ClientCertificateValidationIR{}

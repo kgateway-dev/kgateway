@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"time"
 
 	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
@@ -145,6 +146,69 @@ type FilterChainResolution struct {
 	SharedHTTP bool
 }
 
+// listenerPolicySetting is one setting of a ListenerPolicy, as far as the scope of a policy that
+// targets one listener by sectionName is concerned.
+type listenerPolicySetting struct {
+	name string
+	// portWide is set for a setting Envoy takes on its listener, which serves a whole port.
+	portWide bool
+	// usable reports whether the filter chain of a listener of protocol applies the setting.
+	// terminatesTLS says whether the listener terminates TLS.
+	usable func(protocol gwv1.ProtocolType, terminatesTLS bool) bool
+	isSet  func(*listenerPolicy) bool
+	clear  func(*listenerPolicy)
+}
+
+func never(gwv1.ProtocolType, bool) bool { return false }
+
+func onProtocols(protocols ...gwv1.ProtocolType) func(gwv1.ProtocolType, bool) bool {
+	return func(protocol gwv1.ProtocolType, _ bool) bool { return slices.Contains(protocols, protocol) }
+}
+
+// listenerPolicySettings lists every setting of a ListenerPolicy. ResolveForFilterChain decides
+// from it alone what a filter chain applies, so a new setting needs a row here.
+var listenerPolicySettings = []listenerPolicySetting{
+	{
+		name: "proxyProtocol", portWide: true, usable: never,
+		isSet: func(p *listenerPolicy) bool { return p.proxyProtocol != nil },
+		clear: func(p *listenerPolicy) { p.proxyProtocol = nil },
+	},
+	{
+		name: "tcpKeepalive", portWide: true, usable: never,
+		isSet: func(p *listenerPolicy) bool { return p.tcpKeepalive != nil },
+		clear: func(p *listenerPolicy) { p.tcpKeepalive = nil },
+	},
+	{
+		name: "perConnectionBufferLimitBytes", portWide: true, usable: never,
+		isSet: func(p *listenerPolicy) bool { return p.perConnectionBufferLimitBytes != nil },
+		clear: func(p *listenerPolicy) { p.perConnectionBufferLimitBytes = nil },
+	},
+	{
+		name: "httpSettings", usable: onProtocols(gwv1.HTTPSProtocolType),
+		isSet: func(p *listenerPolicy) bool { return p.http != nil },
+		clear: func(p *listenerPolicy) { p.http = nil },
+	},
+	{
+		name: "tcpSettings", usable: onProtocols(gwv1.TLSProtocolType, gwv1.TCPProtocolType),
+		isSet: func(p *listenerPolicy) bool { return p.tcp != nil },
+		clear: func(p *listenerPolicy) { p.tcp = nil },
+	},
+	{
+		name: "transportSocketConnectTimeout", usable: onProtocols(gwv1.HTTPSProtocolType, gwv1.TLSProtocolType, gwv1.TCPProtocolType),
+		isSet: func(p *listenerPolicy) bool { return p.transportSocketConnectTimeout != nil },
+		clear: func(p *listenerPolicy) { p.transportSocketConnectTimeout = nil },
+	},
+	{
+		// Client certificate validation configures the TLS context of a listener that terminates TLS.
+		name: "clientCertificateValidation",
+		usable: func(protocol gwv1.ProtocolType, terminatesTLS bool) bool {
+			return terminatesTLS && (protocol == gwv1.HTTPSProtocolType || protocol == gwv1.TLSProtocolType)
+		},
+		isSet: func(p *listenerPolicy) bool { return p.clientCertificateValidation != nil },
+		clear: func(p *listenerPolicy) { p.clientCertificateValidation = nil },
+	},
+}
+
 // ResolveForFilterChain selects one port before merging. Only the resulting
 // settings can contribute to the chain or its merge origins. The source IR
 // is shared between listeners and must remain unchanged.
@@ -157,40 +221,18 @@ func (d *ListenerPolicyIR) ResolveForFilterChain(protocol gwv1.ProtocolType, por
 		result.SharedHTTP = true
 		return result
 	}
-	cfg := d.forPort(port)
-	if cfg.proxyProtocol != nil {
-		result.PortScoped = append(result.PortScoped, "proxyProtocol")
-	}
-	if cfg.tcpKeepalive != nil {
-		result.PortScoped = append(result.PortScoped, "tcpKeepalive")
-	}
-	if cfg.perConnectionBufferLimitBytes != nil {
-		result.PortScoped = append(result.PortScoped, "perConnectionBufferLimitBytes")
-	}
-	result.NotApplied = result.PortScoped
-
-	var chain listenerPolicy
-	if cfg.http != nil {
-		if protocol == gwv1.HTTPSProtocolType {
-			chain.http = cfg.http
-		} else {
-			result.NotApplied = append(result.NotApplied, "httpSettings")
+	// Work on a value copy of just this port. Client validation lives in
+	// default even when a per-port entry replaces the other settings.
+	chain := d.forPort(port)
+	chain.clientCertificateValidation = d.GetClientCertificateValidation()
+	for _, setting := range listenerPolicySettings {
+		if !setting.isSet(&chain) || setting.usable(protocol, terminatesTLS) {
+			continue
 		}
-	}
-	if cfg.tcp != nil {
-		if protocol == gwv1.TCPProtocolType || protocol == gwv1.TLSProtocolType {
-			chain.tcp = cfg.tcp
-		} else {
-			result.NotApplied = append(result.NotApplied, "tcpSettings")
-		}
-	}
-	chain.transportSocketConnectTimeout = cfg.transportSocketConnectTimeout
-	// Client validation is only available in default, including on ports with an entry.
-	if validation := d.GetClientCertificateValidation(); validation != nil {
-		if terminatesTLS && (protocol == gwv1.HTTPSProtocolType || protocol == gwv1.TLSProtocolType) {
-			chain.clientCertificateValidation = validation
-		} else {
-			result.NotApplied = append(result.NotApplied, "clientCertificateValidation")
+		setting.clear(&chain)
+		result.NotApplied = append(result.NotApplied, setting.name)
+		if setting.portWide {
+			result.PortScoped = append(result.PortScoped, setting.name)
 		}
 	}
 	if chain != (listenerPolicy{}) {
