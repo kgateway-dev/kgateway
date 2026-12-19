@@ -535,7 +535,7 @@ func (h *filterChainTranslator) applyTcpProxyPolicies(l ir.TcpIR, out *envoytcp.
 		// of the policies that do apply.
 		pols = nil
 		for _, pol := range l.AttachedPolicies.Policies[gk] {
-			if tcpPass.AppliesToTcpFilterChain(pol.PolicyIr, h.listener.BindPort, l.TLS != nil) {
+			if tcpPass.AppliesToTcpFilterChain(pol.PolicyIr, h.listener.BindPort) {
 				pols = append(pols, pol)
 			}
 		}

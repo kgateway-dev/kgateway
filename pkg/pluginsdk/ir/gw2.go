@@ -8,6 +8,7 @@ import (
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/filters"
+	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/reporter"
 )
 
 // This is the IR that is used in the translation to XDS. it is self contained and no IO/krt is
@@ -169,6 +170,10 @@ type TcpIR struct {
 // this is 1:1 with envoy deployments
 // not in a collection so doesn't need a krt interfaces.
 type GatewayIR struct {
+	// SectionPolicyConditions summarize settings skipped across all listeners
+	// of this Gateway. Apply them after individual filter chains report acceptance.
+	SectionPolicyConditions []SectionPolicyCondition
+
 	Listeners    []ListenerIR
 	SourceObject *Gateway
 
@@ -178,6 +183,17 @@ type GatewayIR struct {
 	// PerConnectionBufferLimitBytes is the listener-level per connection buffer limit.
 	// Applied to all listeners in the gateway.
 	PerConnectionBufferLimitBytes *uint32
+}
+
+// SectionPolicyCondition is one Gateway-wide result for a section policy.
+type SectionPolicyCondition struct {
+	Key       reporter.PolicyKey
+	Ancestor  gwv1.ParentReference
+	Condition reporter.PolicyCondition
+}
+
+func (c SectionPolicyCondition) Report(r reporter.Reporter) {
+	r.Policy(c.Key, c.Condition.ObservedGeneration).AncestorRef(c.Ancestor).SetCondition(c.Condition)
 }
 
 // this assumes that GatewayIR was constructed correctly and SourceObject !nil and Obj contained within it is also !nil

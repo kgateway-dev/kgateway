@@ -15,6 +15,7 @@ import (
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/shared"
+	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/extensions2/plugins/listenerpolicy"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
 	sdkreporter "github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/reporter"
 	"github.com/kgateway-dev/kgateway/v2/pkg/reports"
@@ -36,24 +37,20 @@ func (s stubPolicyIR) Equals(in any) bool {
 		s.terminatedOnly == other.terminatedOnly
 }
 
-func (s stubPolicyIR) PortScopedSettings(uint32) []string { return s.portScoped }
-
-func (s stubPolicyIR) WithoutPortScoped() ir.PolicyIR {
-	s.portScoped = nil
-	return s
-}
-
-// FilterChainSettings names the stub's filter-chain settings after the protocols they are for.
-func (s stubPolicyIR) FilterChainSettings(uint32) []string {
-	var names []string
-	for _, protocol := range s.filterChain {
-		names = append(names, strings.ToLower(string(protocol))+"Settings")
+func (s stubPolicyIR) ResolveForFilterChain(protocol gwv1.ProtocolType, _ uint32, terminatesTLS bool) listenerpolicy.FilterChainResolution {
+	if protocol == gwv1.HTTPProtocolType {
+		return listenerpolicy.FilterChainResolution{SharedHTTP: true}
 	}
-	return names
-}
-
-func (s stubPolicyIR) AppliesToFilterChain(protocol gwv1.ProtocolType, terminatesTLS bool, _ uint32) bool {
-	return slices.Contains(s.filterChain, protocol) && (terminatesTLS || !s.terminatedOnly)
+	result := listenerpolicy.FilterChainResolution{PortScoped: s.portScoped, NotApplied: slices.Clone(s.portScoped)}
+	if slices.Contains(s.filterChain, protocol) && (terminatesTLS || !s.terminatedOnly) {
+		s.portScoped = nil
+		result.Policy = s
+	} else {
+		for _, p := range s.filterChain {
+			result.NotApplied = append(result.NotApplied, strings.ToLower(string(p))+"Settings")
+		}
+	}
+	return result
 }
 
 var testAncestor = gwv1.ParentReference{
@@ -152,8 +149,10 @@ func TestResolveSectionListenerPolicies(t *testing.T) {
 		got := resolveSectionListenerPolicies(in, &report)
 		assert.Equal(t, []string{"chain-only"}, policyNames(got))
 		rm := reports.NewReportMap()
-		report.report(reports.NewReporter(&rm), ir.Gateway{})
-		assert.Nil(t, acceptedCondition(t, rm, "chain-only"), "a policy that is applied in full is reported where it is applied")
+		for _, c := range report.conditions(ir.Gateway{}) {
+			c.Report(reports.NewReporter(&rm))
+		}
+		assert.Nil(t, acceptedCondition(t, rm, "chain-only"), "ordinary acceptance belongs to the chain")
 	})
 
 	t.Run("a listener that does not terminate TLS takes no setting that needs it to", func(t *testing.T) {
@@ -190,7 +189,9 @@ func TestSectionPolicyReport(t *testing.T) {
 			resolveSectionListenerPolicies(listener, &collected)
 		}
 		rm := reports.NewReportMap()
-		collected.report(reports.NewReporter(&rm), gateway)
+		for _, c := range collected.conditions(gateway) {
+			c.Report(reports.NewReporter(&rm))
+		}
 		return rm
 	}
 

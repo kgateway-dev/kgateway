@@ -244,6 +244,11 @@ still applied: its `Accepted` condition has the reason `PartiallyValid` and name
 listeners it is not applied to. When nothing of the policy is applied, the condition is false with
 the reason `Invalid`.
 
+For example, a TLS passthrough listener can apply `transportSocketConnectTimeout` but cannot
+validate client certificates. A section policy that sets both gets `PartiallyValid` and names
+`clientCertificateValidation` in its status. On a terminating listener, multiple section policies
+can contribute trusted CAs. Their validation replaces Gateway-wide validation for that listener.
+
 ## Behaviour differences to check
 
 Config translation is unchanged — the same input produces the same Envoy `HttpConnectionManager`.

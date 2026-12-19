@@ -274,7 +274,7 @@ Listeners:
           tlsParams: {}
           validationContext:
             trustedCa:
-              inlineBytes: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSURLekNDQWhPZ0F3SUJBZ0lVVWU5UkFsSzNhUW02dUF3SzZFdmxISWVSU1RJd0RRWUpLb1pJaHZjTkFRRUwKQlFBd0pURVFNQTRHQTFVRUF3d0hWR1Z6ZENCRFFURVJNQThHQTFVRUNnd0lWR1Z6ZENCUGNtY3dIaGNOTWpVeApNakF6TVRreU1EQXdXaGNOTWpZeE1qQXpNVGt5TURBd1dqQWxNUkF3RGdZRFZRUUREQWRVWlhOMElFTkJNUkV3CkR3WURWUVFLREFoVVpYTjBJRTl5WnpDQ0FTSXdEUVlKS29aSWh2Y05BUUVCQlFBRGdnRVBBRENDQVFvQ2dnRUIKQUxLZExjSGxXMXBxY3RmdTJQVk51dVVTZlgxOFFmbktzUFprNldIbHBScHpQaXVkVDkwc2xlSFl0L21JV3prMgorN0R4M0RyakNuTmo4YlVMa3JZQVJwNmM2ZE81cjRrOEJCdXp4RTB3ZTdSUG9SVmtCeklHa3pLMjJaMnl6L2NzCkxJT3FLZ1NWWGJuZXFZeUpCbFZZYUpZUFozdUpIMVFUY0c5Yk9zbGNrTlZZUER0WnVEMFBHRzhKemllTklUU1kKc21tNXB4NjhwL0VWSXIzT1A1ZWNVTWhDY0VnV0lvKzk5Mmg1dGVJbE9NcFhwWmIyV20xQUJwcjhqYUdKVmd0Twp2bjY3bXpSYzdQQmw1aVQ2Y2RVbkc5OUxVTUloajczY0t5MVcrOWkzZWxGOHc0U0VXLzd1TXZOSzBXd2tGYUZsCmw4SHppOHlmc1YzRUMwV1BSdXFwM2pjQ0F3RUFBYU5UTUZFd0hRWURWUjBPQkJZRUZOWnJveTNTaUZSK2wzSEkKdHcrbnBQUGw1TTVtTUI4R0ExVWRJd1FZTUJhQUZOWnJveTNTaUZSK2wzSEl0dytucFBQbDVNNW1NQThHQTFVZApFd0VCL3dRRk1BTUJBZjh3RFFZSktvWklodmNOQVFFTEJRQURnZ0VCQUlwbmV4MGlXOWp0YllKaGZ4ekU0V21tCmZORzNuMTN3WmFlL2JyT25qNjlWa0s2WkozNU9nanY5ZXliSklhaWNZQ3BrUWhhaUE1WDdCVTZjQWM5MElXZHYKYjd0dXJ5OHFUMXp3YlR4enhlR3B2Y3Q2ODc3T3RjQ2xrMUJOYjlPcWRCZFpuY0RnK1dlUzlaa1FtL2FxRWFwQQpRdUpjaTcwWW5rcmUwdWRRdGVuYXpGOG5qbHZuZ2F3M0dKZFE2b2daMW01VzBQUFZhQU1DL0llODhlb2xIMHg4CkVIaytXSTdPUEZSWXJqN21nbC9uM1pTRS9HVDNFci9pejZLU0JSaVIzTU84b1gwRXBCSW9Bb2xpcXpOM2NtWVgKWVZpWXhhWGVSMHAzZEloZ0hJOXRvTlhjMEF0NTc1WlBtakpjaExkV3pralBkVGh5N1ZZS2FLNnl4aWNZVkxJPQotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg==
+              inlineBytes: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSURLekNDQWhPZ0F3SUJBZ0lVVWU5UkFsSzNhUW02dUF3SzZFdmxISWVSU1RJd0RRWUpLb1pJaHZjTkFRRUwKQlFBd0pURVFNQTRHQTFVRUF3d0hWR1Z6ZENCRFFURVJNQThHQTFVRUNnd0lWR1Z6ZENCUGNtY3dIaGNOTWpVeApNakF6TVRreU1EQXdXaGNOTWpZeE1qQXpNVGt5TURBd1dqQWxNUkF3RGdZRFZRUUREQWRVWlhOMElFTkJNUkV3CkR3WURWUVFLREFoVVpYTjBJRTl5WnpDQ0FTSXdEUVlKS29aSWh2Y05BUUVCQlFBRGdnRVBBRENDQVFvQ2dnRUIKQUxLZExjSGxXMXBxY3RmdTJQVk51dVVTZlgxOFFmbktzUFprNldIbHBScHpQaXVkVDkwc2xlSFl0L21JV3prMgorN0R4M0RyakNuTmo4YlVMa3JZQVJwNmM2ZE81cjRrOEJCdXp4RTB3ZTdSUG9SVmtCeklHa3pLMjJaMnl6L2NzCkxJT3FLZ1NWWGJuZXFZeUpCbFZZYUpZUFozdUpIMVFUY0c5Yk9zbGNrTlZZUER0WnVEMFBHRzhKemllTklUU1kKc21tNXB4NjhwL0VWSXIzT1A1ZWNVTWhDY0VnV0lvKzk5Mmg1dGVJbE9NcFhwWmIyV20xQUJwcjhqYUdKVmd0Twp2bjY3bXpSYzdQQmw1aVQ2Y2RVbkc5OUxVTUloajczY0t5MVcrOWkzZWxGOHc0U0VXLzd1TXZOSzBXd2tGYUZsCmw4SHppOHlmc1YzRUMwV1BSdXFwM2pjQ0F3RUFBYU5UTUZFd0hRWURWUjBPQkJZRUZOWnJveTNTaUZSK2wzSEkKdHcrbnBQUGw1TTVtTUI4R0ExVWRJd1FZTUJhQUZOWnJveTNTaUZSK2wzSEl0dytucFBQbDVNNW1NQThHQTFVZApFd0VCL3dRRk1BTUJBZjh3RFFZSktvWklodmNOQVFFTEJRQURnZ0VCQUlwbmV4MGlXOWp0YllKaGZ4ekU0V21tCmZORzNuMTN3WmFlL2JyT25qNjlWa0s2WkozNU9nanY5ZXliSklhaWNZQ3BrUWhhaUE1WDdCVTZjQWM5MElXZHYKYjd0dXJ5OHFUMXp3YlR4enhlR3B2Y3Q2ODc3T3RjQ2xrMUJOYjlPcWRCZFpuY0RnK1dlUzlaa1FtL2FxRWFwQQpRdUpjaTcwWW5rcmUwdWRRdGVuYXpGOG5qbHZuZ2F3M0dKZFE2b2daMW01VzBQUFZhQU1DL0llODhlb2xIMHg4CkVIaytXSTdPUEZSWXJqN21nbC9uM1pTRS9HVDNFci9pejZLU0JSaVIzTU84b1gwRXBCSW9Bb2xpcXpOM2NtWVgKWVZpWXhhWGVSMHAzZEloZ0hJOXRvTlhjMEF0NTc1WlBtakpjaExkV3pralBkVGh5N1ZZS2FLNnl4aWNZVkxJPQotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCgotLS0tLUJFR0lOIENFUlRJRklDQVRFLS0tLS0KTUlJREt6Q0NBaE9nQXdJQkFnSVVVZTlSQWxLM2FRbTZ1QXdLNkV2bEhJZVJTVEl3RFFZSktvWklodmNOQVFFTApCUUF3SlRFUU1BNEdBMVVFQXd3SFZHVnpkQ0JEUVRFUk1BOEdBMVVFQ2d3SVZHVnpkQ0JQY21jd0hoY05NalV4Ck1qQXpNVGt5TURBd1doY05Nall4TWpBek1Ua3lNREF3V2pBbE1SQXdEZ1lEVlFRRERBZFVaWE4wSUVOQk1SRXcKRHdZRFZRUUtEQWhVWlhOMElFOXlaekNDQVNJd0RRWUpLb1pJaHZjTkFRRUJCUUFEZ2dFUEFEQ0NBUW9DZ2dFQgpBTEtkTGNIbFcxcHFjdGZ1MlBWTnV1VVNmWDE4UWZuS3NQWms2V0hscFJwelBpdWRUOTBzbGVIWXQvbUlXemsyCis3RHgzRHJqQ25OajhiVUxrcllBUnA2YzZkTzVyNGs4QkJ1enhFMHdlN1JQb1JWa0J6SUdreksyMloyeXovY3MKTElPcUtnU1ZYYm5lcVl5SkJsVllhSllQWjN1SkgxUVRjRzliT3NsY2tOVllQRHRadUQwUEdHOEp6aWVOSVRTWQpzbW01cHg2OHAvRVZJcjNPUDVlY1VNaENjRWdXSW8rOTkyaDV0ZUlsT01wWHBaYjJXbTFBQnByOGphR0pWZ3RPCnZuNjdtelJjN1BCbDVpVDZjZFVuRzk5TFVNSWhqNzNjS3kxVys5aTNlbEY4dzRTRVcvN3VNdk5LMFd3a0ZhRmwKbDhIemk4eWZzVjNFQzBXUFJ1cXAzamNDQXdFQUFhTlRNRkV3SFFZRFZSME9CQllFRk5acm95M1NpRlIrbDNISQp0dytucFBQbDVNNW1NQjhHQTFVZEl3UVlNQmFBRk5acm95M1NpRlIrbDNISXR3K25wUFBsNU01bU1BOEdBMVVkCkV3RUIvd1FGTUFNQkFmOHdEUVlKS29aSWh2Y05BUUVMQlFBRGdnRUJBSXBuZXgwaVc5anRiWUpoZnh6RTRXbW0KZk5HM24xM3daYWUvYnJPbmo2OVZrSzZaSjM1T2dqdjlleWJKSWFpY1lDcGtRaGFpQTVYN0JVNmNBYzkwSVdkdgpiN3R1cnk4cVQxendiVHh6eGVHcHZjdDY4NzdPdGNDbGsxQk5iOU9xZEJkWm5jRGcrV2VTOVprUW0vYXFFYXBBClF1SmNpNzBZbmtyZTB1ZFF0ZW5hekY4bmpsdm5nYXczR0pkUTZvZ1oxbTVXMFBQVmFBTUMvSWU4OGVvbEgweDgKRUhrK1dJN09QRlJZcmo3bWdsL24zWlNFL0dUM0VyL2l6NktTQlJpUjNNTzhvWDBFcEJJb0FvbGlxek4zY21ZWApZVmlZeGFYZVIwcDNkSWhnSEk5dG9OWGMwQXQ1NzVaUG1qSmNoTGRXemtqUGRUaHk3VllLYUs2eXhpY1lWTEE9Ci0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0K
         requireClientCertificate: true
   listenerFilters:
   - name: envoy.filters.listener.tls_inspector
@@ -314,16 +314,6 @@ Routes:
         - gateway.kgateway.dev/ListenerPolicy/default/http-and-https
         perPortPolicy[8443].perConnectionBufferLimitBytes:
         - gateway.kgateway.dev/ListenerPolicy/default/gateway-per-port
-        perPortPolicy[9443].httpSettings.grpcStats:
-        - gateway.kgateway.dev/ListenerPolicy/default/https-a-filters
-        perPortPolicy[9443].httpSettings.healthCheckPolicy:
-        - gateway.kgateway.dev/ListenerPolicy/default/https-a-filters
-        perPortPolicy[9443].httpSettings.mergeStreamIdleTimeout:
-        - gateway.kgateway.dev/ListenerPolicy/default/two-ports
-        perPortPolicy[9443].httpSettings.xffNumTrustedHops:
-        - gateway.kgateway.dev/ListenerPolicy/default/http-and-https
-        perPortPolicy[9443].perConnectionBufferLimitBytes:
-        - gateway.kgateway.dev/ListenerPolicy/default/gateway-and-section
   name: https-a
   virtualHosts:
   - domains:
@@ -368,14 +358,10 @@ Routes:
       merge.ListenerPolicy.gateway.kgateway.dev:
         default.clientCertificateValidation:
         - gateway.kgateway.dev/ListenerPolicy/default/https-c-mtls-and-port
-        default.httpSettings.mergeStreamIdleTimeout:
-        - gateway.kgateway.dev/ListenerPolicy/default/two-ports
         default.perConnectionBufferLimitBytes:
         - gateway.kgateway.dev/ListenerPolicy/default/gateway-and-section
         perPortPolicy[8443].clientCertificateValidation:
         - gateway.kgateway.dev/ListenerPolicy/default/https-c-mtls-and-port
-        perPortPolicy[8443].httpSettings.mergeStreamIdleTimeout:
-        - gateway.kgateway.dev/ListenerPolicy/default/two-ports
         perPortPolicy[8443].perConnectionBufferLimitBytes:
         - gateway.kgateway.dev/ListenerPolicy/default/gateway-per-port
         perPortPolicy[9443].clientCertificateValidation:
@@ -881,6 +867,25 @@ Statuses:
             configures a whole port: set it in a policy that targets the Gateway,
             under default or perPort.'
           reason: PartiallyValid
+          status: "True"
+          type: Accepted
+        - lastTransitionTime: null
+          message: Merged with other policies in target(s) and attached
+          reason: Merged
+          status: "True"
+          type: Attached
+        controllerName: kgateway.dev/kgateway
+    ListenerPolicy/default/second-mtls:
+      ancestors:
+      - ancestorRef:
+          group: gateway.networking.k8s.io
+          kind: Gateway
+          name: example-gateway
+          namespace: default
+        conditions:
+        - lastTransitionTime: null
+          message: Policy accepted
+          reason: Valid
           status: "True"
           type: Accepted
         - lastTransitionTime: null

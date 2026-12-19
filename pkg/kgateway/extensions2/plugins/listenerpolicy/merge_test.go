@@ -120,3 +120,13 @@ func TestMergePerPortHigherPriorityDefaultWins(t *testing.T) {
 	assert.Equal(t, durationpb.New(10*time.Second), cfg.transportSocketConnectTimeout)
 	assert.Equal(t, new(uint32(4096)), cfg.perConnectionBufferLimitBytes)
 }
+
+func TestClientValidationOrigins(t *testing.T) {
+	validation := &ListenerPolicyIR{defaultPolicy: listenerPolicy{clientCertificateValidation: &ir.ClientCertificateValidationIR{}}}
+	first, second := listenerPolicyAtt("a", 1, validation), listenerPolicyAtt("b", 1, validation)
+	gateway := listenerPolicyAtt("gateway", 0, validation)
+	for _, attachments := range [][]ir.PolicyAtt{{first, second, gateway}, {gateway, second, first}} {
+		merged := mergeListenerPolicyAtts(attachments...)
+		assert.ElementsMatch(t, []string{first.PolicyRef.ID(), second.PolicyRef.ID()}, merged.MergeOrigins.Get("default.clientCertificateValidation"))
+	}
+}

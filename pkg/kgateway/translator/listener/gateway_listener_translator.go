@@ -48,7 +48,8 @@ type ListenerTranslatorConfig struct {
 	EnableExperimentalGatewayAPIFeatures bool
 }
 
-// TranslateListeners translates the set of ListenerIRs required to produce a full output proxy (either from one Gateway or multiple merged Gateways)
+// TranslateListeners builds the listeners and the section policy diagnostics
+// that must be published after all filter chains have reported their status.
 func TranslateListeners(
 	kctx krt.HandlerContext,
 	ctx context.Context,
@@ -57,7 +58,7 @@ func TranslateListeners(
 	routesForGw *query.RoutesForGwResult,
 	reporter reports.Reporter,
 	settings ListenerTranslatorConfig,
-) []ir.ListenerIR {
+) ([]ir.ListenerIR, []ir.SectionPolicyCondition) {
 	defer metrics.CollectTranslationMetrics(metrics.TranslatorMetricLabels{
 		Name:       gateway.Name,
 		Namespace:  gateway.Namespace,
@@ -65,10 +66,10 @@ func TranslateListeners(
 	})(nil)
 
 	validatedListeners := validateGateway(gateway, reporter)
-	mergedListeners := mergeGWListeners(queries, validatedListeners, *gateway, routesForGw, reporter, settings)
+	mergedListeners, conditions := mergeGWListeners(queries, validatedListeners, *gateway, routesForGw, reporter, settings)
 	translatedListeners := mergedListeners.translateListeners(kctx, ctx, queries, reporter)
 
-	return translatedListeners
+	return translatedListeners, conditions
 }
 
 func mergeGWListeners(
@@ -78,7 +79,7 @@ func mergeGWListeners(
 	routesForGw *query.RoutesForGwResult,
 	reporter reports.Reporter,
 	settings ListenerTranslatorConfig,
-) *MergedListeners {
+) (*MergedListeners, []ir.SectionPolicyCondition) {
 	ml := &MergedListeners{
 		parentGw: parentGw,
 		Queries:  queries,
@@ -97,8 +98,7 @@ func mergeGWListeners(
 		}
 		ml.AppendListener(listener, routes, listenerReporter)
 	}
-	sectionPolicies.report(reporter, parentGw)
-	return ml
+	return ml, sectionPolicies.conditions(parentGw)
 }
 
 type MergedListeners struct {

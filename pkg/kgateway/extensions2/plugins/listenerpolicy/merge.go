@@ -194,6 +194,13 @@ func mergeClientCertificateValidation(
 	opts policy.MergeOptions,
 	mergeOrigins ir.MergeOrigins,
 ) {
+	// listenerPolicyCertSource collects the CA refs of every policy at the
+	// winning scope. The actual refs stay on the original attachments so each
+	// lookup uses its holder's namespace and ReferenceGrants.
+	if opts.SameHierarchy && p1.clientCertificateValidation != nil && p2.clientCertificateValidation != nil {
+		mergeOrigins.Append(origin+"clientCertificateValidation", p2Ref, p2MergeOrigins)
+		return
+	}
 	if !policy.IsMergeable(p1.clientCertificateValidation, p2.clientCertificateValidation, opts) {
 		return
 	}

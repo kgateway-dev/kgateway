@@ -135,90 +135,77 @@ func (d *ListenerPolicyIR) GetClientCertificateValidation() *ir.ClientCertificat
 	return d.defaultPolicy.clientCertificateValidation
 }
 
-// PortScopedSettings returns the names of the settings the policy has, for a listener on port, that
-// Envoy applies to a whole port: proxyProtocol, tcpKeepalive and perConnectionBufferLimitBytes. A
-// policy that targets one listener of a port by sectionName cannot set them.
-func (d *ListenerPolicyIR) PortScopedSettings(port uint32) []string {
+// FilterChainResolution describes one sectionName attachment. Policy is nil if
+// nothing can be applied. PortScoped is the subset of NotApplied that can be
+// configured by targeting the Gateway instead.
+type FilterChainResolution struct {
+	Policy     ir.PolicyIR
+	NotApplied []string
+	PortScoped []string
+	SharedHTTP bool
+}
+
+// ResolveForFilterChain selects one port before merging. Only the resulting
+// settings can contribute to the chain or its merge origins. The source IR
+// is shared between listeners and must remain unchanged.
+func (d *ListenerPolicyIR) ResolveForFilterChain(protocol gwv1.ProtocolType, port uint32, terminatesTLS bool) FilterChainResolution {
+	var result FilterChainResolution
 	if d == nil {
-		return nil
+		return result
+	}
+	if protocol == gwv1.HTTPProtocolType {
+		result.SharedHTTP = true
+		return result
 	}
 	cfg := d.forPort(port)
-	var names []string
 	if cfg.proxyProtocol != nil {
-		names = append(names, "proxyProtocol")
+		result.PortScoped = append(result.PortScoped, "proxyProtocol")
 	}
 	if cfg.tcpKeepalive != nil {
-		names = append(names, "tcpKeepalive")
+		result.PortScoped = append(result.PortScoped, "tcpKeepalive")
 	}
 	if cfg.perConnectionBufferLimitBytes != nil {
-		names = append(names, "perConnectionBufferLimitBytes")
+		result.PortScoped = append(result.PortScoped, "perConnectionBufferLimitBytes")
 	}
-	return names
-}
+	result.NotApplied = result.PortScoped
 
-// WithoutPortScoped returns the policy without the settings PortScopedSettings names. This is the
-// part of the policy that a filter chain takes when the policy targets its listener by sectionName.
-func (d *ListenerPolicyIR) WithoutPortScoped() ir.PolicyIR {
-	if d == nil {
-		return d
-	}
-	out := &ListenerPolicyIR{
-		ct:            d.ct,
-		defaultPolicy: d.defaultPolicy.withoutPortScoped(),
-	}
-	if d.perPortPolicy != nil {
-		out.perPortPolicy = make(map[uint32]listenerPolicy, len(d.perPortPolicy))
-		for port, pol := range d.perPortPolicy {
-			out.perPortPolicy[port] = pol.withoutPortScoped()
+	var chain listenerPolicy
+	if cfg.http != nil {
+		if protocol == gwv1.HTTPSProtocolType {
+			chain.http = cfg.http
+		} else {
+			result.NotApplied = append(result.NotApplied, "httpSettings")
 		}
 	}
-	return out
-}
-
-// AppliesToFilterChain reports whether the policy has, for a listener of the given protocol on
-// port, any setting that configures the listener's filter chain. terminatesTLS says whether the
-// listener terminates TLS: client certificate validation only applies when it does, and not to a
-// passthrough listener. HTTP listeners have no such setting: the HTTP listeners on a port share one
-// filter chain, which a policy that targets one of them cannot configure.
-func (d *ListenerPolicyIR) AppliesToFilterChain(protocol gwv1.ProtocolType, terminatesTLS bool, port uint32) bool {
-	if d == nil {
-		return false
-	}
-	cfg := d.forPort(port)
-	clientCertificateValidation := terminatesTLS && d.defaultPolicy.clientCertificateValidation != nil
-	switch protocol {
-	case gwv1.HTTPSProtocolType:
-		return cfg.http != nil || cfg.transportSocketConnectTimeout != nil || clientCertificateValidation
-	case gwv1.TLSProtocolType:
-		return cfg.tcp != nil || cfg.transportSocketConnectTimeout != nil || clientCertificateValidation
-	case gwv1.TCPProtocolType:
-		return cfg.tcp != nil || cfg.transportSocketConnectTimeout != nil
-	default:
-		return false
-	}
-}
-
-// FilterChainSettings returns the names of the settings the policy has, for a listener on port,
-// other than those PortScopedSettings names, whatever filter chain they are for.
-func (d *ListenerPolicyIR) FilterChainSettings(port uint32) []string {
-	if d == nil {
-		return nil
-	}
-	cfg := d.forPort(port)
-	var names []string
-	if cfg.http != nil {
-		names = append(names, "httpSettings")
-	}
 	if cfg.tcp != nil {
-		names = append(names, "tcpSettings")
+		if protocol == gwv1.TCPProtocolType || protocol == gwv1.TLSProtocolType {
+			chain.tcp = cfg.tcp
+		} else {
+			result.NotApplied = append(result.NotApplied, "tcpSettings")
+		}
 	}
-	if cfg.transportSocketConnectTimeout != nil {
-		names = append(names, "transportSocketConnectTimeout")
+	chain.transportSocketConnectTimeout = cfg.transportSocketConnectTimeout
+	// Client validation is only available in default, including on ports with an entry.
+	if validation := d.GetClientCertificateValidation(); validation != nil {
+		if terminatesTLS && (protocol == gwv1.HTTPSProtocolType || protocol == gwv1.TLSProtocolType) {
+			chain.clientCertificateValidation = validation
+		} else {
+			result.NotApplied = append(result.NotApplied, "clientCertificateValidation")
+		}
 	}
-	if d.defaultPolicy.clientCertificateValidation != nil {
-		names = append(names, "clientCertificateValidation")
+	if chain != (listenerPolicy{}) {
+		// Preserve the source of per-port fields in merge metadata without
+		// carrying unrelated entries into this listener's merge.
+		resolved := &ListenerPolicyIR{ct: d.ct}
+		if _, ok := d.perPortPolicy[port]; ok {
+			resolved.defaultPolicy.clientCertificateValidation = chain.clientCertificateValidation
+			resolved.perPortPolicy = map[uint32]listenerPolicy{port: chain}
+		} else {
+			resolved.defaultPolicy = chain
+		}
+		result.Policy = resolved
 	}
-	return names
+	return result
 }
 
 // forPort returns the configuration that applies to a listener on port: the policy's entry for
@@ -228,13 +215,6 @@ func (d *ListenerPolicyIR) forPort(port uint32) listenerPolicy {
 		return pol
 	}
 	return d.defaultPolicy
-}
-
-func (d listenerPolicy) withoutPortScoped() listenerPolicy {
-	d.proxyProtocol = nil
-	d.tcpKeepalive = nil
-	d.perConnectionBufferLimitBytes = nil
-	return d
 }
 
 // clone returns a copy of d that can be merged into without changing d. Merging assigns

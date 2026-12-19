@@ -2,8 +2,8 @@
 # ListenerPolicy targets the whole Gateway. Frontend validation applies to listeners serving HTTPS, so its
 # errors only fail the listener that terminates TLS:
 # - https (HTTPS): no policy replaces the frontend validation, and its unsupported CA kind fails the listener.
-# - tls-passthrough (TLS, Passthrough): a policy that targets it sets only clientCertificateValidation, which
-#   a passthrough listener cannot use. The listener stays programmed, and the policy is reported as invalid.
+# - tls-passthrough (TLS, Passthrough): only the timeout applies. The validation-only policy is invalid,
+#   the mixed policy is partially valid, and the listener stays programmed.
 # - tcp (TCP): no TLS, and no policy. The listener stays programmed.
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
@@ -52,6 +52,27 @@ spec:
     name: example-gateway
     sectionName: tls-passthrough
   default:
+    clientCertificateValidation:
+      mode: Require
+      caCertificateRefs:
+      - name: working-ca
+        kind: Secret
+        group: ""
+---
+# A second policy has both an applicable timeout and inapplicable validation.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: passthrough-timeout-and-mtls
+  namespace: default
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: example-gateway
+    sectionName: tls-passthrough
+  default:
+    transportSocketConnectTimeout: 12s
     clientCertificateValidation:
       mode: Require
       caCertificateRefs:

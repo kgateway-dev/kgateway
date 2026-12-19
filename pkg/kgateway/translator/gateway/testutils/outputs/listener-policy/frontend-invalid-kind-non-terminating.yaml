@@ -40,6 +40,7 @@ Listeners:
         cluster: kube_default_example-svc_80
         statPrefix: tls_9443_default_passthrough-route
     name: listener~9443-default.passthrough-route-rule-0
+    transportSocketConnectTimeout: 12s
   listenerFilters:
   - name: envoy.filters.listener.tls_inspector
     typedConfig:
@@ -189,6 +190,25 @@ Statuses:
           message: ""
           reason: Pending
           status: "False"
+          type: Attached
+        controllerName: kgateway.dev/kgateway
+    ListenerPolicy/default/passthrough-timeout-and-mtls:
+      ancestors:
+      - ancestorRef:
+          group: gateway.networking.k8s.io
+          kind: Gateway
+          name: example-gateway
+          namespace: default
+        conditions:
+        - lastTransitionTime: null
+          message: 'Not applied: clientCertificateValidation on listener tls-passthrough.'
+          reason: PartiallyValid
+          status: "True"
+          type: Accepted
+        - lastTransitionTime: null
+          message: Attached to all targets
+          reason: Attached
+          status: "True"
           type: Attached
         controllerName: kgateway.dev/kgateway
   tcpRoutes:
