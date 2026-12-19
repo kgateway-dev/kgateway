@@ -1255,6 +1255,13 @@ func translateTLSConfig(
 	queries query.GatewayQueries,
 	gateway *ir.Gateway,
 ) (*ir.TLSConfig, error) {
+	// A listener that does not terminate TLS, such as a TLS passthrough or TCP listener, has no TLS
+	// context and no client certificate validation. The Gateway's spec.tls.frontend validation applies
+	// to listeners serving HTTPS, so its errors do not fail this one either.
+	if tls == nil || tls.Mode == nil || *tls.Mode != gwv1.TLSModeTerminate {
+		return nil, nil
+	}
+
 	// Client certificate validation sources, in precedence order. ListenerPolicy clientCertificateValidation
 	// replaces the Gateway's spec.tls.frontend validation. Like the other ListenerPolicy fields, the most
 	// specific value wins: a policy targeting the listener (via sectionName) replaces a policy targeting the
@@ -1265,18 +1272,9 @@ func translateTLSConfig(
 		policySource = listenerPolicyCertSource(gateway.AttachedListenerPolicies)
 	}
 	frontendSource := frontendCertSource(listener.Port, gateway.FrontendTLSConfig, gateway.Namespace)
-	// A frontend without a valid CA ref fails the listener even when the listener does not terminate TLS,
-	// unless a ListenerPolicy replaces it.
+	// A frontend without a valid CA ref fails the listener, unless a ListenerPolicy replaces it.
 	if policySource == nil && frontendSource != nil && len(frontendSource.refs) == 0 {
 		return nil, frontendSource.refErr
-	}
-
-	if tls == nil {
-		return nil, nil
-	}
-	if tls.Mode == nil ||
-		*tls.Mode != gwv1.TLSModeTerminate {
-		return nil, nil
 	}
 
 	var alpnProtocols []string
