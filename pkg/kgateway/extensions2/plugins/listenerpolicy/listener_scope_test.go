@@ -74,6 +74,32 @@ func TestResolveForFilterChain(t *testing.T) {
 		assert.Equal(t, FilterChainResolution{SharedHTTP: true}, pol.ResolveForFilterChain(gwv1.HTTPProtocolType, 9443, false))
 	})
 
+	t.Run("reuse requires an already isolated policy", func(t *testing.T) {
+		http := listenerPolicy{http: &HttpListenerPolicyIr{}}
+		defaults := &ListenerPolicyIR{defaultPolicy: http}
+		assert.Same(t, defaults, defaults.ResolveForFilterChain(gwv1.HTTPSProtocolType, port, true).Policy)
+		single := &ListenerPolicyIR{perPortPolicy: map[uint32]listenerPolicy{port: http}}
+		assert.Same(t, single, single.ResolveForFilterChain(gwv1.HTTPSProtocolType, port, true).Policy)
+		single.defaultPolicy.tcp = &tcpListenerPolicyIR{}
+		resolved := single.ResolveForFilterChain(gwv1.HTTPSProtocolType, port, true).Policy
+		require.NotNil(t, resolved)
+		assert.NotSame(t, single, resolved)
+		assert.Empty(t, resolved.(*ListenerPolicyIR).defaultPolicy)
+	})
+
+	t.Run("TCP attachment reads validation from default even with a port entry", func(t *testing.T) {
+		pol := &ListenerPolicyIR{
+			defaultPolicy: listenerPolicy{clientCertificateValidation: &ir.ClientCertificateValidationIR{}},
+			perPortPolicy: map[uint32]listenerPolicy{port: {proxyProtocol: &anypb.Any{}}},
+		}
+		pass := &listenerPolicyPluginGwPass{}
+		tls := pol.ResolveForFilterChain(gwv1.TLSProtocolType, port, true)
+		require.NotNil(t, tls.Policy)
+		assert.Empty(t, tls.Policy.(*ListenerPolicyIR).perPortPolicy[port])
+		assert.True(t, pass.AppliesToTcpFilterChain(tls.Policy, port))
+		assert.Nil(t, pol.ResolveForFilterChain(gwv1.TLSProtocolType, port, false).Policy)
+	})
+
 	t.Run("fully applicable settings still isolate the selected port", func(t *testing.T) {
 		validation := &ir.ClientCertificateValidationIR{RequireClientCertificate: true}
 		pol := &ListenerPolicyIR{
@@ -128,7 +154,7 @@ func TestResolveForFilterChain(t *testing.T) {
 		require.NotNil(t, https.Policy)
 		terminating := https.Policy.(*ListenerPolicyIR)
 		assert.Same(t, validation, terminating.GetClientCertificateValidation())
-		assert.Equal(t, listenerPolicy{clientCertificateValidation: validation, transportSocketConnectTimeout: timeout}, terminating.forPort(port))
+		assert.Equal(t, listenerPolicy{transportSocketConnectTimeout: timeout}, terminating.forPort(port))
 		assert.NotNil(t, pol.forPort(port).proxyProtocol)
 		assert.Same(t, validation, pol.GetClientCertificateValidation())
 	})

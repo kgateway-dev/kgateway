@@ -133,6 +133,9 @@ func TestResolveSectionListenerPolicies(t *testing.T) {
 		pols := got.AttachedPolicies.Policies[listenerPolicyGK]
 		require.Len(t, pols, 4, "the policies with nothing for an HTTPS filter chain are left out")
 		assert.Equal(t, chainOnly, pols[0].PolicyIr)
+		assert.Equal(t, sectionPolicyPriority, pols[0].HierarchicalPriority)
+		assert.Equal(t, sectionPolicyPriority, pols[2].HierarchicalPriority, "an invalid section must not share the Gateway priority")
+		assert.Zero(t, in.AttachedPolicies.Policies[listenerPolicyGK][3].HierarchicalPriority)
 		assert.Equal(t, stubPolicyIR{filterChain: https}, pols[1].PolicyIr, "the port-scoped settings are removed")
 		assert.Equal(t, "invalid", pols[2].PolicyRef.Name, "a policy with errors is not resolved")
 		assert.Equal(t, portOnly, pols[2].PolicyIr)

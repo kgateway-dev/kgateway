@@ -130,3 +130,18 @@ func TestClientValidationOrigins(t *testing.T) {
 		assert.ElementsMatch(t, []string{first.PolicyRef.ID(), second.PolicyRef.ID()}, merged.MergeOrigins.Get("default.clientCertificateValidation"))
 	}
 }
+
+func TestSectionValidationWithPortOverride(t *testing.T) {
+	const port = 8443
+	section := &ListenerPolicyIR{
+		defaultPolicy: listenerPolicy{clientCertificateValidation: &ir.ClientCertificateValidationIR{RequireClientCertificate: true}},
+		perPortPolicy: map[uint32]listenerPolicy{port: {http: &HttpListenerPolicyIr{serverName: new("section")}}},
+	}
+	gateway := &ListenerPolicyIR{defaultPolicy: listenerPolicy{clientCertificateValidation: &ir.ClientCertificateValidationIR{}}}
+	att := listenerPolicyAtt("section", 1, section)
+	merged := mergeListenerPolicyAtts(att, listenerPolicyAtt("gateway", 0, gateway))
+	for _, field := range []string{"default.clientCertificateValidation", "perPortPolicy[8443].clientCertificateValidation"} {
+		assert.Equal(t, []string{att.PolicyRef.ID()}, merged.MergeOrigins.Get(field))
+	}
+	assert.Nil(t, section.perPortPolicy[port].clientCertificateValidation)
+}

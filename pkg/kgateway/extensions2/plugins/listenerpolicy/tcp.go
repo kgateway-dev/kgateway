@@ -143,8 +143,12 @@ func validateTcpAccessLogFilter(f kgateway.FilterType) error {
 // AppliesToTcpFilterChain receives the section policy after ResolveForFilterChain
 // has removed settings that cannot apply, including validation on passthrough.
 func (p *listenerPolicyPluginGwPass) AppliesToTcpFilterChain(policy ir.PolicyIR, listenerPort uint32) bool {
-	cfg := p.getPolicy(policy, listenerPort)
-	return cfg.tcp != nil || cfg.transportSocketConnectTimeout != nil || cfg.clientCertificateValidation != nil
+	pol, ok := policy.(*ListenerPolicyIR)
+	if !ok || pol == nil {
+		return false
+	}
+	cfg := pol.forPort(listenerPort)
+	return cfg.tcp != nil || cfg.transportSocketConnectTimeout != nil || pol.GetClientCertificateValidation() != nil
 }
 
 var _ ir.TcpFilterChainPolicyPass = &listenerPolicyPluginGwPass{}

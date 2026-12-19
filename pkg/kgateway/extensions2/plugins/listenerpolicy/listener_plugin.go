@@ -239,18 +239,29 @@ func (d *ListenerPolicyIR) ResolveForFilterChain(protocol gwv1.ProtocolType, por
 			result.PortScoped = append(result.PortScoped, setting.name)
 		}
 	}
-	if chain != (listenerPolicy{}) {
-		// Preserve the source of per-port fields in merge metadata without
-		// carrying unrelated entries into this listener's merge.
-		resolved := &ListenerPolicyIR{ct: d.ct}
-		if _, ok := d.perPortPolicy[port]; ok {
-			resolved.defaultPolicy.clientCertificateValidation = chain.clientCertificateValidation
-			resolved.perPortPolicy = map[uint32]listenerPolicy{port: chain}
-		} else {
-			resolved.defaultPolicy = chain
-		}
-		result.Policy = resolved
+	if chain == (listenerPolicy{}) {
+		return result
 	}
+
+	// Reuse the shared IR only if it contains exactly the settings for this chain.
+	// An unrelated port or a shadowed default would leak into merge origins.
+	_, perPort := d.perPortPolicy[port]
+	validationOnly := listenerPolicy{clientCertificateValidation: chain.clientCertificateValidation}
+	if len(result.NotApplied) == 0 && (len(d.perPortPolicy) == 0 ||
+		(perPort && len(d.perPortPolicy) == 1 && d.defaultPolicy == validationOnly)) {
+		result.Policy = d
+		return result
+	}
+
+	resolved := &ListenerPolicyIR{ct: d.ct}
+	if perPort {
+		resolved.defaultPolicy = validationOnly
+		chain.clientCertificateValidation = nil
+		resolved.perPortPolicy = map[uint32]listenerPolicy{port: chain}
+	} else {
+		resolved.defaultPolicy = chain
+	}
+	result.Policy = resolved
 	return result
 }
 

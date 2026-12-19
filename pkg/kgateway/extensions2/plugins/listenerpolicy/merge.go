@@ -78,7 +78,11 @@ func mergePerPort(
 		}
 		p2PortPolicy, ok := p2.perPortPolicy[port]
 		p2PortMergeOrigins := p2MergeOrigins
-		if !ok {
+		if ok {
+			// Validation is default-only. Include it in the effective port merge
+			// so a Gateway CA cannot take credit for a section's validation.
+			p2PortPolicy.clientCertificateValidation = p2.GetClientCertificateValidation()
+		} else {
 			p2PortPolicy = p2.defaultPolicy
 			if p2Ref == nil && p2MergeOrigins.IsSet() {
 				p2PortMergeOrigins = ir.MergeOrigins{}
