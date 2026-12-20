@@ -2,6 +2,7 @@ package trafficpolicy
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	envoyroutev3 "github.com/envoyproxy/go-control-plane/envoy/config/route/v3"
@@ -192,6 +193,20 @@ func TestBuildOAuth2CookieConfigs(t *testing.T) {
 			CodeVerifierCookieConfig: &envoyoauth2v3.CookieConfig{Path: path},
 		}
 	}
+	strict := kgwv1a1.OAuth2CookieSameSiteStrict
+	none := kgwv1a1.OAuth2CookieSameSiteNone
+	withSameSite := func(sameSite envoyoauth2v3.CookieConfig_SameSite, flowPath string) *envoyoauth2v3.CookieConfigs {
+		return &envoyoauth2v3.CookieConfigs{
+			BearerTokenCookieConfig:  &envoyoauth2v3.CookieConfig{SameSite: sameSite},
+			IdTokenCookieConfig:      &envoyoauth2v3.CookieConfig{SameSite: sameSite},
+			OauthHmacCookieConfig:    &envoyoauth2v3.CookieConfig{SameSite: sameSite},
+			OauthExpiresCookieConfig: &envoyoauth2v3.CookieConfig{SameSite: sameSite},
+			RefreshTokenCookieConfig: &envoyoauth2v3.CookieConfig{SameSite: sameSite},
+			OauthNonceCookieConfig:   &envoyoauth2v3.CookieConfig{SameSite: sameSite, Path: flowPath},
+			CodeVerifierCookieConfig: &envoyoauth2v3.CookieConfig{SameSite: sameSite, Path: flowPath},
+		}
+	}
+	longPath := "/" + strings.Repeat("a", maxCookiePathBytes-1)
 	tests := []struct {
 		name         string
 		cookies      *kgwv1a1.OAuth2CookieConfig
@@ -218,15 +233,35 @@ func TestBuildOAuth2CookieConfigs(t *testing.T) {
 			name:         "sameSite applies to all cookies and the path only to flow cookies",
 			cookies:      &kgwv1a1.OAuth2CookieConfig{SameSite: &lax},
 			redirectPath: "/oauth2/redirect",
-			want: &envoyoauth2v3.CookieConfigs{
-				BearerTokenCookieConfig:  &envoyoauth2v3.CookieConfig{SameSite: envoyoauth2v3.CookieConfig_LAX},
-				IdTokenCookieConfig:      &envoyoauth2v3.CookieConfig{SameSite: envoyoauth2v3.CookieConfig_LAX},
-				OauthHmacCookieConfig:    &envoyoauth2v3.CookieConfig{SameSite: envoyoauth2v3.CookieConfig_LAX},
-				OauthExpiresCookieConfig: &envoyoauth2v3.CookieConfig{SameSite: envoyoauth2v3.CookieConfig_LAX},
-				RefreshTokenCookieConfig: &envoyoauth2v3.CookieConfig{SameSite: envoyoauth2v3.CookieConfig_LAX},
-				OauthNonceCookieConfig:   &envoyoauth2v3.CookieConfig{SameSite: envoyoauth2v3.CookieConfig_LAX, Path: "/oauth2/redirect"},
-				CodeVerifierCookieConfig: &envoyoauth2v3.CookieConfig{SameSite: envoyoauth2v3.CookieConfig_LAX, Path: "/oauth2/redirect"},
-			},
+			want:         withSameSite(envoyoauth2v3.CookieConfig_LAX, "/oauth2/redirect"),
+		},
+		{
+			name:         "sameSite strict applies to all cookies and the path only to flow cookies",
+			cookies:      &kgwv1a1.OAuth2CookieConfig{SameSite: &strict},
+			redirectPath: "/oauth2/redirect",
+			want:         withSameSite(envoyoauth2v3.CookieConfig_STRICT, "/oauth2/redirect"),
+		},
+		{
+			name:         "sameSite none applies to all cookies and the path only to flow cookies",
+			cookies:      &kgwv1a1.OAuth2CookieConfig{SameSite: &none},
+			redirectPath: "/oauth2/redirect",
+			want:         withSameSite(envoyoauth2v3.CookieConfig_NONE, "/oauth2/redirect"),
+		},
+		{
+			name:         "sameSite with an unusable path leaves the flow path empty",
+			cookies:      &kgwv1a1.OAuth2CookieConfig{SameSite: &strict},
+			redirectPath: "/auth;callback",
+			want:         withSameSite(envoyoauth2v3.CookieConfig_STRICT, ""),
+		},
+		{
+			name:         "a path of exactly the maximum length is kept",
+			redirectPath: longPath,
+			want:         flowOnly(longPath),
+		},
+		{
+			name:         "a path over the maximum length is left unset",
+			redirectPath: longPath + "a",
+			want:         nil,
 		},
 		{
 			name:         "fragment is not part of the cookie path",

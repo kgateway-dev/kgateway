@@ -540,12 +540,14 @@ func newOAuth2CookieConfig(sameSite envoyoauth2v3.CookieConfig_SameSite, path st
 	return &envoyoauth2v3.CookieConfig{SameSite: sameSite, Path: path}
 }
 
+const maxCookiePathBytes = 1024
+
 // oauth2FlowCookiePath returns the cookie path for the nonce and code verifier cookies,
 // or "" (Envoy's default "/") when the redirect path cannot be used as a cookie path.
 func oauth2FlowCookiePath(redirectPath string) string {
 	path, _, _ := strings.Cut(redirectPath, "?")
 	path, _, _ = strings.Cut(path, "#")
-	if strings.Contains(path, "%") || !cookiePathPattern.MatchString(path) {
+	if len(path) > maxCookiePathBytes || strings.Contains(path, "%") || !cookiePathPattern.MatchString(path) {
 		return ""
 	}
 	return path
