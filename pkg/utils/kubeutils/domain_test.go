@@ -36,6 +36,14 @@ options ndots:5
 `,
 		want: "abc.com",
 	}, {
+		name: "tab-delimited search line",
+		resolvConf: `
+nameserver 1.1.1.1
+search	default.svc.abc.com	svc.abc.com	abc.com
+options ndots:5
+`,
+		want: "abc.com",
+	}, {
 		name: "all good with env set but ignored",
 		resolvConf: `
 nameserver 1.1.1.1
