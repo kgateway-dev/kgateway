@@ -204,3 +204,103 @@ func TestGatewayParametersReportEqual(t *testing.T) {
 	report := &GatewayReport{parameters: base}
 	require.False(t, gatewayReportEqual(report, &GatewayReport{}), "GatewayReport equality should compare parameters")
 }
+
+func programmedCondition(generation int64, status metav1.ConditionStatus, reason gwv1.GatewayConditionReason, message string) metav1.Condition {
+	return metav1.Condition{
+		Type:               string(gwv1.GatewayConditionProgrammed),
+		Status:             status,
+		Reason:             string(reason),
+		Message:            message,
+		ObservedGeneration: generation,
+	}
+}
+
+// When the deployer cannot build a Gateway's infrastructure objects, the Gateway must not
+// report Programmed=True alongside Accepted=False/InvalidParameters.
+func TestBuildGWStatusProgrammedWithDeployerVerdict(t *testing.T) {
+	invalidParams := errors.New("could not retrieve GatewayParameters: resource not found")
+	gw := &gwv1.Gateway{
+		ObjectMeta: metav1.ObjectMeta{Namespace: acceptedGWNN.Namespace, Name: acceptedGWNN.Name, Generation: 2},
+		Spec:       gwv1.GatewaySpec{Listeners: []gwv1.Listener{{Name: "http", Port: 9091}}},
+		Status: gwv1.GatewayStatus{
+			Listeners: []gwv1.ListenerStatus{{Name: "http", SupportedKinds: []gwv1.RouteGroupKind{}}},
+		},
+	}
+
+	t.Run("failed verdict marks the Gateway Programmed=False/Invalid", func(t *testing.T) {
+		report := reduceGateway(t, gw, false, &deployerVerdict{generation: 2, err: invalidParams})
+		status := BuildGWStatus(report, *gw, nil)
+		require.NotNil(t, status)
+
+		accepted := meta.FindStatusCondition(status.Conditions, string(gwv1.GatewayConditionAccepted))
+		require.NotNil(t, accepted)
+		require.Equal(t, metav1.ConditionFalse, accepted.Status)
+		require.Equal(t, string(gwv1.GatewayReasonInvalidParameters), accepted.Reason)
+		require.Equal(t, invalidParams.Error(), accepted.Message)
+
+		programmed := meta.FindStatusCondition(status.Conditions, string(gwv1.GatewayConditionProgrammed))
+		require.NotNil(t, programmed)
+		require.Equal(t, metav1.ConditionFalse, programmed.Status)
+		require.Equal(t, string(gwv1.GatewayReasonInvalid), programmed.Reason)
+		require.Equal(t, invalidParams.Error(), programmed.Message)
+		require.Equal(t, int64(2), programmed.ObservedGeneration)
+
+		gw.Status = *status
+		require.Equal(t, status, BuildGWStatus(report, *gw, nil), "status should be a fixed point")
+	})
+
+	t.Run("failed verdict marks the listener Programmed=False/Invalid", func(t *testing.T) {
+		cleanGw := gw.DeepCopy()
+		rm := NewReportMap()
+		gwReporter := NewReporter(&rm).Gateway(cleanGw)
+		gwReporter.Listener(&cleanGw.Spec.Listeners[0])
+		contributions := StatusContributionsFromReportMap(StatusSource{Kind: GatewayStatusSource, Name: "default/gw"}, rm)
+		params := NewGatewayParametersStatus()
+		params.Set(acceptedGWNN, 2, invalidParams)
+		contributions = append(contributions, params.Contributions().List()...)
+		report := ReduceStatusContributions(contributions).Gateway
+
+		status := BuildGWStatus(report, *cleanGw, nil)
+		require.NotNil(t, status)
+		require.Len(t, status.Listeners, 1)
+		programmed := meta.FindStatusCondition(status.Listeners[0].Conditions, string(gwv1.ListenerConditionProgrammed))
+		require.NotNil(t, programmed)
+		require.Equal(t, metav1.ConditionFalse, programmed.Status)
+		require.Equal(t, string(gwv1.ListenerReasonInvalid), programmed.Reason)
+		require.Equal(t, invalidParams.Error(), programmed.Message)
+	})
+
+	t.Run("before the deployer first pass the live InvalidParameters verdict is kept on both conditions", func(t *testing.T) {
+		liveGw := gw.DeepCopy()
+		liveGw.Status.Conditions = []metav1.Condition{
+			acceptedCondition(2, metav1.ConditionFalse, gwv1.GatewayReasonInvalidParameters, invalidParams.Error()),
+			programmedCondition(2, metav1.ConditionFalse, gwv1.GatewayReasonInvalid, invalidParams.Error()),
+		}
+		report := reduceGateway(t, liveGw, false, nil)
+		status := BuildGWStatus(report, *liveGw, nil)
+		require.NotNil(t, status)
+
+		programmed := meta.FindStatusCondition(status.Conditions, string(gwv1.GatewayConditionProgrammed))
+		require.NotNil(t, programmed)
+		require.Equal(t, metav1.ConditionFalse, programmed.Status)
+		require.Equal(t, string(gwv1.GatewayReasonInvalid), programmed.Reason)
+		require.Equal(t, invalidParams.Error(), programmed.Message)
+		require.Equal(t, int64(2), programmed.ObservedGeneration)
+	})
+
+	t.Run("a successful verdict restores Programmed=True", func(t *testing.T) {
+		liveGw := gw.DeepCopy()
+		liveGw.Status.Conditions = []metav1.Condition{
+			acceptedCondition(2, metav1.ConditionFalse, gwv1.GatewayReasonInvalidParameters, invalidParams.Error()),
+			programmedCondition(2, metav1.ConditionFalse, gwv1.GatewayReasonInvalid, invalidParams.Error()),
+		}
+		report := reduceGateway(t, liveGw, false, &deployerVerdict{generation: 2})
+		status := BuildGWStatus(report, *liveGw, nil)
+		require.NotNil(t, status)
+
+		programmed := meta.FindStatusCondition(status.Conditions, string(gwv1.GatewayConditionProgrammed))
+		require.NotNil(t, programmed)
+		require.Equal(t, metav1.ConditionTrue, programmed.Status)
+		require.Equal(t, string(gwv1.GatewayReasonProgrammed), programmed.Reason)
+	})
+}

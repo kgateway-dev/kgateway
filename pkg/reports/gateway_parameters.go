@@ -139,6 +139,52 @@ func gatewayAccepted(
 	return conditions
 }
 
+// gatewayParametersFailure reports whether the deployer's verdict means the Gateway's
+// objects cannot be built, returning the generation it reconciled and why. A successful
+// verdict for the current generation clears a previous failure; before the deployer has
+// reconciled the current generation, an InvalidParameters verdict already on the Gateway is
+// kept.
+func gatewayParametersFailure(
+	gw *gwv1.Gateway,
+	reportGeneration int64,
+	params *GatewayParametersReport,
+) (int64, string, bool) {
+	if params != nil && params.observedGeneration >= reportGeneration {
+		if params.err != "" {
+			return params.observedGeneration, params.err, true
+		}
+		return 0, "", false
+	}
+	live := meta.FindStatusCondition(gw.Status.Conditions, string(gwv1.GatewayConditionAccepted))
+	if !isInvalidParameters(live) {
+		return 0, "", false
+	}
+	return live.ObservedGeneration, live.Message, true
+}
+
+// gatewayProgrammed applies the deployer's verdict to the Gateway's Programmed condition.
+// While the deployer cannot build the Gateway's infrastructure objects, Programmed must be
+// False/Invalid rather than being defaulted to True by gatewayConditionsWithDefaults.
+func gatewayProgrammed(
+	conditions []metav1.Condition,
+	gw *gwv1.Gateway,
+	reportGeneration int64,
+	params *GatewayParametersReport,
+) []metav1.Condition {
+	generation, message, failed := gatewayParametersFailure(gw, reportGeneration, params)
+	if !failed {
+		return conditions
+	}
+	meta.SetStatusCondition(&conditions, metav1.Condition{
+		Type:               string(gwv1.GatewayConditionProgrammed),
+		Status:             metav1.ConditionFalse,
+		Reason:             string(gwv1.GatewayReasonInvalid),
+		Message:            message,
+		ObservedGeneration: generation,
+	})
+	return conditions
+}
+
 func isInvalidParameters(cond *metav1.Condition) bool {
 	return cond != nil &&
 		cond.Status == metav1.ConditionFalse &&
