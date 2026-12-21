@@ -409,37 +409,78 @@ func translateJwksInline(inlineKey string) (*jwtauthnv3.JwtProvider_LocalJwks, e
 }
 
 func TranslateKey(key string) (*jose.JSONWebKeySet, error) {
-	// key can be an individual key, a key set or a pem block public key:
-	// is it a pem block?
-	var multierr error
-	ks, err := parsePem(key)
-	if err == nil {
+	// A local key can be a PEM public key, a JWKS, or an individual JWK.
+	ks, pemErr := parsePem(key)
+	if pemErr == nil {
 		return ks, nil
 	}
-	multierr = errors.Join(multierr, fmt.Errorf("PEM %w", err))
 
-	ks, err = parseKeySet(key)
-	if err == nil {
-		if len(ks.Keys) != 0 {
-			return ks, nil
-		}
-		err = errors.New("no keys in set")
+	ks, err := parseKeySet(key)
+	if err != nil {
+		return nil, fmt.Errorf("cannot parse local jwks: JWKS %w", err)
 	}
-	multierr = errors.Join(multierr, fmt.Errorf("JWKS %w", err))
+	if ks != nil {
+		return ks, nil
+	}
 
 	ks, err = parseKey(key)
-	if err == nil {
-		return ks, nil
+	if err != nil {
+		return nil, fmt.Errorf("cannot parse local jwks: %w", errors.Join(
+			fmt.Errorf("PEM %w", pemErr),
+			fmt.Errorf("JWK %w", err),
+		))
 	}
-	multierr = errors.Join(multierr, fmt.Errorf("JWK %w", err))
-
-	return nil, fmt.Errorf("cannot parse local jwks: %w", multierr)
+	return ks, nil
 }
 
 func parseKeySet(key string) (*jose.JSONWebKeySet, error) {
+	var input struct {
+		Keys json.RawMessage `json:"keys"`
+	}
+	if err := json.Unmarshal([]byte(key), &input); err != nil {
+		return nil, err
+	}
+	if input.Keys == nil {
+		// Only objects without a keys member may fall back to single-JWK parsing.
+		return nil, nil
+	}
+
+	var rawKeys []json.RawMessage
+	if err := json.Unmarshal(input.Keys, &rawKeys); err != nil {
+		return nil, fmt.Errorf("invalid keys array: %w", err)
+	}
+
 	var keyset jose.JSONWebKeySet
-	err := json.Unmarshal([]byte(key), &keyset)
-	return &keyset, err
+	for i, raw := range rawKeys {
+		var jwk jose.JSONWebKey
+		if err := json.Unmarshal(raw, &jwk); err != nil {
+			if errors.Is(err, jose.ErrUnsupportedKeyType) || isUnsupportedJWKCurve(raw, err) {
+				logger.Warn("skipping unsupported key in local JWKS", "entry", i+1)
+				continue
+			}
+			return nil, fmt.Errorf("invalid key at entry %d: %w", i+1, err)
+		}
+		keyset.Keys = append(keyset.Keys, jwk)
+	}
+	if len(keyset.Keys) == 0 {
+		return nil, errors.New("no supported keys in set")
+	}
+	return &keyset, nil
+}
+
+func isUnsupportedJWKCurve(raw json.RawMessage, err error) bool {
+	var key struct {
+		Type  string `json:"kty"`
+		Curve string `json:"crv"`
+		X     string `json:"x"`
+		Y     string `json:"y"`
+	}
+	if json.Unmarshal(raw, &key) != nil || key.Type != "EC" || key.Curve == "" || key.X == "" || key.Y == "" {
+		return false
+	}
+	// go-jose v4 has no sentinel for unsupported EC curves. Match its exact
+	// error so malformed keys and other validation errors still propagate.
+	return err.Error() == fmt.Sprintf("go-jose/go-jose: unsupported elliptic curve '%s'", key.Curve)
 }
 
 func parseKey(key string) (*jose.JSONWebKeySet, error) {
