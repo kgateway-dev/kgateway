@@ -554,6 +554,29 @@ impl<EHF: EnvoyHttpFilter> HttpFilter<EHF> for Filter {
         abi::envoy_dynamic_module_type_on_http_filter_request_body_status::StopIterationAndBuffer
     }
 
+    fn on_request_trailers(
+        &self,
+        envoy_filter: &mut EHF,
+    ) -> abi::envoy_dynamic_module_type_on_http_filter_request_trailers_status {
+        self.set_per_route_config(envoy_filter);
+        self.populate_request_headers_map(envoy_filter.get_request_headers());
+        let Some(transform) = self.get_request_transform() else {
+            return abi::envoy_dynamic_module_type_on_http_filter_request_trailers_status::Continue;
+        };
+        if transform.is_empty() || self.skip_buffering(transform) {
+            return abi::envoy_dynamic_module_type_on_http_filter_request_trailers_status::Continue;
+        }
+
+        // Trailers end the stream without an end-of-stream DATA callback. Apply
+        // the pending transform to the headers and complete buffered body here.
+        if self.transform_request(envoy_filter, ProcessFlags::HEADER | ProcessFlags::BODY) {
+            return abi::envoy_dynamic_module_type_on_http_filter_request_trailers_status::Continue;
+        }
+
+        // A critical transformation error has already sent a local reply.
+        abi::envoy_dynamic_module_type_on_http_filter_request_trailers_status::StopIteration
+    }
+
     fn on_response_headers(
         &self,
         envoy_filter: &mut EHF,
@@ -639,6 +662,29 @@ impl<EHF: EnvoyHttpFilter> HttpFilter<EHF> for Filter {
         // If transform had a critical error, it would have sent a local reply with 400 already,
         // so return StopIteration here
         abi::envoy_dynamic_module_type_on_http_filter_response_body_status::StopIterationAndBuffer
+    }
+
+    fn on_response_trailers(
+        &self,
+        envoy_filter: &mut EHF,
+    ) -> abi::envoy_dynamic_module_type_on_http_filter_response_trailers_status {
+        self.set_per_route_config(envoy_filter);
+        self.populate_request_headers_map(envoy_filter.get_request_headers());
+        let Some(transform) = self.get_response_transform() else {
+            return abi::envoy_dynamic_module_type_on_http_filter_response_trailers_status::Continue;
+        };
+        if transform.is_empty() || self.skip_buffering(transform) {
+            return abi::envoy_dynamic_module_type_on_http_filter_response_trailers_status::Continue;
+        }
+
+        // Trailers end the stream without an end-of-stream DATA callback. Apply
+        // the pending transform to the headers and complete buffered body here.
+        if self.transform_response(envoy_filter, ProcessFlags::HEADER | ProcessFlags::BODY) {
+            return abi::envoy_dynamic_module_type_on_http_filter_response_trailers_status::Continue;
+        }
+
+        // A critical transformation error has already sent a local reply.
+        abi::envoy_dynamic_module_type_on_http_filter_response_trailers_status::StopIteration
     }
 }
 
