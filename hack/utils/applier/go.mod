@@ -1,6 +1,6 @@
 module github.com/kgateway-dev/kgateway/hack/utils/applier
 
-go 1.26.5
+go 1.26.12
 
 require (
 	github.com/cheggaaa/pb/v3 v3.1.0
