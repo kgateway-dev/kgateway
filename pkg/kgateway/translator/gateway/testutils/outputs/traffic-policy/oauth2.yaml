@@ -65,6 +65,11 @@ Listeners:
             '@type': type.googleapis.com/envoy.extensions.filters.http.oauth2.v3.OAuth2
             config:
               authorizationEndpoint: https://provider-1.com/auth
+              cookieConfigs:
+                codeVerifierCookieConfig:
+                  path: /oauth2/redirect
+                oauthNonceCookieConfig:
+                  path: /oauth2/redirect
               credentials:
                 clientId: client-id
                 cookieNames:
@@ -106,6 +111,11 @@ Listeners:
               - email
               - groups
               authorizationEndpoint: https://provider-2.com/auth
+              cookieConfigs:
+                codeVerifierCookieConfig:
+                  path: /callback
+                oauthNonceCookieConfig:
+                  path: /callback
               credentials:
                 clientId: client-id
                 cookieNames:
@@ -152,6 +162,7 @@ Listeners:
                 bearerTokenCookieConfig:
                   sameSite: LAX
                 codeVerifierCookieConfig:
+                  path: /callback
                   sameSite: LAX
                 idTokenCookieConfig:
                   sameSite: LAX
@@ -160,6 +171,7 @@ Listeners:
                 oauthHmacCookieConfig:
                   sameSite: LAX
                 oauthNonceCookieConfig:
+                  path: /callback
                   sameSite: LAX
                 refreshTokenCookieConfig:
                   sameSite: LAX
@@ -216,6 +228,11 @@ Listeners:
               - email
               - groups
               authorizationEndpoint: https://provider-2.com/auth
+              cookieConfigs:
+                codeVerifierCookieConfig:
+                  path: /callback
+                oauthNonceCookieConfig:
+                  path: /callback
               credentials:
                 clientId: client-id
                 cookieNames:
