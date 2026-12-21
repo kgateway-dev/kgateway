@@ -47,6 +47,9 @@ func NewPluginFromCollections(
 	k8sServiceBackends := krt.NewManyCollection(services, func(kctx krt.HandlerContext, svc *corev1.Service) []ir.BackendObjectIR {
 		uss := []ir.BackendObjectIR{}
 		for _, port := range svc.Spec.Ports {
+			if !isTCPServicePort(port) {
+				continue
+			}
 			uss = append(uss, BuildServiceBackendObjectIR(svc, port.Port, servicePortProtocol(port)))
 		}
 		return uss
@@ -72,6 +75,10 @@ func NewPluginFromCollections(
 	}
 }
 
+func isTCPServicePort(port corev1.ServicePort) bool {
+	return port.Protocol == "" || port.Protocol == corev1.ProtocolTCP
+}
+
 // servicePortProtocol returns the app protocol of a Service port, falling back to the port name. A port named
 // http is too common to be a choice of HTTP/1.1, so only an explicit appProtocol of http selects it.
 func servicePortProtocol(port corev1.ServicePort) string {
@@ -95,7 +102,7 @@ func BuildServiceBackendObjectIR(svc *corev1.Service, svcPort int32, svcProtocol
 
 	// Set the port name for sectionName based policy attachment
 	for _, p := range svc.Spec.Ports {
-		if p.Port == svcPort {
+		if p.Port == svcPort && isTCPServicePort(p) {
 			backend.PortName = p.Name
 			break
 		}

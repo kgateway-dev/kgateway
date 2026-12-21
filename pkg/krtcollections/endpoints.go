@@ -293,6 +293,9 @@ func istioAutomtlsMetadata(labels map[string]string, enableAutoMtls bool) *envoy
 
 func findPortForService(svc *corev1.Service, svcPort uint32) (*corev1.ServicePort, bool) {
 	for _, port := range svc.Spec.Ports {
+		if port.Protocol != "" && port.Protocol != corev1.ProtocolTCP {
+			continue
+		}
 		if svcPort == uint32(port.Port) { //nolint:gosec // G115: Kubernetes service port is always valid port range
 			return &port, len(svc.Spec.Ports) == 1
 		}
