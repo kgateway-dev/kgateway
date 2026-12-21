@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	envoyjwtauthnv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/jwt_authn/v3"
@@ -39,6 +40,7 @@ const (
 	OauthCodeVerifierCookiePrefix = "OauthCodeVerifier"
 
 	defaultRedictURI            = "%REQ(x-forwarded-proto)%://%REQ(:authority)%/oauth2/redirect"
+	clientIDKey                 = "client-id"
 	clientSecretKey             = "client-secret"
 	defaultTokenEndpointTimeout = 15 * time.Second
 
@@ -242,9 +244,14 @@ func buildOAuth2ProviderConfig(
 		jwksBackend = resolved
 	}
 
-	// Fetch the client credentials
-	credSecret, err := secrets.GetSecret(krtctx,
-		krtcollections.From{GroupKind: wellknown.GatewayExtensionGVK.GroupKind(), Namespace: ext.Namespace},
+	from := krtcollections.From{GroupKind: wellknown.GatewayExtensionGVK.GroupKind(), Namespace: ext.Namespace}
+	clientID, err := resolveOAuth2ClientID(krtctx, secrets, from, ext, in.Credentials)
+	if err != nil {
+		return nil, err
+	}
+
+	// Fetch the client secret
+	credSecret, err := secrets.GetSecret(krtctx, from,
 		gwv1.SecretObjectReference{
 			Name: gwv1.ObjectName(in.Credentials.ClientSecretRef.Name), Namespace: new(gwv1.Namespace(ext.Namespace)),
 		},
@@ -310,7 +317,7 @@ func buildOAuth2ProviderConfig(
 			PreserveAuthorizationHeader: !forwardBearerToken,
 			AuthScopes:                  in.Scopes,
 			Credentials: &envoyoauth2v3.OAuth2Credentials{
-				ClientId: in.Credentials.ClientID,
+				ClientId: clientID,
 				TokenSecret: &envoytlsv3.SdsSecretConfig{
 					Name:      oauthClientSecretName(in.Credentials.ClientSecretRef.Name, ext.Namespace),
 					SdsConfig: adsConfigSource(),
@@ -421,6 +428,42 @@ func buildOAuth2ProviderConfig(
 			},
 		},
 	}, nil
+}
+
+// resolveOAuth2ClientID returns the inline client ID, or reads it from the 'client-id' key of the
+// Secret referenced by clientIDRef. Envoy only accepts the client ID as a plain string, so a
+// referenced value is resolved by the control plane rather than delivered over SDS.
+func resolveOAuth2ClientID(
+	krtctx krt.HandlerContext,
+	secrets *krtcollections.SecretIndex,
+	from krtcollections.From,
+	ext *ir.GatewayExtension,
+	creds kgwv1a1.OAuth2Credentials,
+) (string, error) {
+	if creds.ClientID != nil {
+		return *creds.ClientID, nil
+	}
+	ref := creds.ClientIDRef
+	if ref == nil {
+		return "", errors.New("oauth2 credentials must set either clientID or clientIDRef")
+	}
+	secret, err := secrets.GetSecret(krtctx, from,
+		gwv1.SecretObjectReference{Name: gwv1.ObjectName(ref.Name), Namespace: new(gwv1.Namespace(ext.Namespace))},
+	)
+	if err != nil {
+		return "", err
+	}
+	data, ok := secret.Data[clientIDKey]
+	if !ok || len(data) == 0 {
+		return "", fmt.Errorf("%s not found or empty in secret %s referenced by GatewayExtension %s",
+			clientIDKey, secret.ResourceName(), ext.ResourceName())
+	}
+	// Envoy's client ID is a protobuf string, which must be valid UTF-8 to be marshaled.
+	if !utf8.Valid(data) {
+		return "", fmt.Errorf("%s in secret %s referenced by GatewayExtension %s is not valid UTF-8",
+			clientIDKey, secret.ResourceName(), ext.ResourceName())
+	}
+	return string(data), nil
 }
 
 func buildOAuth2JWTConfig(
