@@ -3158,6 +3158,17 @@ func TestBasic(t *testing.T) {
 		})
 	})
 
+	t.Run("Backend Config Policy with system ca TLS checks dynamic forward proxy backends against the request host", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"backendconfigpolicy/tls-system-ca-dfp.yaml"},
+			outputFile: "backendconfigpolicy/tls-system-ca-dfp.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
 	t.Run("Backend Config Policy with system ca TLS in strict mode", func(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"backendconfigpolicy/tls-system-ca.yaml"},
@@ -3993,6 +4004,39 @@ func TestBasic(t *testing.T) {
 		})
 	})
 
+	t.Run("ListenerPolicy with errors and optional per-listener mTLS keeps the Gateway-wide required mTLS", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/per-listener-mtls-errored-optional.yaml"},
+			outputFile: "listener-policy/per-listener-mtls-errored-optional.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("ListenerPolicy with errors and required per-listener mTLS is still enforced", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/per-listener-mtls-errored-required.yaml"},
+			outputFile: "listener-policy/per-listener-mtls-errored-required.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
+	t.Run("ListenerPolicy with errors and optional mTLS for the whole Gateway keeps the required frontend TLS validation", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"listener-policy/gateway-mtls-errored-optional-frontend.yaml"},
+			outputFile: "listener-policy/gateway-mtls-errored-optional-frontend.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
 	t.Run("ListenerPolicy with mTLS for the whole Gateway", func(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"listener-policy/gateway-mtls.yaml"},
@@ -4286,6 +4330,17 @@ func TestBasic(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"traffic-policy/oauth2-jwks-backend.yaml"},
 			outputFile: "traffic-policy/oauth2-jwks-backend.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "test",
+			},
+		})
+	})
+
+	t.Run("OAuth2 policy with remote JWKS fetch options", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"traffic-policy/oauth2-jwks-remote-options.yaml"},
+			outputFile: "traffic-policy/oauth2-jwks-remote-options.yaml",
 			gwNN: types.NamespacedName{
 				Namespace: "default",
 				Name:      "test",

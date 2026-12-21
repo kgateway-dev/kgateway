@@ -156,7 +156,8 @@ func findProgrammedCondition(conds []metav1.Condition) *metav1.Condition {
 
 func lisToIr(l gwv1.Listener) ir.Listener {
 	return ir.Listener{
-		Listener: l,
+		Listener:  l,
+		ParentGVK: wellknown.GatewayGVK,
 		Parent: &gwv1.Gateway{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      "gw",

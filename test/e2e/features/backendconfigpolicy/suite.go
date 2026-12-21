@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"time"
 
 	adminv3 "github.com/envoyproxy/go-control-plane/envoy/admin/v3"
@@ -16,6 +17,7 @@ import (
 	"github.com/stretchr/testify/suite"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
+	"istio.io/istio/pkg/test/util/retry"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -58,6 +60,9 @@ func NewTestingSuite(ctx context.Context, testInst *e2e.TestInstallation) suite.
 		},
 		"TestBackendConfigPolicyTLSSystemCA": {
 			Manifests: []string{nginxManifest, systemCAManifest},
+		},
+		"TestBackendConfigPolicyTLSSystemCASNI": {
+			Manifests: []string{systemCASNIManifest},
 		},
 		"TestBackendConfigPolicyOutlierDetection": {
 			Manifests: []string{setupManifest, outlierDetectionManifest},
@@ -247,6 +252,108 @@ func (s *testingSuite) TestBackendConfigPolicyTLSSystemCA() {
 		curl.WithPort(80),
 		curl.WithHeadersOnly(),
 	)
+}
+
+// TestBackendConfigPolicyTLSSystemCASNI verifies that a policy validating against the
+// system CA certificates with sni set checks the backend certificate against the SNI
+// that is sent: the policy's sni for a Service, and each request's host for a dynamic
+// forward proxy Backend. The gateway's proxy trusts the test CA that issued the
+// backend certificates (see system-ca-sni.yaml).
+func (s *testingSuite) TestBackendConfigPolicyTLSSystemCASNI() {
+	gw := common.NewGateway(s.Ctx, s.T(), s.TestInstallation, types.NamespacedName{
+		Name:      systemCAGatewayObjectMeta.Name,
+		Namespace: systemCAGatewayObjectMeta.Namespace,
+	})
+
+	servedBy := func(name string) *testmatchers.HttpResponse {
+		return &testmatchers.HttpResponse{
+			StatusCode: http.StatusOK,
+			Body:       gomega.ContainSubstring("served-by " + name),
+		}
+	}
+	// The upstream connection fails. Which check rejected it is asserted separately
+	// from the cluster's ssl.fail_verify_san counter.
+	connectFailed := &testmatchers.HttpResponse{
+		StatusCode: http.StatusServiceUnavailable,
+		Body:       gomega.ContainSubstring("upstream connect error"),
+	}
+
+	// The successful cases run first: they also show that the proxy trusts the test CA,
+	// so the failures that follow come from the name checks, not the chain.
+	testCases := []struct {
+		name string
+		path string
+		host string
+		want *testmatchers.HttpResponse
+		// failVerifySANCluster is the stats name of the cluster whose certificate
+		// SAN check must have failed, if the request is expected to fail.
+		failVerifySANCluster string
+	}{
+		{
+			name: "service certificate valid for the policy sni",
+			path: "/tls-a",
+			want: servedBy("tls-a"),
+		},
+		{
+			name: "dynamic forward proxy checks the request host, not the policy sni",
+			path: "/dfp",
+			host: "tls-b.kgateway-base.svc.cluster.local:443",
+			want: servedBy("tls-b"),
+		},
+		{
+			name: "dynamic forward proxy rejects a certificate for another host",
+			path: "/dfp",
+			host: "tls-c.kgateway-base.svc.cluster.local:443",
+			want: connectFailed,
+			// the dynamic forward proxy's per-host sub-cluster
+			failVerifySANCluster: "DFPCluster_tls-c.kgateway-base.svc.cluster.local_443",
+		},
+		{
+			name:                 "service rejects a certificate not valid for the policy sni",
+			path:                 "/tls-b-policy-a",
+			want:                 connectFailed,
+			failVerifySANCluster: "kube_kgateway-base_tls-b-policy-a_443",
+		},
+		{
+			name:                 "service still applies explicit verifySubjectAltNames",
+			path:                 "/tls-a-sans",
+			want:                 connectFailed,
+			failVerifySANCluster: "kube_kgateway-base_tls-a-sans_443",
+		},
+	}
+	for _, tc := range testCases {
+		s.Run(tc.name, func() {
+			opts := []curl.Option{curl.WithPort(8080), curl.WithPath(tc.path)}
+			if tc.host != "" {
+				opts = append(opts, curl.WithHostHeader(tc.host))
+			}
+			gw.SendWithRetry(s.Ctx, s.T(), tc.want, []retry.Option{retry.Timeout(60 * time.Second)}, opts...)
+			if tc.failVerifySANCluster != "" {
+				s.assertFailVerifySAN(tc.failVerifySANCluster)
+			}
+		})
+	}
+}
+
+// assertFailVerifySAN asserts that the system-ca-gw proxy rejected a certificate for
+// the named cluster because of its SAN, rather than its chain or the connection.
+func (s *testingSuite) assertFailVerifySAN(cluster string) {
+	stat := "cluster." + cluster + ".ssl.fail_verify_san"
+	s.TestInstallation.AssertionsT(s.T()).AssertEnvoyAdminApi(s.Ctx, systemCAGatewayObjectMeta, func(ctx context.Context, adminClient *admincli.Client) {
+		s.TestInstallation.AssertionsT(s.T()).Gomega.Eventually(func(g gomega.Gomega) {
+			out, err := adminClient.GetStats(ctx, map[string]string{
+				"format": "json",
+				"filter": "^" + regexp.QuoteMeta(stat) + "$",
+			})
+			g.Expect(err).NotTo(gomega.HaveOccurred(), "can get envoy stats")
+
+			var resp map[string][]adminv3.SimpleMetric
+			g.Expect(json.Unmarshal([]byte(out), &resp)).To(gomega.Succeed(), "can unmarshal envoy stats response")
+			stats := resp["stats"]
+			g.Expect(stats).To(gomega.HaveLen(1), "expected the %s stat", stat)
+			g.Expect(stats[0].GetValue()).To(gomega.BeNumerically(">", 0), "expected %s to count the rejected certificate", stat)
+		}).WithTimeout(20 * time.Second).WithPolling(time.Second).Should(gomega.Succeed())
+	})
 }
 
 func (s *testingSuite) TestBackendConfigPolicyOutlierDetection() {

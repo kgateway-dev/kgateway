@@ -1,0 +1,397 @@
+# Validates BackendConfigPolicy TLS against the system CA certificates with the
+# backend's certificate checked against the SNI that is sent.
+#
+# The system-ca-gw proxy trusts a test CA: its GatewayParameters mount the CA over
+# /etc/ssl/certs/ca-certificates.crt, the first OS CA bundle path the proxy's
+# init reads into the SYSTEM_CA_CERT secret. One nginx Pod serves two
+# certificates issued by that CA:
+#   - port 8443: tls-a.kgateway-base.svc.cluster.local
+#   - port 9443: tls-b.kgateway-base.svc.cluster.local
+# The Services below select that Pod; tls-c serves the tls-b certificate under a
+# different name.
+#
+# The test CA and certificates were generated via:
+# openssl req -x509 -newkey rsa:2048 -nodes -sha256 -keyout ca.key -out ca.crt -days 3650 \
+#   -subj "/CN=kgateway e2e system ca" \
+#   -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign"
+# and, for each of tls-a and tls-b, a CSR signed by that CA with
+# subjectAltName=DNS:<name>.kgateway-base.svc.cluster.local and extendedKeyUsage=serverAuth.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: system-ca-sni-ca
+  namespace: kgateway-base
+data:
+  ca.crt: |
+    -----BEGIN CERTIFICATE-----
+    MIIC6DCCAdCgAwIBAgIJAMPSepZLFX3mMA0GCSqGSIb3DQEBCwUAMCExHzAdBgNV
+    BAMMFmtnYXRld2F5IGUyZSBzeXN0ZW0gY2EwHhcNMjYxMjA0MTY1MTM0WhcNMzYx
+    MjAxMTY1MTM0WjAhMR8wHQYDVQQDDBZrZ2F0ZXdheSBlMmUgc3lzdGVtIGNhMIIB
+    IjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzhNtSQRa362dttWmD5IOrXqq
+    pPqYz5VSRTI/1Xyf7njON5HdEw+QrVlnHzTseZCGIEgpI6asw/W/JU9RUN/K2dp1
+    KMJ8uGkN5avBNA4G8xqkehkHtStXTQxTQZoLf+Re09zBOQ0VpSBBvPmUEbcAzrGp
+    +DQMvRkP1YcZNiMcNxWMdJrmZfabms2gctfHfH83fFMGGIroZ6qd4ds2ssGtSZ6H
+    wXhcVwg1IO3bPIoMZ2ImIK0lBx4L3bQHBqxrDculmBAOI6mKCLVLKGl1MvYnKVwt
+    XTHZeNUh2RN2duEXy25ajDACTmkIXB1zi7UDkHu/svZWK0RdvslhflMzTt2LIQID
+    AQABoyMwITAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBBjANBgkqhkiG
+    9w0BAQsFAAOCAQEABe3RUcx7XBWPCYjoc3Do5J+AvCvGPyk6jgC9SMYSYvKDGF+e
+    lTUH0suN9+1QbicCsYBYYnAXUJLtBIdZi4xQ2t3UiQ7oRJdYXEnh7t17bmyMSpkm
+    2lyYPqq4aaT3htpTiTXyGV8ERdL7orkZLTejdkYMVwivjh89dhj0AYBhmQ0NZ5ve
+    0jJ4bhZJ/eHRU/+4jZENw+Cnti6BBc1egAjCWIPBAe7bdYHxVVLxLxKajg2EKRF4
+    nie1NueDRGOCbG3XceuNQpEXPtnlrmADlw5J2CKBs1NlvcRUbb+KlbO0Vq7bmtqY
+    gYkFDb49T3HuzmZojT7BZpK1xtkn+lnPKRkb2g==
+    -----END CERTIFICATE-----
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayParameters
+metadata:
+  name: system-ca-gw
+  namespace: kgateway-base
+spec:
+  kube:
+    podTemplate:
+      extraVolumes:
+      - name: system-ca
+        configMap:
+          name: system-ca-sni-ca
+    envoyContainer:
+      extraVolumeMounts:
+      - name: system-ca
+        mountPath: /etc/ssl/certs/ca-certificates.crt
+        subPath: ca.crt
+        readOnly: true
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: system-ca-gw
+  namespace: kgateway-base
+spec:
+  gatewayClassName: kgateway
+  infrastructure:
+    parametersRef:
+      group: gateway.kgateway.dev
+      kind: GatewayParameters
+      name: system-ca-gw
+  listeners:
+  - name: http
+    protocol: HTTP
+    port: 8080
+    allowedRoutes:
+      namespaces:
+        from: Same
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: system-ca-sni-nginx
+  namespace: kgateway-base
+data:
+  nginx.conf: |
+    user nginx;
+    worker_processes  1;
+    events {
+      worker_connections  1024;
+    }
+    http {
+      default_type text/plain;
+      server {
+        listen              8443 ssl;
+        listen              [::]:8443 ssl;
+        ssl_certificate     /etc/nginx/tls-a.crt;
+        ssl_certificate_key /etc/nginx/tls-a.key;
+        location / {
+          return 200 "served-by tls-a\n";
+        }
+      }
+      server {
+        listen              9443 ssl;
+        listen              [::]:9443 ssl;
+        ssl_certificate     /etc/nginx/tls-b.crt;
+        ssl_certificate_key /etc/nginx/tls-b.key;
+        location / {
+          return 200 "served-by tls-b\n";
+        }
+      }
+    }
+  tls-a.crt: |
+    -----BEGIN CERTIFICATE-----
+    MIIDNTCCAh2gAwIBAgIJAL/8gzKZHZK7MA0GCSqGSIb3DQEBCwUAMCExHzAdBgNV
+    BAMMFmtnYXRld2F5IGUyZSBzeXN0ZW0gY2EwHhcNMjYxMjA0MTY1MTM0WhcNMzYx
+    MjAxMTY1MTM0WjAwMS4wLAYDVQQDDCV0bHMtYS5rZ2F0ZXdheS1iYXNlLnN2Yy5j
+    bHVzdGVyLmxvY2FsMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7aG4
+    AY9AOoKeVSBwMPFQwjo2mG+ghCw1WS4f+BCJtAoZvAdtGV4BzmqkYniW/wO3p5g1
+    1pFV9o+tOSVhRmaZGCIXjyilsH9yQt0EAu2lKqaKSlgeBmEr/eQeUg7N3QzwG72J
+    RYi9zydIPLOx1ctLn+uHq7K6/N3TZ0ShLA5JNIVmAxpb0JZsaM7d0aiggiA6QgbE
+    xS8PTVTO5WWKI2p0ZS8sHe7zqEB1otu+EaM/ato93v/8j3zrHNTmanbUO26M2/kK
+    2AyK1Eu3ADmmiXUTSq3qP8bGb9Eu+WmvKofiyA20jACcihc5MPEqqWVA2yFIVLHH
+    FtxFHk2pHVAzxIN/RwIDAQABo2EwXzAwBgNVHREEKTAngiV0bHMtYS5rZ2F0ZXdh
+    eS1iYXNlLnN2Yy5jbHVzdGVyLmxvY2FsMAkGA1UdEwQCMAAwCwYDVR0PBAQDAgWg
+    MBMGA1UdJQQMMAoGCCsGAQUFBwMBMA0GCSqGSIb3DQEBCwUAA4IBAQDMcZ+3oTud
+    4qFszgP1j7EciJPHcZ9wsvHGVhbDJOqXXU4pA6FPnbz3zjf10LD/ExLXByObe6s6
+    41XgbwRtrmRuKDq/wkzqh+HNtZ5T00x9Ljgd9Se3gZEoihVoLOAIMo4Ou46fTHyF
+    rickqz91MlZTBk4cEuqKCSHYABI6JO591/0mCTKNXOIznVDwzJlUosH7yXhb1Q/I
+    RLU0CyAztKw/POClD3onxMzbBcjRuMsUrmZe/7yBfuQdQBulKOAh8sWQOrkV09Qd
+    NQbuwHTKXMJGhamMzdZYXD0KjhTszrFajsWixGwCHS4l1lLq+fAdWgTNQrPCjjn5
+    fDovdxrPGsHa
+    -----END CERTIFICATE-----
+  tls-a.key: |
+    -----BEGIN PRIVATE KEY-----
+    MIIEvwIBADANBgkqhkiG9w0BAQEFAASCBKkwggSlAgEAAoIBAQDtobgBj0A6gp5V
+    IHAw8VDCOjaYb6CELDVZLh/4EIm0Chm8B20ZXgHOaqRieJb/A7enmDXWkVX2j605
+    JWFGZpkYIhePKKWwf3JC3QQC7aUqpopKWB4GYSv95B5SDs3dDPAbvYlFiL3PJ0g8
+    s7HVy0uf64ersrr83dNnRKEsDkk0hWYDGlvQlmxozt3RqKCCIDpCBsTFLw9NVM7l
+    ZYojanRlLywd7vOoQHWi274Roz9q2j3e//yPfOsc1OZqdtQ7bozb+QrYDIrUS7cA
+    OaaJdRNKreo/xsZv0S75aa8qh+LIDbSMAJyKFzkw8SqpZUDbIUhUsccW3EUeTakd
+    UDPEg39HAgMBAAECggEBAKjc0bAyBrdNWIwvh+oPoY7T5TX/pPYnoCVmVItn3SLW
+    RqFKOancFraDK5taDBrdnmV3EVMPZiHWyYahXHW1tLbkiw9NGCjK9/wxqIcYLtWX
+    ERBxe6yW4rcBotY29O1PI1TjJCgIWrFZPcj8/LNrSqsyqO9HC/9i9rYcm9d9s2Gg
+    xyzIUa/FYHSUUzdXXSqaU7Ebfkonl/5fg+keCSda/LYquHIZQeQ/nU4ehbmkgQ9O
+    yGGkAl/Pt6F2VwUEJep9f3b1FzfcH5BDdeRhuW8EDZU8RNFvX75PFupOZpecwIZ9
+    QtvYK9MKFX8oCSQlhu/KAKYEBCXjKwDiZyq+qQx94MkCgYEA/+hTm9dulHla1SOj
+    FleHeTPH0cqFHlPpbGM7kDRwfSKy8YPSjj6egX0X+gfwve1q0IzXWx2sjEXBqmtT
+    L4z8g8guT1r5k/fDAbzsGc9IPme8vxywjAQT6oGGohPs8XfyZqBMho6YBjg9LZ3t
+    Yl75tslVKiKvky/5uK0GDQtkHq0CgYEA7bezlx/rhhuGFk2Z8zEiqSs7AAfq7msa
+    843KVprgl2cIRxYt8UwM8w4Z5LM2RSf4Ep+2p/cJz79HYxg/n5DTT3ESmr5J1TZZ
+    Xf/JHKaTYUiJwktzOw4ERVALBS7+U8uodDkeB/KMXIcBjJvG4HN/RT8EGYsgISmB
+    lJPmakZUWEMCgYEAg/BHcxjOZXRv9WXrRrCYI1AkHLDakzlWJtC+u+mdeZbzRXve
+    igIU/NP/EaUYZQPMR3vl6I9TD/tDD1dIS0LYSiViYv2Xocdi3jmGTQRGzg30DWCA
+    UaAkmIpxXI0DY7eg3XKWIeXQ0ZwbRrKe2lH3U1tYMmIxvaRFjwZ+ESmnU/0CgYEA
+    p2+59ltMWIRweKsmIY5dXIyPnSD2kAIu1JftifzC7sFqqi9sIsavZE9tW5IDSsix
+    SeTnEf3GEmcnUBwXTDwFKrJ5KTeY563FWpk8vYpyypX+OjVMr67awTt016zXBIyx
+    VVOZ3H0x8kZBiBl9BkEzxsFxENDWy6ThmZZnODnbVOMCgYBfTVOboA8vU8EnUYaC
+    PndYk+286JjQek97rigJSik/g7zVTPQFX4gaqbxzEBwlFD3ZVihMWWAwnX8p5k85
+    Erj5/92ibeIQtw6Tc8afY50LCaQm5pbbM+L9ilUGALd520Ioj2t8AsqBf8TYThtl
+    CByTpMyqHCCU6+5qupIAO6imOw==
+    -----END PRIVATE KEY-----
+  tls-b.crt: |
+    -----BEGIN CERTIFICATE-----
+    MIIDNTCCAh2gAwIBAgIJAL/8gzKZHZK8MA0GCSqGSIb3DQEBCwUAMCExHzAdBgNV
+    BAMMFmtnYXRld2F5IGUyZSBzeXN0ZW0gY2EwHhcNMjYxMjA0MTY1MTM0WhcNMzYx
+    MjAxMTY1MTM0WjAwMS4wLAYDVQQDDCV0bHMtYi5rZ2F0ZXdheS1iYXNlLnN2Yy5j
+    bHVzdGVyLmxvY2FsMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA16Pd
+    WTT5ruYrS12QzlujjUw/iBcbfyBGOG1t0K9WQ3XZ5FxDWPLR4JblL5hCaODxx3kL
+    E6KA4D4LMZROBxNqJuyXxMfwYALhi37/4odRz+waRKF9jTcpc2SUPNt33fKF7TxM
+    VtBFnFqH0dy23nUfGn8RfGdA+J4SNyUdDeeNeibvDXIEm3pDbw0EWlQg8R889kYv
+    GYUX91U28Bd+Le3bg8tRIXGxcSEIRadwYoxpycZqVGqxoPHpOUlgZIXXzflmAV98
+    dHnNkzmamveka8lJk2Dw18nkOZ/+VzPoFZXpnCUQWoxxDGjHE46thRdTIhMeX+Js
+    LOmOilQXUVj0hgVf+wIDAQABo2EwXzAwBgNVHREEKTAngiV0bHMtYi5rZ2F0ZXdh
+    eS1iYXNlLnN2Yy5jbHVzdGVyLmxvY2FsMAkGA1UdEwQCMAAwCwYDVR0PBAQDAgWg
+    MBMGA1UdJQQMMAoGCCsGAQUFBwMBMA0GCSqGSIb3DQEBCwUAA4IBAQCyKWE/Mme9
+    8U8AY4pmCPb3WpnTYSqgFjHk9dW5TH7bD2AS/9r4ocPvX/O11n9B4197JrLEdxG3
+    gBBldeU30icLWFFtT/k1yWP1BoiFGKRaYMRJ7+Mm2Zu9SMpv4QeeH9OQg61eUeFy
+    6ICh47dvU4rko8TmeJxk1fsM8G+8LWEZEsetkAMChzu1/Ql3+r8IlIvZOPua9zoI
+    n6hb5RgILeXVEq9Jd90dIQnNphlBRzAJkrVAfMHqF9THO47MnpfGjHqwj3fOmurY
+    rXB7mPpTDNfn9vYD4UMkw8qXeZ/kVWFBqjUvm6KQJ8G2DdKT2fei2ahD0QzXleQN
+    v+0Ples0CtAf
+    -----END CERTIFICATE-----
+  tls-b.key: |
+    -----BEGIN PRIVATE KEY-----
+    MIIEvwIBADANBgkqhkiG9w0BAQEFAASCBKkwggSlAgEAAoIBAQDXo91ZNPmu5itL
+    XZDOW6ONTD+IFxt/IEY4bW3Qr1ZDddnkXENY8tHgluUvmEJo4PHHeQsTooDgPgsx
+    lE4HE2om7JfEx/BgAuGLfv/ih1HP7BpEoX2NNylzZJQ823fd8oXtPExW0EWcWofR
+    3LbedR8afxF8Z0D4nhI3JR0N5416Ju8NcgSbekNvDQRaVCDxHzz2Ri8ZhRf3VTbw
+    F34t7duDy1EhcbFxIQhFp3BijGnJxmpUarGg8ek5SWBkhdfN+WYBX3x0ec2TOZqa
+    96RryUmTYPDXyeQ5n/5XM+gVlemcJRBajHEMaMcTjq2FF1MiEx5f4mws6Y6KVBdR
+    WPSGBV/7AgMBAAECggEBAKPh/mRAlY1tkfO6DUY3cOn+y73SyevojFVwHOhfiPDG
+    DS23TNu51vWX2GA+mCH66uVNQbTPaKCDpqAsdMx93cvtPT6pMS7WobEReMkhTHT3
+    m9MS5EdBZ/gxtVM2/DcqjMwKan4D1ROJ3fUJh9UzL8tETPa9xivsfi14wEcD9oqg
+    y9aXu3xGt2qFHnSpA1nrnll8GTosu0bGpSfF3iYxTmRcKQt4FcUWnjGg1BqbLeEf
+    apm0kY5wGYteJUC3Z4Lq7iGosx3F61KPEfiezC3C6h3OIBDCagGZqLwwEhQkX9zw
+    GO6jD03RIh6Gmgrhnc1FllAJT3K0M2xkEXimW0voxUkCgYEA//Ui5OWQabf5pIqO
+    lNu8ziEUQi3c7myO0/Dqg76G4EKuHMpxkWHzFf1Q3GbzdisCbM38aU1i7rO5KiSY
+    5blUqc8kegMIJI8KEcYIm5uEnFXnNo+nDJJnkCKC6BoAJ6pr6xKbAj820lTpY4jr
+    Ik7NImlLVU3PNgNQNUq+YtnNsCUCgYEA160EYpMhkrJettM5JbQSc1RiGPex0VWu
+    SU5DJZQjtp+wfqigKHZIXR42QpdZPFZK1eAyfUrbyId8uo4WwH1kIyt850gj2lNV
+    AZ/u0dB70UrbwA3uGoxTS3Ik8r3OkseKb3iJAcqTo5ag2GMQTbeGyhqFBTNeBCtX
+    9gwDBBgvRZ8CgYEA8zm59/OiAKQf6Vj1VsVcrDBI9P5qFHM6YnJsF9dEifUzSQ6j
+    TvjaK4o1fcujDSafvk8bzeEI4zYL/d0bIim0J009J2icI0l90xfxdBUbtgf3mCR4
+    JH03RoNVDEQw44CR3qcmf8McUFD6G2ivsEFbs5iFSsGO54/Md2fYdUztpbUCgYBe
+    lyRQM2VLGG3P003CCnr5F+46MxBK1kAtKGTsq08KfnkC4+PyOwY7yM9VX1mky9fg
+    e4bJSraf+UQr8btqytPLVPxf11TaISgsIT+1x7E2NpWwYqul+xthAHvR9osN9vPx
+    NbUpEvazjZGXtcLlwvMb2ouynzfBrlzSrav49L5u0wKBgQDvEd71wBd4XzEPaQac
+    ID39DEIPascZHCvzWjy/WyDxIn91wRq1CR5OgZUI1RhswKKVdGQiP7+bDmH/UuwB
+    gnKCBsf1kCUpcUH/9hRap+whJi3e0fn9GElIEL6kqiG9FeFPRGOox+5YubpO9LVf
+    bqDozCOmo9X+I5Iq2Ft/S8PYTw==
+    -----END PRIVATE KEY-----
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: system-ca-sni-nginx
+  namespace: kgateway-base
+  labels:
+    app.kubernetes.io/name: system-ca-sni-nginx
+spec:
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: nginx
+    image: nginx:1.28.0
+    ports:
+    - containerPort: 8443
+      name: https-a
+    - containerPort: 9443
+      name: https-b
+    volumeMounts:
+    - name: nginx-conf
+      mountPath: /etc/nginx/
+      readOnly: true
+  volumes:
+  - name: nginx-conf
+    configMap:
+      name: system-ca-sni-nginx
+---
+# Serves the tls-a certificate; the policy sni is tls-a.
+apiVersion: v1
+kind: Service
+metadata:
+  name: tls-a
+  namespace: kgateway-base
+spec:
+  selector:
+    app.kubernetes.io/name: system-ca-sni-nginx
+  ports:
+  - name: https
+    port: 443
+    targetPort: https-a
+---
+# Serves the tls-b certificate; reached through the dynamic forward proxy.
+apiVersion: v1
+kind: Service
+metadata:
+  name: tls-b
+  namespace: kgateway-base
+spec:
+  selector:
+    app.kubernetes.io/name: system-ca-sni-nginx
+  ports:
+  - name: https
+    port: 443
+    targetPort: https-b
+---
+# Serves the tls-b certificate under the tls-c name.
+apiVersion: v1
+kind: Service
+metadata:
+  name: tls-c
+  namespace: kgateway-base
+spec:
+  selector:
+    app.kubernetes.io/name: system-ca-sni-nginx
+  ports:
+  - name: https
+    port: 443
+    targetPort: https-b
+---
+# Serves the tls-b certificate while the policy sni is tls-a.
+apiVersion: v1
+kind: Service
+metadata:
+  name: tls-b-policy-a
+  namespace: kgateway-base
+spec:
+  selector:
+    app.kubernetes.io/name: system-ca-sni-nginx
+  ports:
+  - name: https
+    port: 443
+    targetPort: https-b
+---
+# Serves the tls-a certificate while the policy requires a SAN it does not have.
+apiVersion: v1
+kind: Service
+metadata:
+  name: tls-a-sans
+  namespace: kgateway-base
+spec:
+  selector:
+    app.kubernetes.io/name: system-ca-sni-nginx
+  ports:
+  - name: https
+    port: 443
+    targetPort: https-a
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: Backend
+metadata:
+  name: system-ca-dfp
+  namespace: kgateway-base
+spec:
+  type: DynamicForwardProxy
+  dynamicForwardProxy: {}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: system-ca-sni
+  namespace: kgateway-base
+spec:
+  parentRefs:
+  - name: system-ca-gw
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /dfp
+    backendRefs:
+    - name: system-ca-dfp
+      group: gateway.kgateway.dev
+      kind: Backend
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /tls-a
+    backendRefs:
+    - name: tls-a
+      port: 443
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /tls-b-policy-a
+    backendRefs:
+    - name: tls-b-policy-a
+      port: 443
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /tls-a-sans
+    backendRefs:
+    - name: tls-a-sans
+      port: 443
+---
+# The dynamic forward proxy Backend and two Services, all with sni tls-a.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: system-ca-sni
+  namespace: kgateway-base
+spec:
+  targetRefs:
+  - name: system-ca-dfp
+    group: gateway.kgateway.dev
+    kind: Backend
+  - name: tls-a
+    group: ""
+    kind: Service
+  - name: tls-b-policy-a
+    group: ""
+    kind: Service
+  tls:
+    wellKnownCACertificates: System
+    sni: tls-a.kgateway-base.svc.cluster.local
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: system-ca-sans
+  namespace: kgateway-base
+spec:
+  targetRefs:
+  - name: tls-a-sans
+    group: ""
+    kind: Service
+  tls:
+    wellKnownCACertificates: System
+    sni: tls-a.kgateway-base.svc.cluster.local
+    verifySubjectAltNames:
+    - other.kgateway-base.svc.cluster.local
