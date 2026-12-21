@@ -25,6 +25,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
+	apiannotations "github.com/kgateway-dev/kgateway/v2/api/annotations"
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/endpoints"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/extensions2/pluginutils"
@@ -172,6 +173,11 @@ func NewPlugin(ctx context.Context, commoncol *collections.CommonCollections, v 
 			errs = append(errs, err)
 		}
 
+		precedenceWeight, err := pluginsdkutils.ParsePrecedenceWeightAnnotation(b.Annotations, apiannotations.PolicyPrecedenceWeight)
+		if err != nil {
+			errs = append(errs, err)
+		}
+
 		pol := &ir.PolicyWrapper{
 			ObjectSource: ir.ObjectSource{
 				Group:     gk.Group,
@@ -179,10 +185,11 @@ func NewPlugin(ctx context.Context, commoncol *collections.CommonCollections, v 
 				Namespace: b.Namespace,
 				Name:      b.Name,
 			},
-			Policy:     redactPolicyCredentials(b),
-			PolicyIR:   policyIR,
-			TargetRefs: pluginsdkutils.TargetRefsToPolicyRefs(b.Spec.TargetRefs, b.Spec.TargetSelectors),
-			Errors:     errs,
+			Policy:           redactPolicyCredentials(b),
+			PolicyIR:         policyIR,
+			TargetRefs:       pluginsdkutils.TargetRefsToPolicyRefs(b.Spec.TargetRefs, b.Spec.TargetSelectors),
+			Errors:           errs,
+			PrecedenceWeight: precedenceWeight,
 		}
 
 		return pol
