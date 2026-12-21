@@ -7,7 +7,7 @@ Clusters:
       - endpoint:
           address:
             pipe:
-              path: '@tunnel_d06a943ef9d329b5'
+              path: '@tunnel_ad054a114f011a05c5fd6f40e2b5358aee0d81a146b68fa70b987590f2a96edb'
           hostname: api.example.com
   name: backend_default_api_0
   type: STATIC
@@ -19,7 +19,7 @@ Clusters:
       - endpoint:
           address:
             pipe:
-              path: '@tunnel_b13260c9343385aa'
+              path: '@tunnel_28938ee00b5394fd823fd7f5713e6fcd934e99ab1fd561065c01944f14f5b45d'
           hostname: external.example.com
   name: backend_default_external_0
   transportSocket:
@@ -110,7 +110,7 @@ Listeners:
   name: listener~8080
 - address:
     pipe:
-      path: '@tunnel_d06a943ef9d329b5'
+      path: '@tunnel_ad054a114f011a05c5fd6f40e2b5358aee0d81a146b68fa70b987590f2a96edb'
   filterChains:
   - filters:
     - name: envoy.filters.network.tcp_proxy
@@ -139,7 +139,7 @@ Listeners:
   statPrefix: tunnel_backend_default_api_0
 - address:
     pipe:
-      path: '@tunnel_b13260c9343385aa'
+      path: '@tunnel_28938ee00b5394fd823fd7f5713e6fcd934e99ab1fd561065c01944f14f5b45d'
   filterChains:
   - filters:
     - name: envoy.filters.network.tcp_proxy
