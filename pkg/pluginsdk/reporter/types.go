@@ -2,6 +2,7 @@ package reporter
 
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
@@ -134,7 +135,9 @@ type PolicyReporter interface {
 
 type Reporter interface {
 	Gateway(gateway *gwv1.Gateway) GatewayReporter
-	ListenerSet(listenerSet client.Object) ListenerSetReporter
+	// ListenerSet returns the reporter for the ListenerSet of the given kind. The kind is passed
+	// in because it cannot be read from the object: see ir.ListenerSet.GVK.
+	ListenerSet(gvk schema.GroupVersionKind, listenerSet client.Object) ListenerSetReporter
 	Route(obj metav1.Object) RouteReporter
 	Policy(ref PolicyKey, observedGeneration int64) PolicyReporter
 	Backend(obj metav1.Object) BackendReporter
