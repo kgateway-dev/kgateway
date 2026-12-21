@@ -749,15 +749,16 @@ func getFractionPercent(f gwv1.HTTPRequestMirrorFilter) *envoycorev3.RuntimeFrac
 		}
 	}
 	if f.Fraction != nil {
-		denom := 100.0
+		denom := int64(100)
 		if f.Fraction.Denominator != nil {
-			denom = float64(*f.Fraction.Denominator)
+			denom = int64(*f.Fraction.Denominator)
 		}
-		ratio := float64(f.Fraction.Numerator) / denom
 		// use MILLION denominator to maximize precision since arbitrary fractions are allowed.
+		// Integer math avoids float rounding dropping a unit, e.g. 41/80 becoming 512499.
+		numerator := int64(f.Fraction.Numerator) * 1000000 / denom
 		return &envoycorev3.RuntimeFractionalPercent{
 			DefaultValue: &envoytype.FractionalPercent{
-				Numerator:   uint32(ratio * 1000000),
+				Numerator:   uint32(numerator), //nolint:gosec // G115: the API requires 0 <= numerator <= denominator, so this is at most 1000000
 				Denominator: envoytype.FractionalPercent_MILLION,
 			},
 		}
