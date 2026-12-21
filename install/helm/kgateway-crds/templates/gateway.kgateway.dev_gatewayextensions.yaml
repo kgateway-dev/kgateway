@@ -1331,6 +1331,14 @@ spec:
                           description: TokenSource configures where to find the JWT
                             of the current provider.
                           properties:
+                            cookie:
+                              description: |-
+                                Cookie configures retrieving the token from the request cookie with this name,
+                                for example, "access_token".
+                              maxLength: 256
+                              minLength: 1
+                              pattern: ^[A-Za-z0-9!#$%&'*+\-.^_\x60|~]+$
+                              type: string
                             header:
                               description: HeaderSource configures retrieving token
                                 from a header
@@ -1356,9 +1364,9 @@ spec:
                               type: string
                           type: object
                           x-kubernetes-validations:
-                          - message: exactly one of the fields in [header queryParameter]
-                              must be set
-                            rule: '[has(self.header),has(self.queryParameter)].filter(x,x==true).size()
+                          - message: exactly one of the fields in [header queryParameter
+                              cookie] must be set
+                            rule: '[has(self.header),has(self.queryParameter),has(self.cookie)].filter(x,x==true).size()
                               == 1'
                       required:
                       - jwks

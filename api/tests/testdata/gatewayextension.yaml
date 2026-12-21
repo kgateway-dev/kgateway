@@ -226,3 +226,64 @@ spec:
         name: ext-proc
         port: 80
     messageTimeout: 2h
+---
+# GatewayExtension: jwt provider accepts a cookie token source
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: jwt-token-source-cookie
+spec:
+  jwt:
+    providers:
+    - name: example
+      issuer: https://example.com
+      tokenSource:
+        cookie: access_token
+      jwks:
+        remote:
+          url: https://example.com/jwks
+          backendRef:
+            name: jwks
+            port: 80
+---
+# GatewayExtension: jwt provider rejects a cookie name with separator characters
+_err: should match
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: jwt-token-source-cookie-invalid
+spec:
+  jwt:
+    providers:
+    - name: example
+      issuer: https://example.com
+      tokenSource:
+        cookie: "access token;"
+      jwks:
+        remote:
+          url: https://example.com/jwks
+          backendRef:
+            name: jwks
+            port: 80
+---
+# GatewayExtension: jwt provider rejects both a cookie and a header token source
+_err: exactly one of the fields in [header queryParameter cookie] must be set
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: jwt-token-source-cookie-and-header
+spec:
+  jwt:
+    providers:
+    - name: example
+      issuer: https://example.com
+      tokenSource:
+        cookie: access_token
+        header:
+          header: Authorization
+      jwks:
+        remote:
+          url: https://example.com/jwks
+          backendRef:
+            name: jwks
+            port: 80

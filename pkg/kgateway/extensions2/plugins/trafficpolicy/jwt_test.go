@@ -15,6 +15,7 @@ import (
 	"istio.io/istio/pkg/kube/krt"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
@@ -440,6 +441,36 @@ func TestConvertJwtValidationConfig(t *testing.T) {
 			},
 		},
 		{
+			name: "provider with cookie",
+			providers: []kgateway.NamedJWTProvider{
+				{
+					Name: "test-provider",
+					JWTProvider: kgateway.JWTProvider{
+						Issuer: "test-issuer",
+						TokenSource: &kgateway.JWTTokenSource{
+							Cookie: ptr.To(kgateway.CookieName("access_token")),
+						},
+						JWKS: kgateway.JWKS{
+							LocalJWKS: &kgateway.LocalJWKS{
+								Inline: new(`{"keys":[{"kty":"RSA","kid":"test-key","use":"sig","alg":"RS256","n":"test-n","e":"AQAB"}]}`),
+							},
+						},
+					},
+				},
+			},
+			expectedError: false,
+			expectedConfig: &jwtauthnv3.JwtAuthentication{
+				Providers: map[string]*jwtauthnv3.JwtProvider{
+					"test-ext_test-ns_test-provider": {
+						Issuer:            "test-issuer",
+						Audiences:         nil,
+						PayloadInMetadata: PayloadInMetadata,
+						FromCookies:       []string{"access_token"},
+					},
+				},
+			},
+		},
+		{
 			name: "provider with clock skew",
 			providers: []kgateway.NamedJWTProvider{
 				{
@@ -654,6 +685,7 @@ func TestConvertJwtValidationConfig(t *testing.T) {
 					}
 				}
 				assert.Equal(t, expectedProvider.FromParams, actualProvider.FromParams)
+				assert.Equal(t, expectedProvider.FromCookies, actualProvider.FromCookies)
 
 				// Check JWKS source
 				if expectedProvider.JwksSourceSpecifier != nil {
