@@ -216,11 +216,12 @@ type OAuth2JWTConfig struct {
 	// CacheDuration specifies the duration after which the cached JWKS expires.
 	// It applies to the JWKS shared by the access and ID token.
 	// If unspecified, Envoy's default cache duration of 10 minutes is used.
+	// Envoy truncates the value to whole seconds, so it must be at least 1s.
 	// +optional
 	// +kubebuilder:validation:Type=string
 	// +kubebuilder:validation:MaxLength=32
 	// +kubebuilder:validation:XValidation:rule="matches(self, '^([0-9]{1,5}(h|m|s|ms)){1,4}$')",message="invalid duration value"
-	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1ms')",message="cacheDuration must be at least 1ms."
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1s')",message="cacheDuration must be at least 1s."
 	CacheDuration *metav1.Duration `json:"cacheDuration,omitempty"`
 
 	// AsyncFetch configures fetching the JWKS asynchronously and caching it on a timer,

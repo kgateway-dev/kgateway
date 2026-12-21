@@ -279,6 +279,49 @@ spec:
       cacheDuration: 10x
       idToken: {}
 ---
+# GatewayExtension: oauth2 jwt rejects a subsecond cacheDuration, which Envoy truncates to zero
+_err: cacheDuration must be at least 1s.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: oauth2-jwt-cache-duration-subsecond
+spec:
+  oauth2:
+    backendRef:
+      name: oauth-provider
+      port: 443
+    tokenEndpoint: https://auth.example.com/token
+    authorizationEndpoint: https://auth.example.com/auth
+    credentials:
+      clientID: client-id
+      clientSecretRef:
+        name: oauth-client-secret
+    jwt:
+      jwksURI: https://auth.example.com/.well-known/jwks.json
+      cacheDuration: 500ms
+      idToken: {}
+---
+# GatewayExtension: oauth2 jwt accepts the minimum cacheDuration
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: oauth2-jwt-cache-duration-minimum
+spec:
+  oauth2:
+    backendRef:
+      name: oauth-provider
+      port: 443
+    tokenEndpoint: https://auth.example.com/token
+    authorizationEndpoint: https://auth.example.com/auth
+    credentials:
+      clientID: client-id
+      clientSecretRef:
+        name: oauth-client-secret
+    jwt:
+      jwksURI: https://auth.example.com/.well-known/jwks.json
+      cacheDuration: 1s
+      idToken: {}
+---
 # GatewayExtension: oauth2 jwt rejects a zero timeout
 _err: timeout must be at least 1ms.
 apiVersion: gateway.kgateway.dev/v1alpha1
