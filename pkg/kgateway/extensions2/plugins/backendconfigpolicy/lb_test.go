@@ -386,6 +386,60 @@ func TestApplyLoadBalancerConfig(t *testing.T) {
 			}(),
 		},
 		{
+			name: "RingHash: HashBalanceFactor only",
+			config: &kgateway.LoadBalancer{
+				RingHash: &kgateway.LoadBalancerRingHashConfig{
+					HashBalanceFactor: new(uint32(150)),
+				},
+			},
+			expected: func() *envoyclusterv3.Cluster {
+				msg, _ := utils.MessageToAny(&ringhashv3.RingHash{
+					ConsistentHashingLbConfig: &envoycommonv3.ConsistentHashingLbConfig{
+						HashBalanceFactor: &wrapperspb.UInt32Value{Value: 150},
+					},
+				})
+				return &envoyclusterv3.Cluster{
+					Name: "test",
+					LoadBalancingPolicy: &envoyclusterv3.LoadBalancingPolicy{
+						Policies: []*envoyclusterv3.LoadBalancingPolicy_Policy{{
+							TypedExtensionConfig: &envoycorev3.TypedExtensionConfig{
+								Name:        "envoy.load_balancing_policies.ring_hash",
+								TypedConfig: msg,
+							},
+						}},
+					},
+					CommonLbConfig: &envoyclusterv3.Cluster_CommonLbConfig{},
+				}
+			}(),
+		},
+		{
+			name: "Maglev: HashBalanceFactor only",
+			config: &kgateway.LoadBalancer{
+				Maglev: &kgateway.LoadBalancerMaglevConfig{
+					HashBalanceFactor: new(uint32(125)),
+				},
+			},
+			expected: func() *envoyclusterv3.Cluster {
+				msg, _ := utils.MessageToAny(&maglevv3.Maglev{
+					ConsistentHashingLbConfig: &envoycommonv3.ConsistentHashingLbConfig{
+						HashBalanceFactor: &wrapperspb.UInt32Value{Value: 125},
+					},
+				})
+				return &envoyclusterv3.Cluster{
+					Name: "test",
+					LoadBalancingPolicy: &envoyclusterv3.LoadBalancingPolicy{
+						Policies: []*envoyclusterv3.LoadBalancingPolicy_Policy{{
+							TypedExtensionConfig: &envoycorev3.TypedExtensionConfig{
+								Name:        "envoy.load_balancing_policies.maglev",
+								TypedConfig: msg,
+							},
+						}},
+					},
+					CommonLbConfig: &envoyclusterv3.Cluster_CommonLbConfig{},
+				}
+			}(),
+		},
+		{
 			name: "CloseConnectionsOnHostSetChange",
 			config: &kgateway.LoadBalancer{
 				CloseConnectionsOnHostSetChange: new(true),

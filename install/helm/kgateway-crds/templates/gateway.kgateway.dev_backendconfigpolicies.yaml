@@ -569,6 +569,19 @@ spec:
                   maglev:
                     description: Maglev configures the maglev load balancer type.
                     properties:
+                      hashBalanceFactor:
+                        description: |-
+                          HashBalanceFactor sets a load threshold per host, as a percentage of the average
+                          number of active requests per host. For example, 150 means 1.5 times the average.
+                          While a host is over the threshold, new requests that hash to it go to another
+                          host, whatever their key, so one key's requests can run on several hosts at once.
+                          If not specified, load is not bounded. Must be between 100 and 10000, and typical
+                          values are between 120 and 200.
+                          See [Envoy documentation](https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/load_balancing_policies/common/v3/common.proto).
+                        format: uint32
+                        maximum: 10000
+                        minimum: 100
+                        type: integer
                       hashPolicies:
                         description: HashPolicies specifies the hash policies for
                           hashing load balancers (RingHash, Maglev).
@@ -660,6 +673,19 @@ spec:
                   ringHash:
                     description: RingHash configures the ring hash load balancer type.
                     properties:
+                      hashBalanceFactor:
+                        description: |-
+                          HashBalanceFactor sets a load threshold per host, as a percentage of the average
+                          number of active requests per host. For example, 150 means 1.5 times the average.
+                          While a host is over the threshold, new requests that hash to it go to another
+                          host, whatever their key, so one key's requests can run on several hosts at once.
+                          If not specified, load is not bounded. Must be between 100 and 10000, and typical
+                          values are between 120 and 200.
+                          See [Envoy documentation](https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/load_balancing_policies/common/v3/common.proto).
+                        format: uint32
+                        maximum: 10000
+                        minimum: 100
+                        type: integer
                       hashPolicies:
                         description: HashPolicies specifies the hash policies for
                           hashing load balancers (RingHash, Maglev).

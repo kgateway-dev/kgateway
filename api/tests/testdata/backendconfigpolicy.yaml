@@ -515,3 +515,119 @@ spec:
     ringHash:
       minimumRingSize: 16
       maximumRingSize: 16
+---
+# BackendConfigPolicy: ringHash hashBalanceFactor must be at least 100
+_err: 'spec.loadBalancer.ringHash.hashBalanceFactor in body should be greater than or equal to 100'
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: backend-config-ringhash-balance-factor-too-small
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: test-service
+  loadBalancer:
+    ringHash:
+      hashBalanceFactor: 99
+---
+# BackendConfigPolicy: ringHash hashBalanceFactor must be at most 10000
+_err: 'spec.loadBalancer.ringHash.hashBalanceFactor in body should be less than or equal to 10000'
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: backend-config-ringhash-balance-factor-too-large
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: test-service
+  loadBalancer:
+    ringHash:
+      hashBalanceFactor: 10001
+---
+# BackendConfigPolicy: ringHash hashBalanceFactor at the minimum of 100 is valid
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: backend-config-ringhash-balance-factor-min
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: test-service
+  loadBalancer:
+    ringHash:
+      hashBalanceFactor: 100
+---
+# BackendConfigPolicy: ringHash hashBalanceFactor at the maximum of 10000 is valid
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: backend-config-ringhash-balance-factor-max
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: test-service
+  loadBalancer:
+    ringHash:
+      hashBalanceFactor: 10000
+---
+# BackendConfigPolicy: maglev hashBalanceFactor must be at least 100
+_err: 'spec.loadBalancer.maglev.hashBalanceFactor in body should be greater than or equal to 100'
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: backend-config-maglev-balance-factor-too-small
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: test-service
+  loadBalancer:
+    maglev:
+      hashBalanceFactor: 99
+---
+# BackendConfigPolicy: maglev hashBalanceFactor must be at most 10000
+_err: 'spec.loadBalancer.maglev.hashBalanceFactor in body should be less than or equal to 10000'
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: backend-config-maglev-balance-factor-too-large
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: test-service
+  loadBalancer:
+    maglev:
+      hashBalanceFactor: 10001
+---
+# BackendConfigPolicy: maglev hashBalanceFactor at the minimum of 100 is valid
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: backend-config-maglev-balance-factor-min
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: test-service
+  loadBalancer:
+    maglev:
+      hashBalanceFactor: 100
+---
+# BackendConfigPolicy: maglev hashBalanceFactor at the maximum of 10000 is valid
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: backend-config-maglev-balance-factor-max
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: test-service
+  loadBalancer:
+    maglev:
+      hashBalanceFactor: 10000
