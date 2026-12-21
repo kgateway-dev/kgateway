@@ -7,7 +7,7 @@ clusters:
       - endpoint:
           address:
             pipe:
-              path: '@tunnel_e0b310a976fdec47'
+              path: '@tunnel_71e6b485cd6a1bb4a29a46394c71ac17ada8886a5517925ad1e0be13ef36c7fb'
           hostname: external.example.com
   name: backend_gwtest_external_0
   transportSocket:
@@ -72,7 +72,7 @@ listeners:
   name: listener~8080
 - address:
     pipe:
-      path: '@tunnel_e0b310a976fdec47'
+      path: '@tunnel_71e6b485cd6a1bb4a29a46394c71ac17ada8886a5517925ad1e0be13ef36c7fb'
   filterChains:
   - filters:
     - name: envoy.filters.network.tcp_proxy

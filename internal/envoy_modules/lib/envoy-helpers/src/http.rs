@@ -59,13 +59,20 @@ pub fn detect_upgrade_request(headers: &HashMap<String, Vec<String>>) -> bool {
 /// separated by ';'. For duplicate names the first occurrence wins. Cookie
 /// values may contain '=' characters; only the first '=' in each segment is
 /// used as the name/value delimiter.
+///
+/// Only SP and HTAB (HTTP optional whitespace) are trimmed around names and
+/// values. `str::trim()` must not be used here: it also strips Unicode
+/// whitespace such as U+00A0, which would fold a differently named cookie
+/// (e.g. "\u{a0}session") onto the name being looked up and, being first,
+/// shadow the real one.
 pub fn parse_cookie_string(cookie_str: &str) -> HashMap<String, String> {
+    const OWS: [char; 2] = [' ', '\t'];
     let mut cookies = HashMap::new();
     for segment in cookie_str.split(';') {
-        let pair = segment.trim();
+        let pair = segment.trim_matches(OWS);
         if let Some(eq_pos) = pair.find('=') {
-            let name = pair[..eq_pos].trim().to_string();
-            let value = pair[eq_pos + 1..].trim().to_string();
+            let name = pair[..eq_pos].trim_matches(OWS).to_string();
+            let value = pair[eq_pos + 1..].trim_matches(OWS).to_string();
             if !name.is_empty() {
                 cookies.entry(name).or_insert(value);
             }
@@ -84,7 +91,10 @@ type CookieMaps = (
 /// single pass over the headers.
 ///
 /// - `need_exact`: build a map with original-case keys for `get_cookie()`.
-/// - `need_insensitive`: build a map with lowercase keys for `get_cookie_i()`.
+/// - `need_insensitive`: build a map with ASCII-lowercased keys for
+///   `get_cookie_i()`. Only ASCII letters are folded so that a non-ASCII
+///   character (e.g. U+212A KELVIN SIGN, which `to_lowercase()` maps to 'k')
+///   cannot turn one cookie name into another.
 ///
 /// When both flags are true the headers are iterated only once. Returns
 /// `(exact_map, insensitive_map)` where each is `None` if its flag was false.
@@ -107,7 +117,7 @@ pub fn parse_cookie_maps(
         for cookie_str in cookie_values {
             for (name, value) in parse_cookie_string(cookie_str) {
                 if let Some(ref mut m) = insensitive_m {
-                    m.entry(name.to_lowercase())
+                    m.entry(name.to_ascii_lowercase())
                         .or_insert_with(|| value.clone());
                 }
                 if let Some(ref mut m) = exact_m {
