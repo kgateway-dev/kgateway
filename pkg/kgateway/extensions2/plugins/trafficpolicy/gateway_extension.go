@@ -331,6 +331,19 @@ func ResolveExtGrpcService(
 	if grpcService.RequestTimeout != nil {
 		envoyGrpcService.Timeout = durationpb.New(grpcService.RequestTimeout.Duration)
 	}
+	if grpcService.InitialMetadata != nil {
+		envoyGrpcService.InitialMetadata = make([]*envoycorev3.HeaderValue, len(grpcService.InitialMetadata))
+		for i, metadata := range grpcService.InitialMetadata {
+			value := ""
+			if metadata.Value != nil {
+				value = *metadata.Value
+			}
+			envoyGrpcService.InitialMetadata[i] = &envoycorev3.HeaderValue{
+				Key:   metadata.Key,
+				Value: value,
+			}
+		}
+	}
 	return envoyGrpcService, nil
 }
 

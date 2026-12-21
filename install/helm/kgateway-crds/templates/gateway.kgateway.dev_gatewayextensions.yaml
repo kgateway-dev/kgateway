@@ -166,6 +166,26 @@ spec:
                         - message: Must have port for Service reference
                           rule: '(size(self.group) == 0 && self.kind == ''Service'')
                             ? has(self.port) : true'
+                      initialMetadata:
+                        description: |-
+                          Additional metadata to include in streams initiated to the GrpcService.
+                          This can be used for scenarios in which additional ad hoc authorization headers (e.g. x-foo-bar: baz-key) are to be injected
+                        items:
+                          description: |-
+                            Header name/value pair.
+                            Ref: https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/core/v3/base.proto#envoy-v3-api-msg-config-core-v3-headervalue
+                          properties:
+                            key:
+                              description: Header name.
+                              minLength: 1
+                              type: string
+                            value:
+                              description: Header value.
+                              type: string
+                          required:
+                          - key
+                          type: object
+                        type: array
                       requestTimeout:
                         description: RequestTimeout is the timeout for the gRPC request.
                           This is the timeout for a specific request.
@@ -784,6 +804,26 @@ spec:
                         - message: Must have port for Service reference
                           rule: '(size(self.group) == 0 && self.kind == ''Service'')
                             ? has(self.port) : true'
+                      initialMetadata:
+                        description: |-
+                          Additional metadata to include in streams initiated to the GrpcService.
+                          This can be used for scenarios in which additional ad hoc authorization headers (e.g. x-foo-bar: baz-key) are to be injected
+                        items:
+                          description: |-
+                            Header name/value pair.
+                            Ref: https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/core/v3/base.proto#envoy-v3-api-msg-config-core-v3-headervalue
+                          properties:
+                            key:
+                              description: Header name.
+                              minLength: 1
+                              type: string
+                            value:
+                              description: Header value.
+                              type: string
+                          required:
+                          - key
+                          type: object
+                        type: array
                       requestTimeout:
                         description: RequestTimeout is the timeout for the gRPC request.
                           This is the timeout for a specific request.
@@ -2014,6 +2054,26 @@ spec:
                         - message: Must have port for Service reference
                           rule: '(size(self.group) == 0 && self.kind == ''Service'')
                             ? has(self.port) : true'
+                      initialMetadata:
+                        description: |-
+                          Additional metadata to include in streams initiated to the GrpcService.
+                          This can be used for scenarios in which additional ad hoc authorization headers (e.g. x-foo-bar: baz-key) are to be injected
+                        items:
+                          description: |-
+                            Header name/value pair.
+                            Ref: https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/core/v3/base.proto#envoy-v3-api-msg-config-core-v3-headervalue
+                          properties:
+                            key:
+                              description: Header name.
+                              minLength: 1
+                              type: string
+                            value:
+                              description: Header value.
+                              type: string
+                          required:
+                          - key
+                          type: object
+                        type: array
                       requestTimeout:
                         description: RequestTimeout is the timeout for the gRPC request.
                           This is the timeout for a specific request.
