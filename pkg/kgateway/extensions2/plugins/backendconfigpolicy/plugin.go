@@ -3,6 +3,7 @@ package backendconfigpolicy
 import (
 	"context"
 	"fmt"
+	"hash"
 	"hash/fnv"
 	"slices"
 	"time"
@@ -152,6 +153,123 @@ func (d *BackendConfigPolicyIR) Equals(other any) bool {
 		return false
 	}
 	return true
+}
+
+func (d *BackendConfigPolicyIR) PolicyHash() uint64 {
+	if d == nil {
+		return 0
+	}
+	h := fnv.New64a()
+	utils.HashUint64(h, uint64(d.ct.UnixNano()))
+	hashOptionalProto(h, d.connectTimeout != nil, d.connectTimeout)
+	hashOptionalUint32(h, d.perConnectionBufferLimitBytes)
+	hashOptionalProto(h, d.tcpKeepalive != nil, d.tcpKeepalive)
+	hashOptionalProto(h, d.commonHttpProtocolOptions != nil, d.commonHttpProtocolOptions)
+	hashOptionalProto(h, d.http1ProtocolOptions != nil, d.http1ProtocolOptions)
+	hashOptionalProto(h, d.http2ProtocolOptions != nil, d.http2ProtocolOptions)
+	hashOptionalProto(h, d.tlsConfig != nil, d.tlsConfig)
+	if d.loadBalancerConfig != nil {
+		h.Write([]byte{1})
+		lb := d.loadBalancerConfig
+		hashOptionalProto(h, lb.commonLbConfig != nil, lb.commonLbConfig)
+		hashOptionalProto(h, lb.loadBalancingPolicy != nil, lb.loadBalancingPolicy)
+		hashBool(h, lb.useHostnameForHashing)
+		hashBool(h, lb.hasZoneAware)
+		hashOptionalUint32(h, lb.zoneAwareForceMinEndpoints)
+	} else {
+		h.Write([]byte{0})
+	}
+	hashOptionalProto(h, d.healthCheck != nil, d.healthCheck)
+	hashOptionalProto(h, d.outlierDetection != nil, d.outlierDetection)
+	hashOptionalProto(h, d.circuitBreakers != nil, d.circuitBreakers)
+	hashOptionalProto(h, d.dnsRefreshRate != nil, d.dnsRefreshRate)
+	hashOptionalProto(h, d.dnsJitter != nil, d.dnsJitter)
+	hashOptionalBool(h, d.respectDnsTtl)
+	if d.dnsLookupFamily != nil {
+		h.Write([]byte{1})
+		utils.HashUint64(h, uint64(*d.dnsLookupFamily))
+	} else {
+		h.Write([]byte{0})
+	}
+	hashOptionalProto(h, d.upstreamProxyProtocol != nil, d.upstreamProxyProtocol)
+	if d.tunnel != nil {
+		h.Write([]byte{1})
+		utils.HashStringField(h, d.tunnel.source.Group)
+		utils.HashStringField(h, d.tunnel.source.Kind)
+		utils.HashStringField(h, d.tunnel.source.Namespace)
+		utils.HashStringField(h, d.tunnel.source.Name)
+		hashOptionalStringPointer(h, d.tunnel.proxy.Group)
+		hashOptionalStringPointer(h, d.tunnel.proxy.Kind)
+		hashOptionalStringPointer(h, d.tunnel.proxy.Namespace)
+		utils.HashStringField(h, string(d.tunnel.proxy.Name))
+		if d.tunnel.proxy.Port != nil {
+			h.Write([]byte{1})
+			utils.HashUint64(h, uint64(*d.tunnel.proxy.Port))
+		} else {
+			h.Write([]byte{0})
+		}
+		utils.HashUint64(h, uint64(len(d.tunnel.headers)))
+		for _, header := range d.tunnel.headers {
+			utils.HashStringField(h, string(header.Name))
+			utils.HashStringField(h, header.Value)
+		}
+	} else {
+		h.Write([]byte{0})
+	}
+	if d.sessionPersistence != nil {
+		h.Write([]byte{1})
+		sp := d.sessionPersistence
+		hashOptionalProto(h, sp.perRoute != nil, sp.perRoute)
+		hashOptionalProto(h, sp.cookieState != nil, sp.cookieState)
+		hashBool(h, sp.absoluteTimeoutIgnored)
+	} else {
+		h.Write([]byte{0})
+	}
+	return h.Sum64()
+}
+
+func hashOptionalProto(h hash.Hash, present bool, msg proto.Message) {
+	if !present {
+		h.Write([]byte{0})
+		return
+	}
+	h.Write([]byte{1})
+	utils.HashProtoWithHasher(h, msg)
+}
+
+func hashBool(h hash.Hash, value bool) {
+	if value {
+		h.Write([]byte{1})
+		return
+	}
+	h.Write([]byte{0})
+}
+
+func hashOptionalBool(h hash.Hash, value *bool) {
+	if value == nil {
+		h.Write([]byte{0})
+		return
+	}
+	h.Write([]byte{1})
+	hashBool(h, *value)
+}
+
+func hashOptionalUint32(h hash.Hash, value *uint32) {
+	if value == nil {
+		h.Write([]byte{0})
+		return
+	}
+	h.Write([]byte{1})
+	utils.HashUint64(h, uint64(*value))
+}
+
+func hashOptionalStringPointer[T ~string](h hash.Hash, value *T) {
+	if value == nil {
+		h.Write([]byte{0})
+		return
+	}
+	h.Write([]byte{1})
+	utils.HashStringField(h, string(*value))
 }
 
 func NewPlugin(ctx context.Context, commoncol *collections.CommonCollections, v validator.Validator) sdk.Plugin {
