@@ -42,9 +42,11 @@ runs:
         # Doesn't really matter, but using the same as `go build` means we can re-use the same Go cache.
         CGO_ENABLED: 0
         ENVTEST_K8S_VERSION: ${{ inputs.envtest-k8s-version }}
-        GOTESTSUM_ARGS: --format=standard-verbose --rerun-fails-report=${{ runner.temp }}/rerun-report.txt
       shell: bash
-      run: make e2e-test
+      run: |
+        # Callers may set GOTESTSUM_ARGS, for example to allow more reruns; add to it.
+        export GOTESTSUM_ARGS="${GOTESTSUM_ARGS:---format=standard-verbose} --rerun-fails-report=$RUNNER_TEMP/rerun-report.txt"
+        make e2e-test
     - name: Report flaky tests
       if: ${{ !cancelled() }}
       shell: bash
