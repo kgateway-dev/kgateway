@@ -27,13 +27,21 @@ import (
 type connectionStartFixture struct {
 	closeStream func(sid int64)
 	request     func(sid int64) error
-	cache       envoycache.SnapshotCache
-	translator  ProxyTranslator
-	role        string
-	current     atomic.Pointer[XdsSnapWrapper]
+	// requestFirst sends any request; request sends a cold listener one.
+	requestFirst func(sid int64, req *envoydiscoveryv3.DiscoveryRequest) error
+	state        krtcollections.XDSClientState
+	cache        envoycache.SnapshotCache
+	translator   ProxyTranslator
+	role         string
+	current      atomic.Pointer[XdsSnapWrapper]
 }
 
 func newConnectionStartFixture(t *testing.T) *connectionStartFixture {
+	t.Helper()
+	return newConnectionStartFixtureWithBudget(t, time.Hour)
+}
+
+func newConnectionStartFixtureWithBudget(t *testing.T, budget time.Duration) *connectionStartFixture {
 	t.Helper()
 	// Read once per process; each new stream may wait the 1s default.
 	t.Setenv("KGW_XDS_FIRST_CONNECT_DELAY", "0s")
@@ -43,6 +51,8 @@ func newConnectionStartFixture(t *testing.T) *connectionStartFixture {
 	uccs.WaitUntilSynced(ctx.Done())
 
 	f := &connectionStartFixture{cache: newTestSnapshotCache(t), role: wellknown.GatewayApiProxyValue + "~ns~gw"}
+	f.state = state
+	f.requestFirst = cb.OnStreamRequest
 	f.closeStream = func(sid int64) { cb.OnStreamClosed(sid, nil) }
 	f.request = func(sid int64) error {
 		return cb.OnStreamRequest(sid, &envoydiscoveryv3.DiscoveryRequest{
@@ -52,9 +62,14 @@ func newConnectionStartFixture(t *testing.T) *connectionStartFixture {
 			TypeUrl: resourcev3.ListenerType,
 		})
 	}
-	f.translator = NewProxyTranslator(f.cache, state, time.Hour, true, clusterScoping{})
+	f.translator = NewProxyTranslator(f.cache, state, budget, true, clusterScoping{})
 	require.True(t, f.translator.registerConnectionStartHooks(ctx, state, func(string) *XdsSnapWrapper { return f.current.Load() }))
-	t.Cleanup(func() { f.translator.gate.clientDeparted(f.role) })
+	t.Cleanup(func() {
+		// clientDeparted ignores a client that is still connected.
+		f.translator.gate.mu.Lock()
+		defer f.translator.gate.mu.Unlock()
+		f.translator.gate.forgetConnectionLocked(f.role)
+	})
 	return f
 }
 

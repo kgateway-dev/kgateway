@@ -166,6 +166,8 @@ cluster is missing from CDS.
   expires and lasts at most this bound, so a warm client can wait for the budget
   plus the bound.
 - A client that disconnects and reconnects within the bound resumes the episode.
+  It counts as warm until its new connection's listener request arrives. A new
+  proxy that takes its place is published after one budget.
 - While withheld, the client receives no updates at all, including certificate
   rotations.
 - At the bound, the latest deferred build is published, and routes to the

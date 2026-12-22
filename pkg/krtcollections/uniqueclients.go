@@ -134,6 +134,7 @@ type callbacksCollection struct {
 type connectionStartHooks struct {
 	admitting func(resourceName string)
 	admitted  func(resourceName string)
+	warmed    func(resourceName string)
 }
 
 type callbacks struct {
@@ -200,18 +201,20 @@ type XDSClientState interface {
 // ConnectionStartHooks is implemented by NewUniquelyConnectedClients' state.
 // A key's connection starts when its stream count goes from zero to one.
 //
-// SetConnectionStartHooks registers two hooks; call it before streams connect.
+// SetConnectionStartHooks registers the hooks; call it before streams connect.
 // A later call replaces them. admitting runs under admission exclusion, with
 // no other stream of the key connected and before any watch exists. It must be
 // quick and must not take locks held by callers of this state. admitted runs
-// after that exclusion but before the first request is answered.
+// after that exclusion but before the first request is answered. warmed runs,
+// outside any lock, when a stream's listener request first marks it warm (see
+// HasPriorXDSVersion), which can be well after admitted.
 type ConnectionStartHooks interface {
-	SetConnectionStartHooks(admitting, admitted func(resourceName string))
+	SetConnectionStartHooks(admitting, admitted, warmed func(resourceName string))
 }
 
 // SetConnectionStartHooks implements ConnectionStartHooks.
-func (x *callbacks) SetConnectionStartHooks(admitting, admitted func(resourceName string)) {
-	x.hooks.Store(&connectionStartHooks{admitting: admitting, admitted: admitted})
+func (x *callbacks) SetConnectionStartHooks(admitting, admitted, warmed func(resourceName string)) {
+	x.hooks.Store(&connectionStartHooks{admitting: admitting, admitted: admitted, warmed: warmed})
 }
 
 // THIS IS THE SET OF THINGS WE RUN TRANSLATION FOR
@@ -521,8 +524,10 @@ func (x *callbacksCollection) newStream(sid int64, r *envoy_service_discovery_v3
 		return fmt.Errorf("got empty unique client name for sid %d", sid)
 	}
 	x.observeLocalClusterRequest(sid, ucc, r)
-	if hasPriorXDSVersion(r) {
-		x.markPriorXDSVersion(sid, ucc)
+	if hasPriorXDSVersion(r) && x.markPriorXDSVersion(sid, ucc) {
+		if h := x.connectionStartHooks(); h != nil && h.warmed != nil {
+			h.warmed(ucc)
+		}
 	}
 
 	nodeMd := r.GetNode().GetMetadata()
@@ -564,18 +569,19 @@ func hasPriorXDSVersion(r *envoy_service_discovery_v3.DiscoveryRequest) bool {
 	return r.GetTypeUrl() == resource.ListenerType && r.GetResponseNonce() == "" && r.GetVersionInfo() != ""
 }
 
-// markPriorXDSVersion marks stream sid warm. Each stream counts once toward
-// its resource name.
-func (x *callbacksCollection) markPriorXDSVersion(sid int64, resourceName string) {
+// markPriorXDSVersion marks stream sid warm and reports whether it was not
+// already. Each stream counts once toward its resource name.
+func (x *callbacksCollection) markPriorXDSVersion(sid int64, resourceName string) bool {
 	x.stateLock.Lock()
 	defer x.stateLock.Unlock()
 	c, ok := x.clients[sid]
 	if !ok || c.priorXDSVersion {
-		return
+		return false
 	}
 	c.priorXDSVersion = true
 	x.clients[sid] = c
 	x.priorXDSVersions[resourceName]++
+	return true
 }
 
 func (x *callbacks) HasPriorXDSVersion(resourceName string) bool {
