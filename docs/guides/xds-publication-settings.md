@@ -314,6 +314,11 @@ response, and one endpoint response carrying only the changed clusters. A
 changed cluster that still waits shows up in Envoy's log as `initial fetch timed
 out` for `ClusterLoadAssignment`.
 
+A proxy that reconnects before its snapshot is ready, after a controller restart
+for example, can get endpoints before its first CDS response on that stream. The
+server cannot tell what that first CDS response changed, so it answers the next
+endpoint request with every assignment it had already sent.
+
 ## xDS scoping
 
 ### `KGW_XDS_SCOPING_MODE` (default `ALL`)
