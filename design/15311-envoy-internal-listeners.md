@@ -377,9 +377,8 @@ Internal listeners use the existing
 retains the clusters both the public and internal routes name, since the
 internal listener and its routes are ordinary Gateway resources. A consistency
 check should be added that verifies a referenced internal Backend names a
-listener in the same snapshot. Existing update behavior applies: if kgateway
-holds back an update, a new internal listener can be published before its
-routes, which follow when the hold ends.
+listener in the same snapshot. When kgateway holds back an update, a new
+internal listener is published together with its route configuration.
 
 ### Security
 
