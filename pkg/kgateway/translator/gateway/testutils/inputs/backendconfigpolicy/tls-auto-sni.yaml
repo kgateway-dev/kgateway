@@ -1,0 +1,121 @@
+# Per-host SNI for a priorityGroups Backend: each group's hosts need their own
+# SNI, so autoHostSni sends each host's hostname (in requests and health checks)
+# and the system CA check validates the certificate against that name.
+# A second, Service backend takes its SNI from a request header with autoSni.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: example-gateway
+spec:
+  gatewayClassName: kgateway
+  listeners:
+  - name: http
+    protocol: HTTP
+    port: 8080
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: example-route
+spec:
+  parentRefs:
+  - name: example-gateway
+  hostnames:
+  - example.com
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /failover
+    backendRefs:
+    - name: priority-groups
+      kind: Backend
+      group: gateway.kgateway.dev
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /service
+    backendRefs:
+    - name: backend-service
+      port: 443
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: Backend
+metadata:
+  name: primary
+spec:
+  static:
+    hosts:
+    - host: primary.us-east.example.com
+      port: 443
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: Backend
+metadata:
+  name: dr
+spec:
+  static:
+    hosts:
+    - host: dr.eu-west.example.org
+      port: 443
+    - host: dr2.eu-west.example.org
+      port: 443
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: Backend
+metadata:
+  name: priority-groups
+spec:
+  priorityGroups:
+  - backendRefs:
+    - name: primary
+  - backendRefs:
+    - name: dr
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: priority-groups-tls
+spec:
+  targetRefs:
+  - name: priority-groups
+    group: gateway.kgateway.dev
+    kind: Backend
+  tls:
+    wellKnownCACertificates: System
+    autoHostSni: true
+  healthCheck:
+    timeout: 1s
+    interval: 1s
+    unhealthyThreshold: 1
+    healthyThreshold: 1
+    http:
+      path: /healthz
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend-service
+spec:
+  ports:
+  - name: https
+    port: 443
+    targetPort: 8443
+    appProtocol: https
+  selector:
+    app: backend
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: service-tls
+spec:
+  targetRefs:
+  - name: backend-service
+    group: ""
+    kind: Service
+  tls:
+    wellKnownCACertificates: System
+    sni: default.example.com
+    autoSni:
+      header: x-upstream-sni
