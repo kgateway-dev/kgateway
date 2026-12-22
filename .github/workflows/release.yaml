@@ -42,6 +42,11 @@ env:
   # the install commands in the GitHub release page reference images that don't exist.
   VANITY_REGISTRY: ${{ github.repository == 'kgateway-dev/kgateway' && 'cr.kgateway.dev/kgateway-dev' || format('ghcr.io/{0}', github.repository_owner) }}
   CGO_ENABLED: '0'
+  # Single source of the released image list for this workflow: the container-structure tests and
+  # the stage job's digest capture both read it, and publish derives its image set from the digests
+  # output. Adding an image also means touching .goreleaser.yaml (which builds it) and
+  # hack/release-notes/footer.md.tmpl (which advertises it).
+  IMAGES: kgateway sds envoy-wrapper
 
 permissions:
   actions: read
@@ -267,9 +272,9 @@ jobs:
   rolling-charts:
     name: Publish rolling main charts
     # Rolling-main builds publish charts directly (they are never staged/promoted). Gated on
-    # `stage` so charts never ship ahead of the images they reference, and on `helm` so the
+    # `stage` and `structure-test` so charts never ship ahead of tested images, and on `helm` so the
     # default-tag assertion runs first. Release builds (workflow_dispatch) push from `publish`.
-    needs: [setup, helm, stage]
+    needs: [setup, helm, stage, structure-test]
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-22.04
     steps:
@@ -382,16 +387,46 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  rust-module:
+    name: Build Rust module (${{ matrix.arch }})
+    needs: [setup]
+    # Each architecture builds on its own runner, so the Rust build never runs under QEMU and
+    # writes the same registry cache that each architecture's CI image builds read.
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-22.04-arm' || 'ubuntu-22.04' }}
+    strategy:
+      matrix:
+        arch: ['amd64', 'arm64']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Log into ghcr.io
+        if: ${{ github.event_name != 'pull_request' }}
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ${{ env.IMAGE_REGISTRY }}
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: "docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069" # v4.4.1
+
+      - name: Build the Rust module
+        run: make release-envoy-module
+        env:
+          GOARCH: ${{ matrix.arch }}
+          # Releases build without the cache, like the goreleaser image builds.
+          DOCKER_NO_CACHE: ${{ needs.setup.outputs.needs_release == 'true' && '1' || '' }}
+
+      - name: Upload the Rust module
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-module-${{ matrix.arch }}
+          path: _output/rust/${{ matrix.arch }}/librust_module.so
+          retention-days: 7
+          if-no-files-found: error
+
   stage:
     name: Build and stage images
-    needs: [setup]
+    needs: [setup, rust-module]
     runs-on: ubuntu-22.04
-    env:
-      # Single source of the released image list for this workflow: the container-structure tests and
-      # the digest capture below both read it, and publish derives its image set from the digests
-      # output. Adding an image also means touching .goreleaser.yaml (which builds it) and
-      # hack/release-notes/footer.md.tmpl (which advertises it).
-      IMAGES: kgateway sds envoy-wrapper
     outputs:
       # JSON object mapping image name -> staged manifest digest; publish iterates its keys.
       digests: ${{ steps.digests.outputs.digests }}
@@ -410,20 +445,18 @@ jobs:
           username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: "docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1" # v4.4.0
-        with:
-          # Pin the binfmt/QEMU emulator to a specific version. The action caches
-          # the emulator image (`cache-image: true`) under a key derived from the
-          # image ref; with the default `latest` tag that key is version-less, so a
-          # cache populated during QEMU's 8.2-era arm64 ELF-loader regression keeps
-          # getting restored even after Docker Hub's `latest` advances. That stale
-          # emulator segfaults running arm64 glibc trigger scripts
-          # (`Processing triggers for libc-bin ... qemu: uncaught target signal 11`)
-          # during cross-platform `docker build`, breaking the arm64 release image.
-          # A versioned tag gives a version-specific cache key (sidestepping the
-          # poisoned `latest` cache) and a QEMU build that contains the upstream fix.
-          image: tonistiigi/binfmt:qemu-v10.2.3
       - uses: "docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069" # v4.4.1
+
+      - name: Download the amd64 Rust module
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rust-module-amd64
+          path: _output/rust/amd64
+      - name: Download the arm64 Rust module
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rust-module-arm64
+          path: _output/rust/arm64
 
       - name: Disable Docker cache for releases
         if: ${{ needs.setup.outputs.needs_release == 'true' }}
@@ -441,31 +474,37 @@ jobs:
           GORELEASER_ARGS: ${{ needs.setup.outputs.goreleaser_args }}
           GORELEASER_CURRENT_TAG: ${{ needs.setup.outputs.version }}
 
-      - name: Install container-structure-test
+      # The structure tests run commands in the images, so each architecture is tested on its own
+      # runner. goreleaser loads every image locally, also on pull requests where nothing is pushed.
+      - name: Save the images for the container structure tests
         shell: bash
         run: |
           set -euo pipefail
-          curl -LO https://github.com/GoogleContainerTools/container-structure-test/releases/download/v1.19.3/container-structure-test-linux-amd64
-          echo "fa0fa333bb6ba5c14065e7468d2904f5c82d021d7e1c763c9a45c5f2fbe9ff5f  container-structure-test-linux-amd64" | sha256sum --check
-          chmod +x container-structure-test-linux-amd64
-          sudo mv container-structure-test-linux-amd64 /usr/local/bin/container-structure-test
-
-      - name: Run container structure tests
-        shell: bash
-        run: |
-          set -euo pipefail
+          mkdir -p _output/images
           for arch in amd64 arm64; do
+            refs=()
             for image in $IMAGES; do
-              echo "Testing ${image} (${arch})..."
-              container-structure-test test \
-                --image "${IMAGE_REGISTRY}/${image}:${STAGE_TAG}-${arch}" \
-                --platform "linux/${arch}" \
-                --config "test/container-structure/${image}.yaml"
+              refs+=("${IMAGE_REGISTRY}/${image}:${STAGE_TAG}-${arch}")
             done
+            docker save --output "_output/images/${arch}.tar" "${refs[@]}"
           done
         env:
           IMAGE_REGISTRY: ${{ env.IMAGE_REGISTRY }}
           STAGE_TAG: ${{ needs.setup.outputs.stage_tag }}
+      - name: Upload the amd64 images
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images-amd64
+          path: _output/images/amd64.tar
+          retention-days: 7
+          if-no-files-found: error
+      - name: Upload the arm64 images
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images-arm64
+          path: _output/images/arm64.tar
+          retention-days: 7
+          if-no-files-found: error
 
       # Emit one JSON object mapping image name -> staged manifest digest. publish's promote loop
       # iterates its keys, so the image set is defined once (the IMAGES env) and flows through.
@@ -500,6 +539,59 @@ jobs:
           # These become release assets in publish's final step, so catching a dist/ layout change
           # here fails the release before anything is published.
           if-no-files-found: error
+
+  structure-test:
+    name: Container structure tests (${{ matrix.arch }})
+    needs: [setup, stage]
+    # The tests run binaries inside the images, so each architecture runs on its own runner
+    # instead of under QEMU.
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-22.04-arm' || 'ubuntu-22.04' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ['amd64', 'arm64']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install container-structure-test
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$ARCH" in
+          amd64) sum=fa0fa333bb6ba5c14065e7468d2904f5c82d021d7e1c763c9a45c5f2fbe9ff5f ;;
+          arm64) sum=874d04183c4182ada9913c1f34e6d172b86c21bcd18797528107b49f9b6dbc31 ;;
+          esac
+          bin="container-structure-test-linux-${ARCH}"
+          curl -LO "https://github.com/GoogleContainerTools/container-structure-test/releases/download/v1.19.3/${bin}"
+          echo "${sum}  ${bin}" | sha256sum --check
+          chmod +x "$bin"
+          sudo mv "$bin" /usr/local/bin/container-structure-test
+        env:
+          ARCH: ${{ matrix.arch }}
+
+      - name: Download the images
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: images-${{ matrix.arch }}
+          path: _output/images
+
+      - name: Load the images
+        run: docker load --input "_output/images/${{ matrix.arch }}.tar"
+
+      - name: Run container structure tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          for image in $IMAGES; do
+            echo "Testing ${image} (${ARCH})..."
+            container-structure-test test \
+              --image "${IMAGE_REGISTRY}/${image}:${STAGE_TAG}-${ARCH}" \
+              --config "test/container-structure/${image}.yaml"
+          done
+        env:
+          ARCH: ${{ matrix.arch }}
+          IMAGE_REGISTRY: ${{ env.IMAGE_REGISTRY }}
+          STAGE_TAG: ${{ needs.setup.outputs.stage_tag }}
 
   validate:
     name: Validate release artifacts e2e (${{ matrix.arch }})
@@ -598,9 +690,9 @@ jobs:
 
   publish:
     name: Publish release
-    # Gated on the validation jobs that block a release: build + container-structure (in `stage`)
+    # Gated on the validation jobs that block a release: build (`stage`), `structure-test`
     # and conformance (`validate`). Load tests are intentionally NOT a dependency (advisory).
-    needs: [setup, helm, stage, validate, release-notes]
+    needs: [setup, helm, stage, structure-test, validate, release-notes]
     if: ${{ needs.setup.outputs.needs_release == 'true' }}
     runs-on: ubuntu-22.04
     steps:
