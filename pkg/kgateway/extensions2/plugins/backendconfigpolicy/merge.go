@@ -99,6 +99,7 @@ func mergeTLSConfig(p1, p2 *BackendConfigPolicyIR, p2Ref *ir.AttachedPolicyRef, 
 		return
 	}
 	p1.tlsConfig = p2.tlsConfig
+	p1.tlsAutoSni = p2.tlsAutoSni
 	mergeOrigins.SetOne("tls", p2Ref, p2MergeOrigins)
 }
 

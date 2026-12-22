@@ -1,0 +1,69 @@
+# HTTP protocol options from a BackendConfigPolicy on dynamic forward proxy
+# Backends. Envoy rejects a dynamic forward proxy cluster whose typed HTTP
+# protocol options do not set both auto_sni and auto_san_validation.
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: example-gateway
+spec:
+  gatewayClassName: kgateway
+  listeners:
+  - name: http
+    protocol: HTTP
+    port: 8080
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: Backend
+metadata:
+  name: dfp-common
+spec:
+  type: DynamicForwardProxy
+  dynamicForwardProxy: {}
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: Backend
+metadata:
+  name: dfp-autosni
+spec:
+  type: DynamicForwardProxy
+  dynamicForwardProxy: {}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: r
+spec:
+  parentRefs:
+  - name: example-gateway
+  rules:
+  - matches:
+    - path: {type: PathPrefix, value: /common}
+    backendRefs:
+    - {name: dfp-common, kind: Backend, group: gateway.kgateway.dev}
+  - matches:
+    - path: {type: PathPrefix, value: /autosni}
+    backendRefs:
+    - {name: dfp-autosni, kind: Backend, group: gateway.kgateway.dev}
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: common
+spec:
+  targetRefs:
+  - {name: dfp-common, kind: Backend, group: gateway.kgateway.dev}
+  commonHttpProtocolOptions:
+    idleTimeout: 30s
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: autosni
+spec:
+  targetRefs:
+  - {name: dfp-autosni, kind: Backend, group: gateway.kgateway.dev}
+  tls:
+    wellKnownCACertificates: System
+    autoSni:
+      header: x-upstream-sni
