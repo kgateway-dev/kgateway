@@ -101,6 +101,28 @@ func TestColdProxyIsPublishedAfterResumingWarmWithhold(t *testing.T) {
 	require.Eventually(t, f.isServed, 10*budget, time.Millisecond, "a cold proxy must not wait for the warm withhold bound")
 }
 
+// The same when the warm client left before its budget expired. The check at the
+// resumed expiry finds a proxy younger than a budget, and must come back when
+// that proxy's own budget is over, not a whole budget later.
+func TestColdProxyTakingOverEarlyWaitsOneBudget(t *testing.T) {
+	const budget = time.Second
+	f := newConnectionStartFixtureWithBudget(t, budget)
+	f.translator.gate.warmWithholdBound = time.Hour
+	build := f.deferredBuild("v1")
+	f.current.Store(&build)
+
+	f.subscribe(t, 1, resourcev3.ListenerType, "held")
+	time.Sleep(budget / 5)
+	f.closeStream(1)
+
+	start := time.Now()
+	f.subscribe(t, 2, resourcev3.ClusterType, "")
+	require.Eventually(t, f.isServed, 5*budget, time.Millisecond)
+	waited := time.Since(start)
+	assert.GreaterOrEqual(t, waited, budget)
+	assert.Less(t, waited, budget*3/2, "waiting past its own budget means the recheck came a whole budget later")
+}
+
 // A first publish at budget expiry ends its episode, so a later connection gets
 // a whole budget.
 func TestBoundedFirstPublishEndsItsEpisode(t *testing.T) {

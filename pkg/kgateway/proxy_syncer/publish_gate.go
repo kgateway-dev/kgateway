@@ -197,6 +197,9 @@ type pendingFirstPublish struct {
 	// cold proxy that took over the key is released after one budget, like one
 	// sharing a warm key.
 	resumedWarm bool
+	// resumedAt is when this connection resumed the episode. The connection is
+	// at least that old, which times the check that releases a cold proxy.
+	resumedAt time.Time
 	// counted means the client is in firstPublishPending, until its first
 	// publish or the entry ends.
 	counted bool
@@ -515,6 +518,7 @@ func (g *publishGate) offerColdLocked(
 			if now.Sub(ep.departedAt) < g.budget {
 				st.since = ep.since
 				st.resumedWarm = ep.warm
+				st.resumedAt = now
 			}
 		}
 		g.pending[proxyKey] = st
@@ -593,6 +597,11 @@ func (g *publishGate) firePending(
 			next := g.budget
 			if g.warmWithholdBound > 0 {
 				next = min(next, g.warmWithholdBound-withheldFor)
+			}
+			// The resumed budget can expire early in this connection. If a cold
+			// proxy took over the key, check again when its own budget is over.
+			if left := g.budget - now.Sub(st.resumedAt); st.resumedWarm && left > 0 {
+				next = min(next, left)
 			}
 			st.wrap = wrap
 			st.timer = time.AfterFunc(next, func() {
