@@ -172,12 +172,15 @@ func buildValidationContext(tlsData *tlsData, tlsConfig *kgateway.TLS, tlsContex
 	}
 
 	if tlsData.rootCA == "" {
-		// If no root CA and no SAN verification, no validation context needed
-		if len(sanMatchers) == 0 {
-			return nil
-		}
 		// Root CA is required if SAN verification is specified
-		return errors.New("a root_ca must be provided if verify_subject_alt_name is not empty")
+		if len(sanMatchers) > 0 {
+			return errors.New("a root_ca must be provided if verify_subject_alt_name is not empty")
+		}
+		if ptr.Deref(tlsConfig.AutoSniSanValidation, false) {
+			return errors.New("a root_ca must be provided if autoSniSanValidation is set")
+		}
+		// If no root CA and no SAN verification, no validation context needed
+		return nil
 	}
 
 	// If root CA is provided, build a validation context
@@ -246,25 +249,46 @@ func translateTLSConfig(
 	return &envoytlsv3.UpstreamTlsContext{
 		CommonTlsContext:     tlsContext,
 		Sni:                  ptr.Deref(tlsConfig.Sni, ""),
+		AutoHostSni:          ptr.Deref(tlsConfig.AutoHostSni, false),
 		AllowRenegotiation:   ptr.Deref(tlsConfig.AllowRenegotiation, false),
 		AutoSniSanValidation: validatesSANAgainstSNI(tlsConfig),
 	}, nil
 }
 
+// translateAutoSni returns the upstream HTTP protocol options that set the SNI
+// of new connections from the request, or nil when autoSni is not set. The SAN
+// check against that SNI is made by the TLS context's auto_sni_san_validation,
+// which checks whatever SNI is sent, so auto_san_validation is not set here.
+func translateAutoSni(tlsConfig *kgateway.TLS) *envoycorev3.UpstreamHttpProtocolOptions {
+	if tlsConfig.AutoSni == nil {
+		return nil
+	}
+	out := &envoycorev3.UpstreamHttpProtocolOptions{AutoSni: true}
+	if tlsConfig.AutoSni.Header != nil {
+		out.OverrideAutoSniHeader = string(*tlsConfig.AutoSni.Header)
+	}
+	return out
+}
+
 // validatesSANAgainstSNI reports whether the backend certificate must be valid
-// for the SNI that is sent. A public CA vouches for every hostname it has issued
-// for, so when validating against the system CA set with sni set and no explicit
-// verifySubjectAltNames, Envoy's auto_sni_san_validation checks the certificate
-// against the SNI. It uses the SNI actually sent rather than a static matcher, so
-// dynamic forward proxy clusters, which send each request's host, are checked
-// against that host instead of the policy's sni.
+// for the SNI that is sent, which Envoy's auto_sni_san_validation checks. It
+// uses the SNI actually sent rather than a static matcher, so it follows
+// autoHostSni, autoSni and dynamic forward proxy clusters (which send each
+// request's host) as well as sni. Besides when autoSniSanValidation asks for it,
+// the check is made when validating against the system CA set with no explicit
+// verifySubjectAltNames and an SNI configured: a public CA vouches for every
+// hostname it has issued for, so the chain alone proves little.
 func validatesSANAgainstSNI(tlsConfig *kgateway.TLS) bool {
 	if ptr.Deref(tlsConfig.InsecureSkipVerify, false) {
 		return false
 	}
+	if ptr.Deref(tlsConfig.AutoSniSanValidation, false) {
+		return true
+	}
 	wellKnown := effectiveWellKnownCACertificates(tlsConfig)
+	sendsSNI := tlsConfig.Sni != nil || ptr.Deref(tlsConfig.AutoHostSni, false) || tlsConfig.AutoSni != nil
 	return wellKnown != nil && *wellKnown == gwv1.WellKnownCACertificatesSystem &&
-		len(tlsConfig.VerifySubjectAltNames) == 0 && tlsConfig.Sni != nil
+		len(tlsConfig.VerifySubjectAltNames) == 0 && sendsSNI
 }
 
 func parseTLSParameters(tlsParameters *kgateway.TLSParameters) (*envoytlsv3.TlsParameters, error) {
