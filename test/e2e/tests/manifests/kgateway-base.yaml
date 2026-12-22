@@ -55,7 +55,7 @@ spec:
           - name: net.ipv4.ip_unprivileged_port_start
             value: "0"
       containers:
-        - image: gcr.io/istio-testing/app:latest
+        - image: docker.io/istio/app:1.32.2
           imagePullPolicy: IfNotPresent
           name: backend
           resources:

@@ -34,7 +34,7 @@ spec:
         app.kubernetes.io/name: ext-authz
     spec:
       containers:
-      - image: gcr.io/istio-testing/ext-authz:1.25-dev # use istio's extauthz for ease of use
+      - image: docker.io/istio/ext-authz:1.25.5 # use istio's extauthz for ease of use
         name: ext-authz
         ports:
         # - containerPort: 8000
