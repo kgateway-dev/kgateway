@@ -20,6 +20,7 @@ var (
 	simpleTLSManifest             = filepath.Join(fsutils.MustGetThisDir(), "testdata", "simple-tls.yaml")
 	systemCAManifest              = filepath.Join(fsutils.MustGetThisDir(), "testdata", "system-ca.yaml")
 	systemCASNIManifest           = filepath.Join(fsutils.MustGetThisDir(), "testdata", "system-ca-sni.yaml")
+	systemCAAutoSNIManifest       = filepath.Join(fsutils.MustGetThisDir(), "testdata", "system-ca-auto-sni.yaml")
 	outlierDetectionManifest      = filepath.Join(fsutils.MustGetThisDir(), "testdata", "outlierdetection.yaml")
 	missingTargetManifest         = filepath.Join(fsutils.MustGetThisDir(), "testdata", "missing-target.yaml")
 	upstreamProxyProtocolManifest = filepath.Join(fsutils.MustGetThisDir(), "testdata", "upstream-proxy-protocol.yaml")
