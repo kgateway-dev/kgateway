@@ -37,11 +37,22 @@ import (
 // writes a GatewayExtension to hold a discovery open, and any number of distinct issuer URIs
 // can name it by varying the path.
 type silentHost struct {
-	addr string
-	mu   sync.Mutex
-	open int
-	peak int
+	addr  string
+	mu    sync.Mutex
+	spans []*connSpan
 }
+
+// connSpan is how long the host saw one connection open. closed is zero while it still is.
+type connSpan struct {
+	opened, closed time.Time
+}
+
+// connTeardownGrace is how much of the end of a closed connection peakConnections ignores. A
+// discovery that times out frees its slot at once, while its connection is closed by another
+// goroutine and the host learns of that later still, so the next discovery's connection can
+// arrive first. It must stay below the shortest discovery timeout used with a silentHost,
+// so that discoveries which really overlap are still counted.
+const connTeardownGrace = 150 * time.Millisecond
 
 func newSilentHost(t *testing.T) *silentHost {
 	t.Helper()
@@ -55,9 +66,9 @@ func newSilentHost(t *testing.T) *silentHost {
 			if err != nil {
 				return
 			}
+			span := &connSpan{opened: time.Now()}
 			h.mu.Lock()
-			h.open++
-			h.peak = max(h.peak, h.open)
+			h.spans = append(h.spans, span)
 			conns = append(conns, conn)
 			h.mu.Unlock()
 			go func() {
@@ -70,7 +81,7 @@ func newSilentHost(t *testing.T) *silentHost {
 					}
 				}
 				h.mu.Lock()
-				h.open--
+				span.closed = time.Now()
 				h.mu.Unlock()
 			}()
 		}
@@ -90,11 +101,26 @@ func (h *silentHost) issuer(i int) string {
 	return fmt.Sprintf("https://%s/issuer-%d", h.addr, i)
 }
 
-// peakConnections is the most connections the host has held open at once.
+// peakConnections is the most connections the host has held open at once, not counting the
+// last connTeardownGrace of those that have closed.
 func (h *silentHost) peakConnections() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.peak
+	peak := 0
+	// The count only rises when a connection opens, so the peak is at one of those moments.
+	for _, at := range h.spans {
+		open := 0
+		for _, span := range h.spans {
+			if span.opened.After(at.opened) {
+				continue
+			}
+			if span.closed.IsZero() || span == at || span.closed.Add(-connTeardownGrace).After(at.opened) {
+				open++
+			}
+		}
+		peak = max(peak, open)
+	}
+	return peak
 }
 
 func newHealthyIssuer(t *testing.T, tokenEndpoint string) (*httptest.Server, *atomic.Int64) {
