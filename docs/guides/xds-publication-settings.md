@@ -166,6 +166,8 @@ cluster is missing from CDS.
   expires and lasts at most this bound, so a warm client can wait for the budget
   plus the bound.
 - A client that disconnects and reconnects within the bound resumes the episode.
+  It counts as warm until its new connection's listener request arrives. A new
+  proxy that takes its place is published after one budget.
 - While withheld, the client receives no updates at all, including certificate
   rotations.
 - At the bound, the latest deferred build is published, and routes to the
@@ -313,6 +315,11 @@ the held version. There is no setting. The cost is one hash per cluster per CDS
 response, and one endpoint response carrying only the changed clusters. A
 changed cluster that still waits shows up in Envoy's log as `initial fetch timed
 out` for `ClusterLoadAssignment`.
+
+A proxy that reconnects before its snapshot is ready, after a controller restart
+for example, can get endpoints before its first CDS response on that stream. The
+server cannot tell what that first CDS response changed, so it answers the next
+endpoint request with every assignment it had already sent.
 
 ## xDS scoping
 

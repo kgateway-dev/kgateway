@@ -71,11 +71,15 @@ var (
 // can reach Envoy first and update only the old cluster. So the policy notes
 // which clusters each cluster response re-defined, and the stream's next
 // endpoint watch treats them as not yet returned; the cache then answers with
-// their assignments at the current version. An endpoint response sent after
-// the cluster response ends the rule for each assignment it carries, and a
-// cluster response ends it for clusters it no longer has. Always on. Cost: one
-// hash per cluster per cluster response, and an endpoint push of the
-// re-defined clusters only.
+// their assignments at the current version. A proxy that reconnects to an empty
+// cache can get endpoints before any cluster response, because its held cluster
+// version parks that watch. The stream's first cluster response then has
+// nothing to compare with, so it counts every cluster whose endpoints were
+// already sent as re-defined: those went to the proxy's earlier clusters. An
+// endpoint response sent after the cluster response ends the rule for each
+// assignment it carries, and a cluster response ends it for clusters it no
+// longer has. Always on. Cost: one hash per cluster per cluster response, and an
+// endpoint push of the re-defined clusters only.
 type watchPolicy struct {
 	envoycache.SnapshotCache
 	hasher envoycache.NodeHash
@@ -105,6 +109,9 @@ type (
 		rejections map[string]nackRejections
 		// clusters hashes each cluster's encoding in the last cluster response.
 		clusters map[string]uint64
+		// endpointsFirst lists the endpoint resource names sent before the
+		// stream's first cluster response, which consumes it.
+		endpointsFirst map[string]struct{}
 		// rewarm lists the endpoint resource names (EDS service_name, else the
 		// cluster's name) of EDS clusters a cluster response re-defined that no
 		// endpoint response has followed yet. Envoy requests endpoints, and the
@@ -225,6 +232,12 @@ func (s *watchPolicy) onStreamResponse(_ context.Context, streamID int64, req *d
 		for _, resource := range resp.GetResources() {
 			if name, ok := resourceName(resource.GetValue()); ok {
 				st.rewarmDone(name)
+				if st.clusters == nil {
+					if st.endpointsFirst == nil {
+						st.endpointsFirst = make(map[string]struct{})
+					}
+					st.endpointsFirst[name] = struct{}{}
+				}
 			}
 		}
 	}
@@ -235,9 +248,12 @@ func (s *watchPolicy) onStreamResponse(_ context.Context, streamID int64, req *d
 // under the name Envoy requests their endpoints by. The cache marshals
 // deterministically, so equal clusters hash equal, and only a changed cluster
 // is decoded. A cluster new to the stream is left alone: Envoy subscribes to
-// its endpoints, and the cache answers new names itself. A cluster that takes
-// no endpoint resources, or no longer does, is not marked. A removed cluster no
-// longer warms, so its mark goes unless another re-defined cluster shares it.
+// its endpoints, and the cache answers new names itself. The exception is the
+// first cluster response after endpoints were already sent (endpointsFirst):
+// the cache takes those names as returned, so their clusters are marked. A
+// cluster that takes no endpoint resources, or no longer does, is not marked. A
+// removed cluster no longer warms, so its mark goes unless another re-defined
+// cluster shares it.
 func (s *watchPolicy) noteClustersLocked(st *streamState, resources []*anypb.Any) {
 	sent := make(map[string]uint64, len(resources))
 	for _, resource := range resources {
@@ -247,8 +263,15 @@ func (s *watchPolicy) noteClustersLocked(st *streamState, resources []*anypb.Any
 		}
 		hash := maphash.Bytes(s.seed, resource.GetValue())
 		sent[name] = hash
-		if previous, had := st.clusters[name]; !had || previous == hash {
+		previous, had := st.clusters[name]
+		if had && previous == hash {
 			continue
+		}
+		if !had {
+			// Before decoding: usually only the local cluster's endpoints came first.
+			if _, sentFirst := st.endpointsFirst[endpointNameHint(resource.GetValue(), name)]; !sentFirst {
+				continue
+			}
 		}
 		endpoints, eds := endpointResourceName(resource.GetValue())
 		if !eds {
@@ -277,6 +300,7 @@ func (s *watchPolicy) noteClustersLocked(st *streamState, resources []*anypb.Any
 		}
 	}
 	st.clusters = sent
+	st.endpointsFirst = nil
 }
 
 // rewarmDone ends the mark on an endpoint resource an endpoint response
@@ -307,26 +331,46 @@ func endpointResourceName(encoded []byte) (string, bool) {
 // resourceName reads field 1 of an encoded Cluster (name) or
 // ClusterLoadAssignment (cluster_name) without decoding the rest.
 func resourceName(encoded []byte) (string, bool) {
+	name, ok := bytesField(encoded, 1)
+	return string(name), ok
+}
+
+// endpointNameHint is endpointResourceName without decoding the cluster or
+// checking that it takes endpoint resources. name is the cluster's name.
+func endpointNameHint(encoded []byte, name string) string {
+	if config, ok := bytesField(encoded, clusterEdsConfigField); ok {
+		if service, ok := bytesField(config, edsServiceNameField); ok && len(service) > 0 {
+			return string(service)
+		}
+	}
+	return name
+}
+
+// Field numbers of Cluster.eds_cluster_config and EdsClusterConfig.service_name.
+const (
+	clusterEdsConfigField = 3
+	edsServiceNameField   = 2
+)
+
+// bytesField returns the first length-delimited field numbered field.
+func bytesField(encoded []byte, field protowire.Number) ([]byte, bool) {
 	for len(encoded) > 0 {
 		num, typ, n := protowire.ConsumeTag(encoded)
 		if n < 0 {
-			return "", false
+			return nil, false
 		}
 		encoded = encoded[n:]
-		if num == 1 && typ == protowire.BytesType {
-			name, n := protowire.ConsumeBytes(encoded)
-			if n < 0 {
-				return "", false
-			}
-			return string(name), true
+		if num == field && typ == protowire.BytesType {
+			value, n := protowire.ConsumeBytes(encoded)
+			return value, n >= 0
 		}
 		n = protowire.ConsumeFieldValue(num, typ, encoded)
 		if n < 0 {
-			return "", false
+			return nil, false
 		}
 		encoded = encoded[n:]
 	}
-	return "", false
+	return nil, false
 }
 
 func (s *watchPolicy) onStreamClosed(streamID int64, _ *envoycorev3.Node) {
