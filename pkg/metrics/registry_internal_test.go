@@ -62,3 +62,29 @@ func TestSetRegistryBuiltinKeepsInitRegisteredMetrics(t *testing.T) {
 		assert.Contains(t, string(body), "\n# TYPE "+name+" ", "%s should be served", name)
 	}
 }
+
+// TestSetRegistryRepeatedCallLeavesControllerRuntimeRegistryUnwritten pins
+// that a repeated SetRegistry call keeps the controller-runtime registry it
+// already installed. controller-runtime's metrics server reads that variable
+// without registryLock, so every controller start in one process (as in the
+// parallel setup tests) must not reassign it.
+func TestSetRegistryRepeatedCallLeavesControllerRuntimeRegistryUnwritten(t *testing.T) {
+	oldRegistry, oldCtrlRegistry := registry, ctrlmetrics.Registry
+	t.Cleanup(func() {
+		registry, ctrlmetrics.Registry = oldRegistry, oldCtrlRegistry
+	})
+
+	for _, builtin := range []bool{false, true} {
+		local := NewRegistry()
+		SetRegistry(builtin, local)
+		installed := ctrlmetrics.Registry
+
+		SetRegistry(builtin, nil)
+		assert.Same(t, installed, ctrlmetrics.Registry, "builtin=%v: a repeated call should keep the installed registry", builtin)
+		SetRegistry(builtin, local)
+		assert.Same(t, installed, ctrlmetrics.Registry, "builtin=%v: re-passing the current registry should keep the installed registry", builtin)
+
+		SetRegistry(builtin, NewRegistry())
+		assert.NotSame(t, installed, ctrlmetrics.Registry, "builtin=%v: a new registry should replace the installed one", builtin)
+	}
+}
