@@ -7573,8 +7573,9 @@ spec:
                           Kubernetes does not allow the first family to change on an existing Service:
                           the second family can be added or dropped, but a change to the first one,
                           including setting it on a Gateway whose Service took a different cluster
-                          default, is rejected. The proxy Service then stops being updated, and so do
-                          the resources applied after it, such as the Deployment. To change the first
+                          default, is rejected. The proxy Service then stops being updated and the
+                          failure is reported on the Gateway's Programmed condition, while the
+                          remaining proxy resources continue to reconcile. To change the first
                           family, delete the proxy Service or recreate the Gateway; either gives the
                           Service new cluster and LoadBalancer addresses.
 

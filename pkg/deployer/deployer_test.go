@@ -2876,6 +2876,114 @@ func TestDeployObjs(t *testing.T) {
 		g.Eventually(errCh).Should(Receive(&err), "DeployObjs should return when the caller context is canceled")
 		g.Expect(errors.Is(err, context.Canceled)).To(BeTrue(), "DeployObjs should return the patcher context cancellation")
 	})
+
+	t.Run("continues applying remaining objects when an earlier apply fails and joins errors", func(t *testing.T) {
+		g := NewWithT(t)
+		sa := &corev1.ServiceAccount{
+			TypeMeta:   metav1.TypeMeta{Kind: gvk.ServiceAccount.Kind, APIVersion: gvk.ServiceAccount.GroupVersion()},
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
+		}
+		svc := newGatewayService()
+		dep := &appsv1.Deployment{
+			TypeMeta:   metav1.TypeMeta{Kind: gvk.Deployment.Kind, APIVersion: gvk.Deployment.GroupVersion()},
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
+		}
+		svcErr := errors.New("spec.ipFamilies: field is immutable")
+		var patchedKinds []string
+
+		fc := fake.NewClient(t)
+		d := getDeployer(g, fc, func(_ context.Context, _ apiclient.Client, _ string, gvr schema.GroupVersionResource, _ string, _ string, _ []byte, _ ...string) error {
+			patchedKinds = append(patchedKinds, gvr.Resource)
+			if gvr.Resource == "services" {
+				return svcErr
+			}
+			return nil
+		})
+		fc.RunAndWait(context.Background().Done())
+
+		err := d.DeployObjsWithSource(ctx, []client.Object{dep, svc, sa}, newGatewaySource())
+		g.Expect(errors.Is(err, svcErr)).To(BeTrue(), "returned error should wrap the rejected Service apply error")
+		g.Expect(err).To(MatchError(ContainSubstring("failed to apply object /v1, Kind=Service test-ns/test-obj")))
+		g.Expect(patchedKinds).To(Equal([]string{"serviceaccounts", "services", "deployments"}),
+			"a rejected Service apply must not prevent the Deployment from being applied")
+	})
+
+	t.Run("joins errors when multiple objects fail to apply", func(t *testing.T) {
+		g := NewWithT(t)
+		svc := newGatewayService()
+		dep := &appsv1.Deployment{
+			TypeMeta:   metav1.TypeMeta{Kind: gvk.Deployment.Kind, APIVersion: gvk.Deployment.GroupVersion()},
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
+		}
+		svcErr := errors.New("service rejected")
+		depErr := errors.New("deployment rejected")
+
+		fc := fake.NewClient(t)
+		d := getDeployer(g, fc, func(_ context.Context, _ apiclient.Client, _ string, gvr schema.GroupVersionResource, _ string, _ string, _ []byte, _ ...string) error {
+			if gvr.Resource == "services" {
+				return svcErr
+			}
+			return depErr
+		})
+		fc.RunAndWait(context.Background().Done())
+
+		err := d.DeployObjsWithSource(ctx, []client.Object{dep, svc}, newGatewaySource())
+		g.Expect(errors.Is(err, svcErr)).To(BeTrue(), "returned error should include the Service error")
+		g.Expect(errors.Is(err, depErr)).To(BeTrue(), "returned error should include the Deployment error")
+	})
+
+	t.Run("continues applying remaining objects when Service ownership validation fails", func(t *testing.T) {
+		g := NewWithT(t)
+		gw := newGatewaySource()
+		existingSvc := newGatewayService()
+		existingSvc.Labels = nil
+		existingSvc.Annotations = nil
+		existingSvc.OwnerReferences = nil
+
+		dep := &appsv1.Deployment{
+			TypeMeta:   metav1.TypeMeta{Kind: gvk.Deployment.Kind, APIVersion: gvk.Deployment.GroupVersion()},
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
+		}
+
+		var patchedKinds []string
+		fc := fake.NewClient(t, existingSvc)
+		d := getDeployer(g, fc, func(_ context.Context, _ apiclient.Client, _ string, gvr schema.GroupVersionResource, _ string, _ string, _ []byte, _ ...string) error {
+			patchedKinds = append(patchedKinds, gvr.Resource)
+			return nil
+		})
+		fc.RunAndWait(context.Background().Done())
+
+		err := d.DeployObjsWithSource(ctx, []client.Object{dep, newGatewayService()}, gw)
+		g.Expect(err).To(MatchError(ContainSubstring("existing Service is not owned by kgateway")))
+		g.Expect(patchedKinds).To(Equal([]string{"deployments"}),
+			"an unowned Service must not be patched, but the Deployment should still be applied")
+	})
+
+	t.Run("stops applying remaining objects when caller context is canceled", func(t *testing.T) {
+		g := NewWithT(t)
+		testCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+
+		svc := newGatewayService()
+		dep := &appsv1.Deployment{
+			TypeMeta:   metav1.TypeMeta{Kind: gvk.Deployment.Kind, APIVersion: gvk.Deployment.GroupVersion()},
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
+		}
+
+		var patchedKinds []string
+		fc := fake.NewClient(t)
+		d := getDeployer(g, fc, func(gotCtx context.Context, _ apiclient.Client, _ string, gvr schema.GroupVersionResource, _ string, _ string, _ []byte, _ ...string) error {
+			patchedKinds = append(patchedKinds, gvr.Resource)
+			cancel()
+			return gotCtx.Err()
+		})
+		fc.RunAndWait(context.Background().Done())
+
+		err := d.DeployObjsWithSource(testCtx, []client.Object{dep, svc}, newGatewaySource())
+		g.Expect(errors.Is(err, context.Canceled)).To(BeTrue(), "returned error should wrap context.Canceled")
+		g.Expect(patchedKinds).To(Equal([]string{"services"}),
+			"objects after a canceled apply must not be attempted")
+	})
 }
 
 func TestSortByKindPriority(t *testing.T) {
