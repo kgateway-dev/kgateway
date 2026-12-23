@@ -97,7 +97,8 @@ const InternalHTTPProtocolType gwv1.ProtocolType = "kgateway.dev/InternalHTTP"
 // InternalListenerBackend targets an internal listener in the same proxy.
 type InternalListenerBackend struct {
 	// ListenerRef identifies the internal listener by the Gateway or ListenerSet
-	// that declares it and the name of the listener within that resource.
+	// that declares it and the name of the listener within that resource. A
+	// resource in another namespace requires a ReferenceGrant.
 	// +required
 	ListenerRef InternalListenerReference `json:"listenerRef"`
 }
@@ -105,30 +106,9 @@ type InternalListenerBackend struct {
 // InternalListenerReference identifies one listener of a Gateway or ListenerSet.
 //
 // +kubebuilder:validation:XValidation:message="listenerRef must reference a Gateway or a ListenerSet",rule="(self.group == 'gateway.networking.k8s.io' && (self.kind == 'Gateway' || self.kind == 'ListenerSet')) || (self.group == 'gateway.networking.x-k8s.io' && self.kind == 'XListenerSet')"
-type InternalListenerReference struct {
-	// Group is the API group of the resource that declares the listener.
-	// For Gateway API resources, the group is `gateway.networking.k8s.io`.
-	// +required
-	Group gwv1.Group `json:"group"`
-
-	// Kind is the kind of the resource that declares the listener: Gateway or ListenerSet.
-	// +required
-	Kind gwv1.Kind `json:"kind"`
-
-	// Namespace is the namespace of the resource that declares the listener.
-	// If not set, defaults to the namespace of the Backend. A resource in another
-	// namespace requires a ReferenceGrant.
-	// +optional
-	Namespace *gwv1.Namespace `json:"namespace,omitempty"`
-
-	// Name is the name of the resource that declares the listener.
-	// +required
-	Name gwv1.ObjectName `json:"name"`
-
-	// SectionName is the name of the listener within the referenced resource.
-	// +required
-	SectionName gwv1.SectionName `json:"sectionName"`
-}
+// +kubebuilder:validation:XValidation:message="sectionName must be specified for an internal listener reference",rule="has(self.sectionName)"
+// +kubebuilder:validation:XValidation:message="port must not be specified for an internal listener reference",rule="!has(self.port)"
+type InternalListenerReference gwv1.ParentReference
 
 // PriorityGroup defines one failover priority level of a priority groups backend.
 //
