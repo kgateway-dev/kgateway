@@ -31,9 +31,9 @@ var (
 
 	validPathRegex = regexp.MustCompile(validPathRegexCharacters)
 
-	NoDestinationSpecifiedError       = errors.New("must specify at least one weighted destination for multi destination routes")
-	ValidRoutePatternError            = fmt.Errorf("must only contain valid characters matching pattern %s", validPathRegexCharacters)
-	RedirectPathControlCharacterError = errors.New("must not contain NUL, CR or LF")
+	NoDestinationSpecifiedError       = errors.New("must specify at least one weighted destination for multi destination routes")      //nolint:staticcheck // ST1012: exported name predates the check
+	ValidRoutePatternError            = fmt.Errorf("must only contain valid characters matching pattern %s", validPathRegexCharacters) //nolint:staticcheck // ST1012: exported name predates the check
+	RedirectPathControlCharacterError = errors.New("must not contain NUL, CR or LF")                                                   //nolint:staticcheck // ST1012: exported name predates the check
 	PathContainsInvalidCharacterError = func(s, invalid string) error {
 		return fmt.Errorf("path [%s] cannot contain [%s]", s, invalid)
 	}

@@ -139,6 +139,8 @@ linters:
         - weakCond
     gomodguard_v2:
       blocked:
+        - module: github.com/onsi/ginkgo/v2
+          reason: Tests use the standard testing package (t.Run subtests); Gomega matchers are fine.
         - module: github.com/rotisserie/eris
           recommendations:
             - errors.Join
@@ -211,6 +213,7 @@ linters:
     staticcheck:
       checks:
         - SA* # correctness checks
+        - ST1012 # error vars are named ErrFoo
         - ST1019 # duplicate imports
     testifylint:
       disable-all: true

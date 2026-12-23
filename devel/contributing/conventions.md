@@ -8,9 +8,7 @@
     - [Effective Go](https://golang.org/doc/effective_go.html)
     - [Go's commenting conventions](http://blog.golang.org/godoc-documenting-go-code)
     - [Go Code Review Comments](https://github.com/golang/go/wiki/CodeReviewComments)
-    - Errors:
-        - Error variables with a fixed string should start with `Err` - [Examples from `io/fs`](https://pkg.go.dev/io/fs#pkg-variables)
-        - Error types should be descriptive and end with `Error` - [PathError example from `io/fs`](https://pkg.go.dev/io/fs#PathError)
+    - Error variables are named `ErrFoo` (staticcheck ST1012 in `make analyze`). Error types end with `Error`, like [`fs.PathError`](https://pkg.go.dev/io/fs#PathError).
 
 ### API Conventions
 
