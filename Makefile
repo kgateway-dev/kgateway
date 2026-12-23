@@ -202,6 +202,13 @@ mod-tidy: ## Tidy the go mod file
 
 .PHONY: analyze
 analyze: $(CUSTOM_GOLANGCI_LINT_BIN)  ## Run repository lint checks. Override golangci-lint options with ANALYZE_ARGS.
+	@# krtequals treats +krtEqualsTodo as a field-skip marker with no reason attached, so reject it.
+	@# Plain grep, not git grep, so untracked files count. It scans pkg and internal, the only
+	@# trees krtequals checks, which also keeps it out of ignored build dirs and nested worktrees.
+	@hits=$$(grep -rniF --include='*.go' -e '+krtequalstodo' pkg internal); rc=$$?; \
+	if [ -n "$$hits" ]; then echo "$$hits"; \
+		echo "+krtEqualsTodo is not allowed: compare the field in Equals, or mark it +noKrtEquals and say what covers it"; exit 1; \
+	elif [ $$rc -gt 1 ]; then echo "+krtEqualsTodo check failed: grep exited $$rc"; exit 1; fi
 	$(MAKE) --no-print-directory fmt-yaml
 	$(CUSTOM_GOLANGCI_LINT_RUN) $(ANALYZE_ARGS) ./...
 
