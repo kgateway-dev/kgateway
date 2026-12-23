@@ -100,6 +100,11 @@ linters:
           msg: require testutils.Cleanup in e2e tests (test/e2e/)
         - pattern: ^slog\.(Debug|DebugContext|Info|InfoContext|Warn|WarnContext|Error|ErrorContext|Log|LogAttrs)$
           msg: use a package-level logger created with logging.New instead of the global slog logger
+        # Applies only to test files converted to testing/synctest (see the exclusion rule
+        # below). forbidigo cannot tell whether a Sleep is inside a bubble, so those tests
+        # call advanceFakeClock, which panics outside one.
+        - pattern: ^time\.Sleep$
+          msg: run timing tests in a testing/synctest bubble and move its clock with advanceFakeClock instead of sleeping (see devel/testing/unit-tests.md)
     gocritic:
       # Opt in to an explicit allowlist of correctness checks rather than gocritic's
       # default set, which is dominated by style opinions we don't want to enforce.
@@ -249,6 +254,11 @@ linters:
         linters:
           - forbidigo
         text: 'require testutils.Cleanup'
+      # Forbid time.Sleep only in test files whose timing tests run in synctest bubbles.
+      - path-except: pkg/kgateway/proxy_syncer/(publish_gate|dereference_grace|reference_ahead|warm_withhold|flip_release_timing|reclaim|carry_dependencies)_test\.go$
+        linters:
+          - forbidigo
+        text: 'testing/synctest bubble'
       # unparam is often noisy in tests where helper signatures intentionally stay uniform.
       - path: _test\.go$
         linters:

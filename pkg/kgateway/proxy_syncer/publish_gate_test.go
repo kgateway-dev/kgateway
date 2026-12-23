@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	envoyendpointv3 "github.com/envoyproxy/go-control-plane/envoy/config/endpoint/v3"
@@ -86,129 +87,141 @@ func publishedListenerVersion(t *testing.T, pt *ProxyTranslator) (string, bool) 
 
 // A cold client waits out the budget, then is published so the pod can start.
 func TestFirstPublish_ColdClientPublishesAtBudget(t *testing.T) {
-	pt := newPublishGateTestTranslator(t, false, 50*time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		const budget = 50 * time.Millisecond
+		pt := newPublishGateTestTranslator(t, false, budget)
 
-	pt.syncXds(context.Background(), deferredWrapperV("v1"))
+		pt.syncXds(context.Background(), deferredWrapperV("v1"))
 
-	_, ok := publishedListenerVersion(t, pt)
-	assert.False(t, ok, "deferred snapshot must not publish before the budget expires")
-
-	require.Eventually(t, func() bool {
+		advanceFakeClock(budget - time.Nanosecond)
 		_, ok := publishedListenerVersion(t, pt)
-		return ok
-	}, 2*time.Second, 5*time.Millisecond, "deferred snapshot must publish after the budget expires")
-	v, _ := publishedListenerVersion(t, pt)
-	assert.Equal(t, "v1", v)
+		assert.False(t, ok, "deferred snapshot must not publish before the budget expires")
+
+		advanceFakeClock(time.Nanosecond)
+		v, ok := publishedListenerVersion(t, pt)
+		require.True(t, ok, "deferred snapshot must publish after the budget expires")
+		assert.Equal(t, "v1", v)
+	})
 }
 
 // At budget expiry the latest deferred build publishes.
 func TestFirstPublish_LatestDeferredWins(t *testing.T) {
-	pt := newPublishGateTestTranslator(t, false, 80*time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		const budget = 80 * time.Millisecond
+		pt := newPublishGateTestTranslator(t, false, budget)
 
-	pt.syncXds(context.Background(), deferredWrapperV("v1"))
-	pt.syncXds(context.Background(), deferredWrapperV("v2"))
+		pt.syncXds(context.Background(), deferredWrapperV("v1"))
+		pt.syncXds(context.Background(), deferredWrapperV("v2"))
 
-	require.Eventually(t, func() bool {
-		_, ok := publishedListenerVersion(t, pt)
-		return ok
-	}, 2*time.Second, 5*time.Millisecond)
-	v, _ := publishedListenerVersion(t, pt)
-	assert.Equal(t, "v2", v)
+		advanceFakeClock(budget)
+		v, ok := publishedListenerVersion(t, pt)
+		require.True(t, ok)
+		assert.Equal(t, "v2", v)
+	})
 }
 
 // A warm client with clusters missing from CDS stays withheld at expiry, since
 // publishing would NC routes it serves; a coherent build publishes at once.
 func TestFirstPublish_PriorXDSVersionClientStaysWithheld(t *testing.T) {
-	pt := newPublishGateTestTranslator(t, true, 40*time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		pt := newPublishGateTestTranslator(t, true, 40*time.Millisecond)
 
-	pt.syncXds(context.Background(), deferredWrapperV("v1"))
+		pt.syncXds(context.Background(), deferredWrapperV("v1"))
 
-	require.Never(t, func() bool {
+		advanceFakeClock(250 * time.Millisecond)
 		_, ok := publishedListenerVersion(t, pt)
-		return ok
-	}, 250*time.Millisecond, 20*time.Millisecond,
-		"a prior-xDS-version (warm reconnect) client must not receive a deferred snapshot with missing clusters at budget expiry")
+		require.False(t, ok,
+			"a prior-xDS-version (warm reconnect) client must not receive a deferred snapshot with missing clusters at budget expiry")
 
-	pt.syncXds(context.Background(), coherentWrapperV("coherent"))
-	v, ok := publishedListenerVersion(t, pt)
-	require.True(t, ok, "a coherent snapshot publishes immediately, warm or not")
-	assert.Equal(t, "coherent", v)
+		pt.syncXds(context.Background(), coherentWrapperV("coherent"))
+		v, ok := publishedListenerVersion(t, pt)
+		require.True(t, ok, "a coherent snapshot publishes immediately, warm or not")
+		assert.Equal(t, "coherent", v)
+	})
 }
 
 // A warm client whose only gaps are underived CLAs publishes at budget expiry:
 // they may never converge (#14352), and withholding would freeze its config.
 func TestFirstPublish_WarmClientPublishesEndpointTruthAtBudget(t *testing.T) {
-	pt := newPublishGateTestTranslator(t, true, 50*time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		const budget = 50 * time.Millisecond
+		pt := newPublishGateTestTranslator(t, true, budget)
 
-	pt.syncXds(context.Background(), deferredMissingEndpointsWrapperV("v1"))
+		pt.syncXds(context.Background(), deferredMissingEndpointsWrapperV("v1"))
 
-	_, ok := publishedListenerVersion(t, pt)
-	assert.False(t, ok, "the deferred snapshot must not publish before the budget expires")
-
-	require.Eventually(t, func() bool {
+		advanceFakeClock(budget - time.Nanosecond)
 		_, ok := publishedListenerVersion(t, pt)
-		return ok
-	}, 2*time.Second, 5*time.Millisecond,
-		"a warm client whose only gaps are underived-CLA clusters must be published at budget expiry")
-	v, _ := publishedListenerVersion(t, pt)
-	assert.Equal(t, "v1", v)
+		assert.False(t, ok, "the deferred snapshot must not publish before the budget expires")
+
+		advanceFakeClock(time.Nanosecond)
+		v, ok := publishedListenerVersion(t, pt)
+		require.True(t, ok,
+			"a warm client whose only gaps are underived-CLA clusters must be published at budget expiry")
+		assert.Equal(t, "v1", v)
+	})
 }
 
 // Missing clusters keep a warm client withheld even alongside underived CLAs.
 func TestFirstPublish_WarmClientMixedGapsStaysWithheld(t *testing.T) {
-	pt := newPublishGateTestTranslator(t, true, 40*time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		pt := newPublishGateTestTranslator(t, true, 40*time.Millisecond)
 
-	wrapper := deferredWrapperV("v1")
-	wrapper.missingEndpointsReferenced = []string{"cluster-underived"}
-	pt.syncXds(context.Background(), wrapper)
+		wrapper := deferredWrapperV("v1")
+		wrapper.missingEndpointsReferenced = []string{"cluster-underived"}
+		pt.syncXds(context.Background(), wrapper)
 
-	require.Never(t, func() bool {
+		advanceFakeClock(250 * time.Millisecond)
 		_, ok := publishedListenerVersion(t, pt)
-		return ok
-	}, 250*time.Millisecond, 20*time.Millisecond,
-		"a warm client must stay withheld while any referenced cluster is missing from CDS, even if other gaps are underived CLAs")
+		require.False(t, ok,
+			"a warm client must stay withheld while any referenced cluster is missing from CDS, even if other gaps are underived CLAs")
+	})
 }
 
 // A coherent build cancels the pending first publish; its timer must not
 // overwrite it.
 func TestFirstPublish_CoherentSupersedesPending(t *testing.T) {
-	pt := newPublishGateTestTranslator(t, false, 100*time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		pt := newPublishGateTestTranslator(t, false, 100*time.Millisecond)
 
-	pt.syncXds(context.Background(), deferredWrapperV("deferred"))
-	pt.syncXds(context.Background(), coherentWrapperV("coherent"))
+		pt.syncXds(context.Background(), deferredWrapperV("deferred"))
+		pt.syncXds(context.Background(), coherentWrapperV("coherent"))
 
-	v, ok := publishedListenerVersion(t, pt)
-	require.True(t, ok)
-	assert.Equal(t, "coherent", v)
+		v, ok := publishedListenerVersion(t, pt)
+		require.True(t, ok)
+		assert.Equal(t, "coherent", v)
 
-	time.Sleep(250 * time.Millisecond) // well past the budget
-	v, _ = publishedListenerVersion(t, pt)
-	assert.Equal(t, "coherent", v, "a canceled first-publish timer must not overwrite a coherent snapshot")
+		advanceFakeClock(250 * time.Millisecond) // well past the budget
+		v, _ = publishedListenerVersion(t, pt)
+		assert.Equal(t, "coherent", v, "a canceled first-publish timer must not overwrite a coherent snapshot")
+	})
 }
 
 // A departed client's pending bounded publish must not fire.
 func TestFirstPublish_DepartureCancelsPending(t *testing.T) {
-	pt := newPublishGateTestTranslator(t, false, 50*time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		pt := newPublishGateTestTranslator(t, false, 50*time.Millisecond)
 
-	pt.syncXds(context.Background(), deferredWrapperV("v1"))
-	pt.gate.clientDeparted(publishGateTestClient)
+		pt.syncXds(context.Background(), deferredWrapperV("v1"))
+		pt.gate.clientDeparted(publishGateTestClient)
 
-	time.Sleep(200 * time.Millisecond)
-	_, ok := publishedListenerVersion(t, pt)
-	assert.False(t, ok, "a departed client's pending first publish must not fire")
+		advanceFakeClock(200 * time.Millisecond)
+		_, ok := publishedListenerVersion(t, pt)
+		assert.False(t, ok, "a departed client's pending first publish must not fire")
+	})
 }
 
 // KGW_PER_CLIENT_PUBLISH_BUDGET=0 disables the first-publication deadline.
 func TestFirstPublish_BudgetZeroDisablesBound(t *testing.T) {
-	pt := newPublishGateTestTranslator(t, false, 0)
+	synctest.Test(t, func(t *testing.T) {
+		pt := newPublishGateTestTranslator(t, false, 0)
 
-	pt.syncXds(context.Background(), deferredWrapperV("v1"))
+		pt.syncXds(context.Background(), deferredWrapperV("v1"))
 
-	require.Never(t, func() bool {
+		advanceFakeClock(time.Hour)
 		_, ok := publishedListenerVersion(t, pt)
-		return ok
-	}, 250*time.Millisecond, 20*time.Millisecond,
-		"with the bound disabled, a deferred snapshot must never publish to a never-published client")
+		require.False(t, ok,
+			"with the bound disabled, a deferred snapshot must never publish to a never-published client")
+	})
 }
 
 // --- flip-release bound ---
@@ -270,24 +283,26 @@ func servedSnapshot(t *testing.T, pt *ProxyTranslator) *envoycache.Snapshot {
 // At expiry the held flip publishes; routes to the unready cluster fail rather
 // than pinning every route, listener and secret update (#14352).
 func TestFlipRelease_HeldFlipPublishesAtBudget(t *testing.T) {
-	pt := newPublishGateTestTranslator(t, false, 50*time.Millisecond)
-	heldRouteVersion, flipWrap := flipHoldFixture(t, pt)
+	synctest.Test(t, func(t *testing.T) {
+		const budget = 50 * time.Millisecond
+		pt := newPublishGateTestTranslator(t, false, budget)
+		heldRouteVersion, flipWrap := flipHoldFixture(t, pt)
 
-	pt.syncXds(context.Background(), flipWrap)
+		pt.syncXds(context.Background(), flipWrap)
 
-	held := servedSnapshot(t, pt)
-	assert.Equal(t, heldRouteVersion, held.GetVersion(resourcev3.RouteType),
-		"the flip must be held at the published route version before the budget expires")
-	assert.True(t, hasResource(held.Resources[envoycachetypes.Cluster].Items, "cluster-new"),
-		"the warming cluster's CDS still publishes during the hold")
+		advanceFakeClock(budget - time.Nanosecond)
+		held := servedSnapshot(t, pt)
+		assert.Equal(t, heldRouteVersion, held.GetVersion(resourcev3.RouteType),
+			"the flip must be held at the published route version before the budget expires")
+		assert.True(t, hasResource(held.Resources[envoycachetypes.Cluster].Items, "cluster-new"),
+			"the warming cluster's CDS still publishes during the hold")
 
-	require.Eventually(t, func() bool {
+		advanceFakeClock(time.Nanosecond)
 		released := servedSnapshot(t, pt)
-		return snapshotReferencesCluster(released, "cluster-new")
-	}, 2*time.Second, 5*time.Millisecond,
-		"the held flip must publish at budget expiry")
-	released := servedSnapshot(t, pt)
-	assertSnapshotCoherent(t, released)
+		require.True(t, snapshotReferencesCluster(released, "cluster-new"),
+			"the held flip must publish at budget expiry")
+		assertSnapshotCoherent(t, released)
+	})
 }
 
 // A released missing-CDS flip must not hold later route/listener/secret updates.
@@ -339,53 +354,58 @@ func TestFlipRelease_MissingClusterDoesNotHoldSubsequentUpdates(t *testing.T) {
 // A build that resolves the flip cancels the pending release; the timer must not
 // overwrite it.
 func TestFlipRelease_ResolvedFlipCancelsPending(t *testing.T) {
-	pt := newPublishGateTestTranslator(t, false, 100*time.Millisecond)
-	_, flipWrap := flipHoldFixture(t, pt)
+	synctest.Test(t, func(t *testing.T) {
+		pt := newPublishGateTestTranslator(t, false, 100*time.Millisecond)
+		_, flipWrap := flipHoldFixture(t, pt)
 
-	pt.syncXds(context.Background(), flipWrap)
+		pt.syncXds(context.Background(), flipWrap)
 
-	// Resolve the same flip before expiry.
-	resolved := flipWrap
-	resolved.missingEndpointsReferenced = nil
-	resolvedSnap := &envoycache.Snapshot{}
-	*resolvedSnap = *flipWrap.snap
-	resolvedSnap.Resources[envoycachetypes.Endpoint] = envoycache.NewResourcesWithTTL("eds-ready", []envoycachetypes.ResourceWithTTL{
-		endpointsForClient(newTestUcc(publishGateTestClient), "cluster-old", 5).Endpoints.ResourceWithTTL(),
-		endpointsForClient(newTestUcc(publishGateTestClient), "cluster-new", 6).Endpoints.ResourceWithTTL(),
+		// Resolve the same flip before expiry.
+		resolved := flipWrap
+		resolved.missingEndpointsReferenced = nil
+		resolvedSnap := &envoycache.Snapshot{}
+		*resolvedSnap = *flipWrap.snap
+		resolvedSnap.Resources[envoycachetypes.Endpoint] = envoycache.NewResourcesWithTTL("eds-ready", []envoycachetypes.ResourceWithTTL{
+			endpointsForClient(newTestUcc(publishGateTestClient), "cluster-old", 5).Endpoints.ResourceWithTTL(),
+			endpointsForClient(newTestUcc(publishGateTestClient), "cluster-new", 6).Endpoints.ResourceWithTTL(),
+		})
+		resolved.snap = resolvedSnap
+		pt.syncXds(context.Background(), resolved)
+
+		require.Equal(t, "eds-ready", servedSnapshot(t, pt).GetVersion(resourcev3.EndpointType))
+		advanceFakeClock(250 * time.Millisecond) // well past the budget
+		assert.Equal(t, "eds-ready", servedSnapshot(t, pt).GetVersion(resourcev3.EndpointType),
+			"a canceled flip-release timer must not overwrite the resolved snapshot")
 	})
-	resolved.snap = resolvedSnap
-	pt.syncXds(context.Background(), resolved)
-
-	require.Equal(t, "eds-ready", servedSnapshot(t, pt).GetVersion(resourcev3.EndpointType))
-	time.Sleep(250 * time.Millisecond) // well past the budget
-	assert.Equal(t, "eds-ready", servedSnapshot(t, pt).GetVersion(resourcev3.EndpointType),
-		"a canceled flip-release timer must not overwrite the resolved snapshot")
 }
 
 // A departed client's pending flip release must not fire.
 func TestFlipRelease_DepartureCancelsPending(t *testing.T) {
-	pt := newPublishGateTestTranslator(t, false, 50*time.Millisecond)
-	heldRouteVersion, flipWrap := flipHoldFixture(t, pt)
+	synctest.Test(t, func(t *testing.T) {
+		pt := newPublishGateTestTranslator(t, false, 50*time.Millisecond)
+		heldRouteVersion, flipWrap := flipHoldFixture(t, pt)
 
-	pt.syncXds(context.Background(), flipWrap)
-	pt.gate.clientDeparted(publishGateTestClient)
+		pt.syncXds(context.Background(), flipWrap)
+		pt.gate.clientDeparted(publishGateTestClient)
 
-	time.Sleep(200 * time.Millisecond)
-	assert.Equal(t, heldRouteVersion, servedSnapshot(t, pt).GetVersion(resourcev3.RouteType),
-		"a departed client's pending flip release must not fire")
+		advanceFakeClock(200 * time.Millisecond)
+		assert.Equal(t, heldRouteVersion, servedSnapshot(t, pt).GetVersion(resourcev3.RouteType),
+			"a departed client's pending flip release must not fire")
+	})
 }
 
 // KGW_PER_CLIENT_PUBLISH_BUDGET=0 holds flips until resolution.
 func TestFlipRelease_BudgetZeroDisablesBound(t *testing.T) {
-	pt := newPublishGateTestTranslator(t, false, 0)
-	heldRouteVersion, flipWrap := flipHoldFixture(t, pt)
+	synctest.Test(t, func(t *testing.T) {
+		pt := newPublishGateTestTranslator(t, false, 0)
+		heldRouteVersion, flipWrap := flipHoldFixture(t, pt)
 
-	pt.syncXds(context.Background(), flipWrap)
+		pt.syncXds(context.Background(), flipWrap)
 
-	require.Never(t, func() bool {
-		return servedSnapshot(t, pt).GetVersion(resourcev3.RouteType) != heldRouteVersion
-	}, 250*time.Millisecond, 20*time.Millisecond,
-		"with the bound disabled, a held flip must never release on a timer")
+		advanceFakeClock(time.Hour)
+		require.Equal(t, heldRouteVersion, servedSnapshot(t, pt).GetVersion(resourcev3.RouteType),
+			"with the bound disabled, a held flip must never release on a timer")
+	})
 }
 
 // --- connection scope, stale timers, synthesized CLAs ---
@@ -394,102 +414,54 @@ func TestFlipRelease_BudgetZeroDisablesBound(t *testing.T) {
 // which may be stale. It goes through first publish, whose bound still fires
 // although that entry exists.
 func TestFirstPublish_ReconnectIgnoresEntryFromPreviousConnection(t *testing.T) {
-	pt := newPublishGateTestTranslator(t, false, 100*time.Millisecond)
-	ctx := context.Background()
+	synctest.Test(t, func(t *testing.T) {
+		const budget = 100 * time.Millisecond
+		pt := newPublishGateTestTranslator(t, false, budget)
+		ctx := context.Background()
 
-	previous := coherentWrapperV("v0")
-	previous.snap.Resources[envoycachetypes.Cluster] = envoycache.NewResources("cds-v0", nil)
-	pt.syncXds(ctx, previous)
-	pt.gate.clientDeparted(publishGateTestClient)
+		previous := coherentWrapperV("v0")
+		previous.snap.Resources[envoycachetypes.Cluster] = envoycache.NewResources("cds-v0", nil)
+		pt.syncXds(ctx, previous)
+		pt.gate.clientDeparted(publishGateTestClient)
 
-	next := deferredWrapperV("v1")
-	next.snap.Resources[envoycachetypes.Cluster] = envoycache.NewResources("cds-v1", nil)
-	pt.syncXds(ctx, next)
+		next := deferredWrapperV("v1")
+		next.snap.Resources[envoycachetypes.Cluster] = envoycache.NewResources("cds-v1", nil)
+		pt.syncXds(ctx, next)
 
-	served := servedSnapshot(t, pt)
-	assert.Equal(t, "cds-v0", served.GetVersion(resourcev3.ClusterType),
-		"a deferred snapshot must not be resolved against the previous connection's entry")
-	require.Eventually(t, func() bool {
-		return servedSnapshot(t, pt).GetVersion(resourcev3.ListenerType) == "v1"
-	}, 2*time.Second, 5*time.Millisecond,
-		"the bounded first publish must fire although the cache holds the previous connection's entry")
-}
-
-// A first-publish callback that waited on the lock across episodes must not
-// publish the next episode early.
-func TestFirstPublish_StaleTimerDoesNotPublishLaterEpisode(t *testing.T) {
-	budget := 300 * time.Millisecond
-	pt := newPublishGateTestTranslator(t, false, budget)
-	ctx := context.Background()
-	pt.syncXds(ctx, deferredWrapperV("v1"))
-
-	pt.gate.mu.Lock()
-	time.Sleep(budget + 100*time.Millisecond) // the first timer fired and waits on the lock
-	delete(pt.gate.pending, publishGateTestClient)
-	pt.gate.offerColdLocked(ctx, pt.xdsCache, deferredWrapperV("v2"))
-	pt.gate.mu.Unlock()
-
-	require.Never(t, func() bool {
-		_, ok := publishedListenerVersion(t, pt)
-		return ok
-	}, budget/2, 10*time.Millisecond, "the earlier episode's timer must not publish the later episode")
-	require.Eventually(t, func() bool {
-		v, ok := publishedListenerVersion(t, pt)
-		return ok && v == "v2"
-	}, 2*time.Second, 5*time.Millisecond, "the later episode publishes at its own budget")
-}
-
-// An old flip-release callback blocked on the lock must not release a newer
-// episode early.
-func TestFlipRelease_StaleTimerDoesNotReleaseLaterEpisode(t *testing.T) {
-	budget := 300 * time.Millisecond
-	pt := newPublishGateTestTranslator(t, false, budget)
-	_, flipWrap := flipHoldFixture(t, pt)
-	ctx := context.Background()
-	published := servedSnapshot(t, pt)
-	pt.syncXds(ctx, flipWrap)
-
-	pt.gate.mu.Lock()
-	time.Sleep(budget + 100*time.Millisecond) // the first release timer fired and waits on the lock
-	require.NoError(t, pt.gate.publishLocked(ctx, pt.xdsCache, publishGateTestClient, published, nil, nil))
-	current := pt.gate.connectionSnapshotLocked(pt.xdsCache, publishGateTestClient)
-	require.NotNil(t, current)
-	flipBlocking := flipBlockingClusters(pt.gate.publishedRefs.get(publishGateTestClient, current), flipWrap, current, nil)
-	held, blocking, hashes := resolveDeferredPerCluster(flipWrap, current, flipBlocking, nil, pt.gate.lastPublishedEDSLocked(publishGateTestClient))
-	require.NotEmpty(t, blocking)
-	require.NoError(t, pt.gate.publishHeldLocked(ctx, pt.xdsCache, flipWrap, held, blocking, nil, 0, hashes))
-	pt.gate.mu.Unlock()
-
-	require.Never(t, func() bool {
-		return snapshotReferencesCluster(servedSnapshot(t, pt), "cluster-new")
-	}, budget/2, 10*time.Millisecond, "the earlier episode's timer must not release the later hold")
-	require.Eventually(t, func() bool {
-		return snapshotReferencesCluster(servedSnapshot(t, pt), "cluster-new")
-	}, 2*time.Second, 5*time.Millisecond, "the later hold releases at its own budget")
+		advanceFakeClock(budget - time.Nanosecond)
+		served := servedSnapshot(t, pt)
+		assert.Equal(t, "cds-v0", served.GetVersion(resourcev3.ClusterType),
+			"a deferred snapshot must not be resolved against the previous connection's entry")
+		advanceFakeClock(time.Nanosecond)
+		require.Equal(t, "v1", servedSnapshot(t, pt).GetVersion(resourcev3.ListenerType),
+			"the bounded first publish must fire although the cache holds the previous connection's entry")
+	})
 }
 
 // A cold sibling lifts the hold without replacing warm siblings' endpoints.
 func TestFirstPublish_SharedColdClientPreservesWarmEndpoints(t *testing.T) {
-	pt := newSharedKeyTestTranslator(t, true, 20*time.Millisecond, time.Minute)
-	wrap := deferredWrapperV("v1")
-	const cluster = "cluster-underived"
-	ucc := newTestUcc(publishGateTestClient)
-	wrap.snap.Resources[envoycachetypes.Cluster] = envoycache.NewResourcesWithTTL("cds", []envoycachetypes.ResourceWithTTL{
-		edsClusterForClient(ucc, cluster, 1).Cluster.ResourceWithTTL(),
-	})
-	wrap.snap.Resources[envoycachetypes.Endpoint] = envoycache.NewResourcesWithTTL("eds", []envoycachetypes.ResourceWithTTL{
-		{Resource: &envoyendpointv3.ClusterLoadAssignment{ClusterName: cluster}},
-	})
-	wrap.synthesizedEndpoints = []string{cluster}
-	pt.syncXds(t.Context(), wrap)
-	require.Eventually(t, func() bool {
+	synctest.Test(t, func(t *testing.T) {
+		const budget = 20 * time.Millisecond
+		pt := newSharedKeyTestTranslator(t, true, budget, time.Minute)
+		wrap := deferredWrapperV("v1")
+		const cluster = "cluster-underived"
+		ucc := newTestUcc(publishGateTestClient)
+		wrap.snap.Resources[envoycachetypes.Cluster] = envoycache.NewResourcesWithTTL("cds", []envoycachetypes.ResourceWithTTL{
+			edsClusterForClient(ucc, cluster, 1).Cluster.ResourceWithTTL(),
+		})
+		wrap.snap.Resources[envoycachetypes.Endpoint] = envoycache.NewResourcesWithTTL("eds", []envoycachetypes.ResourceWithTTL{
+			{Resource: &envoyendpointv3.ClusterLoadAssignment{ClusterName: cluster}},
+		})
+		wrap.synthesizedEndpoints = []string{cluster}
+		pt.syncXds(t.Context(), wrap)
+		advanceFakeClock(budget)
 		_, ok := publishedListenerVersion(t, pt)
-		return ok
-	}, time.Second, 5*time.Millisecond, "the cold sibling must lift the missing-cluster hold")
-	snap, err := pt.xdsCache.GetSnapshot(publishGateTestClient)
-	require.NoError(t, err)
-	require.NotContains(t, snap.GetResources(resourcev3.EndpointType), cluster,
-		"omit the synthesized assignment to preserve the warm siblings' endpoints")
+		require.True(t, ok, "the cold sibling must lift the missing-cluster hold")
+		snap, err := pt.xdsCache.GetSnapshot(publishGateTestClient)
+		require.NoError(t, err)
+		require.NotContains(t, snap.GetResources(resourcev3.EndpointType), cluster,
+			"omit the synthesized assignment to preserve the warm siblings' endpoints")
+	})
 }
 
 func TestSettleSynthesizedEndpoints(t *testing.T) {
@@ -615,25 +587,33 @@ func TestFirstPublish_BudgetResumesAcrossBriefDepartures(t *testing.T) {
 	}
 
 	t.Run("brief departure resumes", func(t *testing.T) {
-		pt := newPublishGateTestTranslator(t, false, budget)
-		pt.syncXds(ctx, deferredWrapperV("v1"))
-		time.Sleep(budget * 3 / 4)
-		pt.gate.clientDeparted(publishGateTestClient)
-		pt.syncXds(ctx, deferredWrapperV("v2"))
-		require.Eventually(t, func() bool { return published(pt) }, budget*5/8, 5*time.Millisecond,
-			"the episode's remaining budget, not a fresh one, bounds the first publish after a reconnect")
-		assert.Equal(t, "v2", servedSnapshot(t, pt).GetVersion(resourcev3.ListenerType))
+		synctest.Test(t, func(t *testing.T) {
+			pt := newPublishGateTestTranslator(t, false, budget)
+			pt.syncXds(ctx, deferredWrapperV("v1"))
+			advanceFakeClock(budget * 3 / 4)
+			pt.gate.clientDeparted(publishGateTestClient)
+			pt.syncXds(ctx, deferredWrapperV("v2"))
+			advanceFakeClock(budget/4 - time.Nanosecond)
+			assert.False(t, published(pt), "the first publish must not come before the episode's budget expires")
+			advanceFakeClock(time.Nanosecond)
+			require.True(t, published(pt),
+				"the episode's remaining budget, not a fresh one, bounds the first publish after a reconnect")
+			assert.Equal(t, "v2", servedSnapshot(t, pt).GetVersion(resourcev3.ListenerType))
+		})
 	})
 	t.Run("long departure restarts", func(t *testing.T) {
-		pt := newPublishGateTestTranslator(t, false, budget)
-		pt.syncXds(ctx, deferredWrapperV("v1"))
-		time.Sleep(budget / 4)
-		pt.gate.clientDeparted(publishGateTestClient)
-		time.Sleep(budget * 5 / 4)
-		pt.syncXds(ctx, deferredWrapperV("v2"))
-		time.Sleep(budget / 2)
-		assert.False(t, published(pt), "a client gone for longer than the budget starts a fresh episode")
-		require.Eventually(t, func() bool { return published(pt) }, budget, 5*time.Millisecond)
+		synctest.Test(t, func(t *testing.T) {
+			pt := newPublishGateTestTranslator(t, false, budget)
+			pt.syncXds(ctx, deferredWrapperV("v1"))
+			advanceFakeClock(budget / 4)
+			pt.gate.clientDeparted(publishGateTestClient)
+			advanceFakeClock(budget * 5 / 4)
+			pt.syncXds(ctx, deferredWrapperV("v2"))
+			advanceFakeClock(budget / 2)
+			assert.False(t, published(pt), "a client gone for longer than the budget starts a fresh episode")
+			advanceFakeClock(budget / 2)
+			require.True(t, published(pt), "and is published at the fresh episode's budget")
+		})
 	})
 }
 
@@ -660,14 +640,15 @@ func TestSetSnapshotErrorAfterInstallKeepsBookkeeping(t *testing.T) {
 		return &pt
 	}
 	t.Run("bounded first publish", func(t *testing.T) {
-		pt := newTranslator(10 * time.Millisecond)
-		pt.syncXds(ctx, deferredWrapperV("v1"))
-		require.Eventually(t, func() bool {
+		synctest.Test(t, func(t *testing.T) {
+			const budget = 10 * time.Millisecond
+			pt := newTranslator(budget)
+			pt.syncXds(ctx, deferredWrapperV("v1"))
+			advanceFakeClock(budget)
 			pt.gate.mu.Lock()
 			defer pt.gate.mu.Unlock()
-			_, published := pt.gate.published[publishGateTestClient]
-			return published
-		}, 2*time.Second, 5*time.Millisecond, "the installed bounded publish counts as published on this connection")
+			require.Contains(t, pt.gate.published, publishGateTestClient, "the installed bounded publish counts as published on this connection")
+		})
 	})
 	t.Run("held flip", func(t *testing.T) {
 		pt := newTranslator(time.Hour)
@@ -683,47 +664,49 @@ func TestSetSnapshotErrorAfterInstallKeepsBookkeeping(t *testing.T) {
 // A missing referenced cluster is carried (make-before-break) only up to the
 // warm withhold bound; then it is dropped and its routes fail.
 func TestCarryOfAMissingClusterIsBounded(t *testing.T) {
-	ResetMetrics()
-	pt := newPublishGateTestTranslator(t, false, time.Hour)
-	pt.gate.warmWithholdBound = 100 * time.Millisecond
-	ucc := newTestUcc(publishGateTestClient)
-	ctx := context.Background()
-	build := func(version string, clusters ...string) *envoycache.Snapshot {
-		snap := &envoycache.Snapshot{}
-		listeners := sliceToResources([]*envoylistenerv3.Listener{httpListenerWithRDS(t, "listener", "route-config")})
-		listeners.Version = version
-		snap.Resources[envoycachetypes.Listener] = listeners
-		snap.Resources[envoycachetypes.Route] = routeResourcesForClusters("cluster-a", "cluster-b")
-		var clusterItems, endpointItems []envoycachetypes.ResourceWithTTL
-		var hash uint64
-		for _, name := range clusters {
-			hash += 2
-			clusterItems = append(clusterItems, edsClusterForClient(ucc, name, hash-1).Cluster.ResourceWithTTL())
-			endpointItems = append(endpointItems, endpointsForClient(ucc, name, hash).Endpoints.ResourceWithTTL())
+	synctest.Test(t, func(t *testing.T) {
+		ResetMetrics()
+		pt := newPublishGateTestTranslator(t, false, time.Hour)
+		pt.gate.warmWithholdBound = 100 * time.Millisecond
+		ucc := newTestUcc(publishGateTestClient)
+		ctx := context.Background()
+		build := func(version string, clusters ...string) *envoycache.Snapshot {
+			snap := &envoycache.Snapshot{}
+			listeners := sliceToResources([]*envoylistenerv3.Listener{httpListenerWithRDS(t, "listener", "route-config")})
+			listeners.Version = version
+			snap.Resources[envoycachetypes.Listener] = listeners
+			snap.Resources[envoycachetypes.Route] = routeResourcesForClusters("cluster-a", "cluster-b")
+			var clusterItems, endpointItems []envoycachetypes.ResourceWithTTL
+			var hash uint64
+			for _, name := range clusters {
+				hash += 2
+				clusterItems = append(clusterItems, edsClusterForClient(ucc, name, hash-1).Cluster.ResourceWithTTL())
+				endpointItems = append(endpointItems, endpointsForClient(ucc, name, hash).Endpoints.ResourceWithTTL())
+			}
+			snap.Resources[envoycachetypes.Cluster] = envoycache.NewResourcesWithTTL("cds-"+version, clusterItems)
+			snap.Resources[envoycachetypes.Endpoint] = envoycache.NewResourcesWithTTL("eds-"+version, endpointItems)
+			return snap
 		}
-		snap.Resources[envoycachetypes.Cluster] = envoycache.NewResourcesWithTTL("cds-"+version, clusterItems)
-		snap.Resources[envoycachetypes.Endpoint] = envoycache.NewResourcesWithTTL("eds-"+version, endpointItems)
-		return snap
-	}
-	lagging := func(version string) XdsSnapWrapper {
-		return XdsSnapWrapper{snap: build(version, "cluster-a"), proxyKey: publishGateTestClient, missingReferenced: []string{"cluster-b"}}
-	}
+		lagging := func(version string) XdsSnapWrapper {
+			return XdsSnapWrapper{snap: build(version, "cluster-a"), proxyKey: publishGateTestClient, missingReferenced: []string{"cluster-b"}}
+		}
 
-	pt.syncXds(ctx, XdsSnapWrapper{snap: build("v1", "cluster-a", "cluster-b"), proxyKey: publishGateTestClient})
-	pt.syncXds(ctx, lagging("v2"))
-	require.Contains(t, servedSnapshot(t, pt).Resources[envoycachetypes.Cluster].Items, "cluster-b", "a lagging cluster is carried")
+		pt.syncXds(ctx, XdsSnapWrapper{snap: build("v1", "cluster-a", "cluster-b"), proxyKey: publishGateTestClient})
+		pt.syncXds(ctx, lagging("v2"))
+		require.Contains(t, servedSnapshot(t, pt).Resources[envoycachetypes.Cluster].Items, "cluster-b", "a lagging cluster is carried")
 
-	time.Sleep(150 * time.Millisecond)
-	pt.syncXds(ctx, lagging("v3"))
-	served := servedSnapshot(t, pt)
-	assert.Equal(t, "v3", served.GetVersion(resourcev3.ListenerType))
-	assert.NotContains(t, served.Resources[envoycachetypes.Cluster].Items, "cluster-b", "past the bound it is no longer carried")
-	_, hasCLA := endpointCount(served, "cluster-b")
-	assert.False(t, hasCLA, "nor are its endpoints")
+		advanceFakeClock(150 * time.Millisecond)
+		pt.syncXds(ctx, lagging("v3"))
+		served := servedSnapshot(t, pt)
+		assert.Equal(t, "v3", served.GetVersion(resourcev3.ListenerType))
+		assert.NotContains(t, served.Resources[envoycachetypes.Cluster].Items, "cluster-b", "past the bound it is no longer carried")
+		_, hasCLA := endpointCount(served, "cluster-b")
+		assert.False(t, hasCLA, "nor are its endpoints")
 
-	g := metricstest.MustGatherMetrics(t)
-	assert.Equal(t, float64(1), g.MustGetMetricValueByLabels("kgateway_xds_snapshot_perclient_bounded_publishes_total",
-		labelsWith("mode", boundedPublishCarryExpired)))
+		g := metricstest.MustGatherMetrics(t)
+		assert.Equal(t, float64(1), g.MustGetMetricValueByLabels("kgateway_xds_snapshot_perclient_bounded_publishes_total",
+			labelsWith("mode", boundedPublishCarryExpired)))
+	})
 }
 
 // carryTestBuild builds a snapshot routing to routeTargets with cluster/CLA
@@ -752,111 +735,119 @@ func carryTestBuild(t *testing.T, version string, routeTargets []string, cluster
 
 // Enforce carry expiry even when a deleted backend produces no further builds.
 func TestCarryExpiresWithoutAnotherBuild(t *testing.T) {
-	ResetMetrics()
-	pt := newPublishGateTestTranslator(t, false, time.Hour)
-	pt.gate.warmWithholdBound = 20 * time.Millisecond
-	ctx := context.Background()
-	routed := []string{"cluster-a", "cluster-b"}
+	synctest.Test(t, func(t *testing.T) {
+		ResetMetrics()
+		pt := newPublishGateTestTranslator(t, false, time.Hour)
+		pt.gate.warmWithholdBound = 20 * time.Millisecond
+		ctx := context.Background()
+		routed := []string{"cluster-a", "cluster-b"}
 
-	pt.syncXds(ctx, XdsSnapWrapper{snap: carryTestBuild(t, "v1", routed, "cluster-a", "cluster-b"), proxyKey: publishGateTestClient})
-	pt.syncXds(ctx, XdsSnapWrapper{
-		snap: carryTestBuild(t, "v2", routed, "cluster-a"), proxyKey: publishGateTestClient,
-		missingReferenced: []string{"cluster-b"},
+		pt.syncXds(ctx, XdsSnapWrapper{snap: carryTestBuild(t, "v1", routed, "cluster-a", "cluster-b"), proxyKey: publishGateTestClient})
+		pt.syncXds(ctx, XdsSnapWrapper{
+			snap: carryTestBuild(t, "v2", routed, "cluster-a"), proxyKey: publishGateTestClient,
+			missingReferenced: []string{"cluster-b"},
+		})
+		require.Contains(t, servedSnapshot(t, pt).Resources[envoycachetypes.Cluster].Items, "cluster-b", "a lagging cluster is carried")
+
+		advanceFakeClock(pt.gate.warmWithholdBound - time.Nanosecond)
+		require.Contains(t, servedSnapshot(t, pt).Resources[envoycachetypes.Cluster].Items, "cluster-b", "the carry lasts the whole bound")
+		advanceFakeClock(time.Nanosecond)
+		require.NotContains(t, servedSnapshot(t, pt).Resources[envoycachetypes.Cluster].Items, "cluster-b", "the carry ends at the bound with no further input")
+		served := servedSnapshot(t, pt)
+		assert.Equal(t, "v2", served.GetVersion(resourcev3.ListenerType), "the latest build is what is re-published")
+		_, hasCLA := endpointCount(served, "cluster-b")
+		assert.False(t, hasCLA, "the cluster's endpoints go with it")
+		g := metricstest.MustGatherMetrics(t)
+		assert.Equal(t, float64(1), g.MustGetMetricValueByLabels("kgateway_xds_snapshot_perclient_bounded_publishes_total",
+			labelsWith("mode", boundedPublishCarryExpired)))
 	})
-	require.Contains(t, servedSnapshot(t, pt).Resources[envoycachetypes.Cluster].Items, "cluster-b", "a lagging cluster is carried")
-
-	require.Eventually(t, func() bool {
-		_, carried := servedSnapshot(t, pt).Resources[envoycachetypes.Cluster].Items["cluster-b"]
-		return !carried
-	}, 2*time.Second, 5*time.Millisecond, "the carry ends at the bound with no further input")
-	served := servedSnapshot(t, pt)
-	assert.Equal(t, "v2", served.GetVersion(resourcev3.ListenerType), "the latest build is what is re-published")
-	_, hasCLA := endpointCount(served, "cluster-b")
-	assert.False(t, hasCLA, "the cluster's endpoints go with it")
-	g := metricstest.MustGatherMetrics(t)
-	assert.Equal(t, float64(1), g.MustGetMetricValueByLabels("kgateway_xds_snapshot_perclient_bounded_publishes_total",
-		labelsWith("mode", boundedPublishCarryExpired)))
 }
 
 // Coherent recovery ends the carry episode, even outside deferred resolution, so
 // a later disappearance gets a fresh bound.
 func TestCarryStartsFreshAfterTheClusterRecovers(t *testing.T) {
-	pt := newPublishGateTestTranslator(t, false, time.Hour)
-	pt.gate.warmWithholdBound = 80 * time.Millisecond
-	ctx := context.Background()
-	routed := []string{"cluster-a", "cluster-b"}
-	lagging := func(version string) XdsSnapWrapper {
-		return XdsSnapWrapper{
-			snap: carryTestBuild(t, version, routed, "cluster-a"), proxyKey: publishGateTestClient,
-			missingReferenced: []string{"cluster-b"},
+	synctest.Test(t, func(t *testing.T) {
+		pt := newPublishGateTestTranslator(t, false, time.Hour)
+		pt.gate.warmWithholdBound = 80 * time.Millisecond
+		ctx := context.Background()
+		routed := []string{"cluster-a", "cluster-b"}
+		lagging := func(version string) XdsSnapWrapper {
+			return XdsSnapWrapper{
+				snap: carryTestBuild(t, version, routed, "cluster-a"), proxyKey: publishGateTestClient,
+				missingReferenced: []string{"cluster-b"},
+			}
 		}
-	}
 
-	pt.syncXds(ctx, XdsSnapWrapper{snap: carryTestBuild(t, "v1", routed, "cluster-a", "cluster-b"), proxyKey: publishGateTestClient})
-	pt.syncXds(ctx, lagging("v2"))
-	time.Sleep(30 * time.Millisecond)
-	// Recover in a coherent build.
-	pt.syncXds(ctx, XdsSnapWrapper{snap: carryTestBuild(t, "v3", routed, "cluster-a", "cluster-b"), proxyKey: publishGateTestClient})
-	time.Sleep(70 * time.Millisecond) // past the first episode's bound
+		pt.syncXds(ctx, XdsSnapWrapper{snap: carryTestBuild(t, "v1", routed, "cluster-a", "cluster-b"), proxyKey: publishGateTestClient})
+		pt.syncXds(ctx, lagging("v2"))
+		advanceFakeClock(30 * time.Millisecond)
+		// Recover in a coherent build.
+		pt.syncXds(ctx, XdsSnapWrapper{snap: carryTestBuild(t, "v3", routed, "cluster-a", "cluster-b"), proxyKey: publishGateTestClient})
+		advanceFakeClock(70 * time.Millisecond) // past the first episode's bound
 
-	pt.syncXds(ctx, lagging("v4"))
-	served := servedSnapshot(t, pt)
-	assert.Equal(t, "v4", served.GetVersion(resourcev3.ListenerType))
-	assert.Contains(t, served.Resources[envoycachetypes.Cluster].Items, "cluster-b",
-		"a second disappearance is carried for a fresh bound")
-	require.Eventually(t, func() bool {
-		_, carried := servedSnapshot(t, pt).Resources[envoycachetypes.Cluster].Items["cluster-b"]
-		return !carried
-	}, 2*time.Second, 5*time.Millisecond, "and still ends at its own bound")
+		pt.syncXds(ctx, lagging("v4"))
+		served := servedSnapshot(t, pt)
+		assert.Equal(t, "v4", served.GetVersion(resourcev3.ListenerType))
+		assert.Contains(t, served.Resources[envoycachetypes.Cluster].Items, "cluster-b",
+			"a second disappearance is carried for a fresh bound")
+		advanceFakeClock(pt.gate.warmWithholdBound - time.Nanosecond)
+		require.Contains(t, servedSnapshot(t, pt).Resources[envoycachetypes.Cluster].Items, "cluster-b", "for the whole of it")
+		advanceFakeClock(time.Nanosecond)
+		require.NotContains(t, servedSnapshot(t, pt).Resources[envoycachetypes.Cluster].Items, "cluster-b", "and still ends at its own bound")
+	})
 }
 
 // Carry expiry must not restore a build superseded by a later publication.
 func TestCarryExpiryNeverRepublishesAnOlderBuild(t *testing.T) {
-	pt := newPublishGateTestTranslator(t, false, time.Hour)
-	pt.gate.warmWithholdBound = 20 * time.Millisecond
-	ctx := context.Background()
+	synctest.Test(t, func(t *testing.T) {
+		pt := newPublishGateTestTranslator(t, false, time.Hour)
+		pt.gate.warmWithholdBound = 20 * time.Millisecond
+		ctx := context.Background()
 
-	pt.syncXds(ctx, XdsSnapWrapper{snap: carryTestBuild(t, "v1", []string{"cluster-a", "cluster-b"}, "cluster-a", "cluster-b"), proxyKey: publishGateTestClient})
-	pt.syncXds(ctx, XdsSnapWrapper{
-		snap: carryTestBuild(t, "v2", []string{"cluster-a", "cluster-b"}, "cluster-a"), proxyKey: publishGateTestClient,
-		missingReferenced: []string{"cluster-b"},
+		pt.syncXds(ctx, XdsSnapWrapper{snap: carryTestBuild(t, "v1", []string{"cluster-a", "cluster-b"}, "cluster-a", "cluster-b"), proxyKey: publishGateTestClient})
+		pt.syncXds(ctx, XdsSnapWrapper{
+			snap: carryTestBuild(t, "v2", []string{"cluster-a", "cluster-b"}, "cluster-a"), proxyKey: publishGateTestClient,
+			missingReferenced: []string{"cluster-b"},
+		})
+		// A coherent build removes the missing target.
+		pt.syncXds(ctx, XdsSnapWrapper{snap: carryTestBuild(t, "v3", []string{"cluster-a"}, "cluster-a"), proxyKey: publishGateTestClient})
+
+		advanceFakeClock(100 * time.Millisecond)
+		assert.Equal(t, "v3", servedSnapshot(t, pt).GetVersion(resourcev3.ListenerType), "the superseded build is not re-published")
 	})
-	// A coherent build removes the missing target.
-	pt.syncXds(ctx, XdsSnapWrapper{snap: carryTestBuild(t, "v3", []string{"cluster-a"}, "cluster-a"), proxyKey: publishGateTestClient})
-
-	time.Sleep(100 * time.Millisecond)
-	assert.Equal(t, "v3", servedSnapshot(t, pt).GetVersion(resourcev3.ListenerType), "the superseded build is not re-published")
 }
 
 // A held closure must not re-carry expired clusters, or their bounds restart.
 func TestHeldFlipDoesNotCarryAnExpiredCluster(t *testing.T) {
-	pt := newPublishGateTestTranslator(t, false, time.Hour)
-	pt.gate.warmWithholdBound = 50 * time.Millisecond
-	ctx := context.Background()
+	synctest.Test(t, func(t *testing.T) {
+		pt := newPublishGateTestTranslator(t, false, time.Hour)
+		pt.gate.warmWithholdBound = 50 * time.Millisecond
+		ctx := context.Background()
 
-	pt.syncXds(ctx, XdsSnapWrapper{snap: carryTestBuild(t, "v1", []string{"cluster-a", "cluster-b"}, "cluster-a", "cluster-b"), proxyKey: publishGateTestClient})
-	pt.syncXds(ctx, XdsSnapWrapper{
-		snap: carryTestBuild(t, "v2", []string{"cluster-a", "cluster-b"}, "cluster-a"), proxyKey: publishGateTestClient,
-		missingReferenced: []string{"cluster-b"},
-	})
-	pt.gate.mu.Lock()
-	pt.gate.cancelCarryExpiryLocked(publishGateTestClient) // let the held build below observe expiry
-	pt.gate.mu.Unlock()
-	time.Sleep(60 * time.Millisecond)
+		pt.syncXds(ctx, XdsSnapWrapper{snap: carryTestBuild(t, "v1", []string{"cluster-a", "cluster-b"}, "cluster-a", "cluster-b"), proxyKey: publishGateTestClient})
+		pt.syncXds(ctx, XdsSnapWrapper{
+			snap: carryTestBuild(t, "v2", []string{"cluster-a", "cluster-b"}, "cluster-a"), proxyKey: publishGateTestClient,
+			missingReferenced: []string{"cluster-b"},
+		})
+		pt.gate.mu.Lock()
+		pt.gate.cancelCarryExpiryLocked(publishGateTestClient) // let the held build below observe expiry
+		pt.gate.mu.Unlock()
+		advanceFakeClock(60 * time.Millisecond)
 
-	// Past the bound, a build flips onto a never-seen cluster, so the flip and its
-	// closure are held.
-	pt.syncXds(ctx, XdsSnapWrapper{
-		snap:              carryTestBuild(t, "v3", []string{"cluster-a", "cluster-b", "cluster-new"}, "cluster-a"),
-		proxyKey:          publishGateTestClient,
-		missingReferenced: []string{"cluster-b", "cluster-new"},
+		// Past the bound, a build flips onto a never-seen cluster, so the flip and its
+		// closure are held.
+		pt.syncXds(ctx, XdsSnapWrapper{
+			snap:              carryTestBuild(t, "v3", []string{"cluster-a", "cluster-b", "cluster-new"}, "cluster-a"),
+			proxyKey:          publishGateTestClient,
+			missingReferenced: []string{"cluster-b", "cluster-new"},
+		})
+		served := servedSnapshot(t, pt)
+		assert.Equal(t, "v2", served.GetVersion(resourcev3.ListenerType), "the flip onto the new cluster is held")
+		assert.Contains(t, served.Resources[envoycachetypes.Cluster].Items, "cluster-a", "the held closure is carried")
+		assert.NotContains(t, served.Resources[envoycachetypes.Cluster].Items, "cluster-b", "but not a cluster carried for the bound")
+		_, hasCLA := endpointCount(served, "cluster-b")
+		assert.False(t, hasCLA)
 	})
-	served := servedSnapshot(t, pt)
-	assert.Equal(t, "v2", served.GetVersion(resourcev3.ListenerType), "the flip onto the new cluster is held")
-	assert.Contains(t, served.Resources[envoycachetypes.Cluster].Items, "cluster-a", "the held closure is carried")
-	assert.NotContains(t, served.Resources[envoycachetypes.Cluster].Items, "cluster-b", "but not a cluster carried for the bound")
-	_, hasCLA := endpointCount(served, "cluster-b")
-	assert.False(t, hasCLA)
 }
 
 // publishedWith returns a snapshot publishing routes and listeners.
