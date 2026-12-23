@@ -37,11 +37,22 @@ import (
 // writes a GatewayExtension to hold a discovery open, and any number of distinct issuer URIs
 // can name it by varying the path.
 type silentHost struct {
-	addr string
-	mu   sync.Mutex
-	open int
-	peak int
+	addr  string
+	mu    sync.Mutex
+	spans []*connSpan
 }
+
+// connSpan is how long the host saw one connection open. closed is zero while it still is.
+type connSpan struct {
+	opened, closed time.Time
+}
+
+// connTeardownGrace is how much of the end of a closed connection peakConnections ignores. A
+// discovery that times out frees its slot at once, while its connection is closed by another
+// goroutine and the host learns of that later still, so the next discovery's connection can
+// arrive first. It must stay below the shortest discovery timeout used with a silentHost,
+// so that discoveries which really overlap are still counted.
+const connTeardownGrace = 150 * time.Millisecond
 
 func newSilentHost(t *testing.T) *silentHost {
 	t.Helper()
@@ -55,9 +66,9 @@ func newSilentHost(t *testing.T) *silentHost {
 			if err != nil {
 				return
 			}
+			span := &connSpan{opened: time.Now()}
 			h.mu.Lock()
-			h.open++
-			h.peak = max(h.peak, h.open)
+			h.spans = append(h.spans, span)
 			conns = append(conns, conn)
 			h.mu.Unlock()
 			go func() {
@@ -70,7 +81,7 @@ func newSilentHost(t *testing.T) *silentHost {
 					}
 				}
 				h.mu.Lock()
-				h.open--
+				span.closed = time.Now()
 				h.mu.Unlock()
 			}()
 		}
@@ -90,11 +101,42 @@ func (h *silentHost) issuer(i int) string {
 	return fmt.Sprintf("https://%s/issuer-%d", h.addr, i)
 }
 
-// peakConnections is the most connections the host has held open at once.
+// peakConnections is the most connections the host has held open at once, not counting the
+// last connTeardownGrace of those that have closed.
 func (h *silentHost) peakConnections() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.peak
+	peak := 0
+	// The count only rises when a connection opens, so the peak is at one of those moments.
+	for _, at := range h.spans {
+		open := 0
+		for _, span := range h.spans {
+			if span.opened.After(at.opened) {
+				continue
+			}
+			if span.closed.IsZero() || span == at || span.closed.Add(-connTeardownGrace).After(at.opened) {
+				open++
+			}
+		}
+		peak = max(peak, open)
+	}
+	return peak
+}
+
+// requirePeakConnections asserts the host never held more than limit connections open at once.
+// It allows a moment for the host to record that connections which just expired have closed,
+// since until then they count as open. Connections that overlapped for longer than
+// connTeardownGrace still count once closed, and one that outlives its discovery stays open for
+// longer than this waits.
+func (h *silentHost) requirePeakConnections(t *testing.T, limit int, msg string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	peak := h.peakConnections()
+	for peak > limit && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+		peak = h.peakConnections()
+	}
+	require.LessOrEqual(t, peak, limit, msg)
 }
 
 func newHealthyIssuer(t *testing.T, tokenEndpoint string) (*httptest.Server, *atomic.Int64) {
@@ -318,7 +360,7 @@ func TestOIDCTurnedAwayDiscoveryIsRetried(t *testing.T) {
 		return tokenEndpointOf(h.get("default", "sso")) == "https://idp.example.com/token" &&
 			silent != nil && silent.Err != nil && !errors.Is(silent.Err, errOIDCDiscoveryPending)
 	}, 10*time.Second, 10*time.Millisecond, "both extensions should settle without any object changing")
-	require.LessOrEqual(t, host.peakConnections(), 1)
+	host.requirePeakConnections(t, 1, "the namespace has a single slot")
 }
 
 // TestOIDCDiscoveryDoesNotBlockTranslation asserts a namespace naming many issuers on a host that
@@ -397,7 +439,7 @@ func TestOIDCDiscoveryBoundsConcurrentDiscoveries(t *testing.T) {
 		r.NotErrorIs(err, errOIDCDiscoveryPending)
 	}
 	waitIdle(t, o)
-	r.LessOrEqual(host.peakConnections(), o.maxInFlightPerNamespace,
+	host.requirePeakConnections(t, o.maxInFlightPerNamespace,
 		"the tenant should never hold more connections open than its namespace's slots")
 	o.mu.Lock()
 	r.Empty(o.inFlightByNamespace)
@@ -553,7 +595,7 @@ func TestOIDCRefreshDoesNotWaitOnSlowIssuers(t *testing.T) {
 			return e.flight == nil
 		}, 5*time.Second, 5*time.Millisecond, "the healthy issuer's refresh should complete")
 	}
-	r.LessOrEqual(host.peakConnections(), max(peakBefore, 2),
+	host.requirePeakConnections(t, max(peakBefore, 2),
 		"an issuer whose refresh is still in flight should not be refreshed again")
 }
 
@@ -588,7 +630,7 @@ func TestOIDCDiscovererWarmUpIsBoundedAcrossIssuers(t *testing.T) {
 	r.NotNil(state)
 	r.NoError(state.err, "the other namespace's issuer should be discovered before the first translation")
 	r.Equal("https://victim.example.com/token", state.cfg.TokenEndpoint)
-	r.LessOrEqual(host.peakConnections(), 2)
+	host.requirePeakConnections(t, 2, "the tenant should never hold more connections open than its namespace's slots")
 }
 
 // pendingEditHarness serves the extension default/sso from oldIssuer, and records every config it

@@ -133,7 +133,12 @@ jobs:
         env:
           CGO_ENABLED: '1'
           KGW_REQUIRE_PACKAGED_CHART: 'true'
+          GOTESTSUM_ARGS: --format=standard-verbose --rerun-fails-report=${{ runner.temp }}/rerun-report.txt
         run: make unit-with-coverage
+      - name: Report flaky tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: bash hack/ci/report-flaky-tests.sh "$RUNNER_TEMP/rerun-report.txt"
       - name: Validate Test Coverage
         shell: bash
         # The make will error if test coverage drops below a certain threshold
