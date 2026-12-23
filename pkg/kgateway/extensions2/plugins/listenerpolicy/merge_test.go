@@ -120,3 +120,28 @@ func TestMergePerPortHigherPriorityDefaultWins(t *testing.T) {
 	assert.Equal(t, durationpb.New(10*time.Second), cfg.transportSocketConnectTimeout)
 	assert.Equal(t, new(uint32(4096)), cfg.perConnectionBufferLimitBytes)
 }
+
+func TestClientValidationOrigins(t *testing.T) {
+	validation := &ListenerPolicyIR{defaultPolicy: listenerPolicy{clientCertificateValidation: &ir.ClientCertificateValidationIR{}}}
+	first, second := listenerPolicyAtt("a", 1, validation), listenerPolicyAtt("b", 1, validation)
+	gateway := listenerPolicyAtt("gateway", 0, validation)
+	for _, attachments := range [][]ir.PolicyAtt{{first, second, gateway}, {gateway, second, first}} {
+		merged := mergeListenerPolicyAtts(attachments...)
+		assert.ElementsMatch(t, []string{first.PolicyRef.ID(), second.PolicyRef.ID()}, merged.MergeOrigins.Get("default.clientCertificateValidation"))
+	}
+}
+
+func TestSectionValidationWithPortOverride(t *testing.T) {
+	const port = 8443
+	section := &ListenerPolicyIR{
+		defaultPolicy: listenerPolicy{clientCertificateValidation: &ir.ClientCertificateValidationIR{RequireClientCertificate: true}},
+		perPortPolicy: map[uint32]listenerPolicy{port: {http: &HttpListenerPolicyIr{serverName: new("section")}}},
+	}
+	gateway := &ListenerPolicyIR{defaultPolicy: listenerPolicy{clientCertificateValidation: &ir.ClientCertificateValidationIR{}}}
+	att := listenerPolicyAtt("section", 1, section)
+	merged := mergeListenerPolicyAtts(att, listenerPolicyAtt("gateway", 0, gateway))
+	for _, field := range []string{"default.clientCertificateValidation", "perPortPolicy[8443].clientCertificateValidation"} {
+		assert.Equal(t, []string{att.PolicyRef.ID()}, merged.MergeOrigins.Get(field))
+	}
+	assert.Nil(t, section.perPortPolicy[port].clientCertificateValidation)
+}

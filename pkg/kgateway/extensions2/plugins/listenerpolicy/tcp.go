@@ -140,12 +140,15 @@ func validateTcpAccessLogFilter(f kgateway.FilterType) error {
 	return fmt.Errorf("filter.%s is not supported for TCP access logs", name)
 }
 
-// AppliesToTcpFilterChain reports whether a ListenerPolicy targeting a TCP or TLS Gateway listener
-// has an effect on its filter chains. Only tcpSettings and transportSocketConnectTimeout are
-// applied per filter chain; the listener-level fields only apply to gateway-wide policies.
+// AppliesToTcpFilterChain receives the section policy after ResolveForFilterChain
+// has removed settings that cannot apply, including validation on passthrough.
 func (p *listenerPolicyPluginGwPass) AppliesToTcpFilterChain(policy ir.PolicyIR, listenerPort uint32) bool {
-	cfg := p.getPolicy(policy, listenerPort)
-	return cfg.tcp != nil || cfg.transportSocketConnectTimeout != nil
+	pol, ok := policy.(*ListenerPolicyIR)
+	if !ok || pol == nil {
+		return false
+	}
+	cfg := pol.forPort(listenerPort)
+	return cfg.tcp != nil || cfg.transportSocketConnectTimeout != nil || pol.GetClientCertificateValidation() != nil
 }
 
 var _ ir.TcpFilterChainPolicyPass = &listenerPolicyPluginGwPass{}

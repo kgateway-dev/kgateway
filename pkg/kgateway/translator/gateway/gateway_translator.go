@@ -88,7 +88,7 @@ func (t *translator) Translate(
 
 	setAttachedRoutes(gateway, routesForGw, reporter)
 
-	listeners := listener.TranslateListeners(
+	listeners, conditions := listener.TranslateListeners(
 		kctx,
 		ctx,
 		t.queries,
@@ -99,6 +99,7 @@ func (t *translator) Translate(
 	)
 
 	return &ir.GatewayIR{
+		SectionPolicyConditions:       conditions,
 		SourceObject:                  gateway,
 		Listeners:                     listeners,
 		AttachedPolicies:              gateway.AttachedListenerPolicies,

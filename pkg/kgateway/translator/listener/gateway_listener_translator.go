@@ -48,7 +48,8 @@ type ListenerTranslatorConfig struct {
 	EnableExperimentalGatewayAPIFeatures bool
 }
 
-// TranslateListeners translates the set of ListenerIRs required to produce a full output proxy (either from one Gateway or multiple merged Gateways)
+// TranslateListeners builds the listeners and the section policy diagnostics
+// that must be published after all filter chains have reported their status.
 func TranslateListeners(
 	kctx krt.HandlerContext,
 	ctx context.Context,
@@ -57,7 +58,7 @@ func TranslateListeners(
 	routesForGw *query.RoutesForGwResult,
 	reporter reports.Reporter,
 	settings ListenerTranslatorConfig,
-) []ir.ListenerIR {
+) ([]ir.ListenerIR, []ir.SectionPolicyCondition) {
 	defer metrics.CollectTranslationMetrics(metrics.TranslatorMetricLabels{
 		Name:       gateway.Name,
 		Namespace:  gateway.Namespace,
@@ -65,10 +66,10 @@ func TranslateListeners(
 	})(nil)
 
 	validatedListeners := validateGateway(gateway, reporter)
-	mergedListeners := mergeGWListeners(queries, validatedListeners, *gateway, routesForGw, reporter, settings)
+	mergedListeners, conditions := mergeGWListeners(queries, validatedListeners, *gateway, routesForGw, reporter, settings)
 	translatedListeners := mergedListeners.translateListeners(kctx, ctx, queries, reporter)
 
-	return translatedListeners
+	return translatedListeners, conditions
 }
 
 func mergeGWListeners(
@@ -78,13 +79,16 @@ func mergeGWListeners(
 	routesForGw *query.RoutesForGwResult,
 	reporter reports.Reporter,
 	settings ListenerTranslatorConfig,
-) *MergedListeners {
+) (*MergedListeners, []ir.SectionPolicyCondition) {
 	ml := &MergedListeners{
 		parentGw: parentGw,
 		Queries:  queries,
 		settings: settings,
 	}
+	var sectionPolicies sectionPolicyReport
 	for _, listener := range listeners {
+		listener = resolveSectionListenerPolicies(listener, &sectionPolicies)
+		reportInvalidListenerPolicies(reporter, listener)
 		result := routesForGw.GetListenerResult(listener.Parent, string(listener.Name))
 		parentReporter := listener.GetParentReporter(reporter)
 		listenerReporter := parentReporter.ListenerName(string(listener.Name))
@@ -94,7 +98,7 @@ func mergeGWListeners(
 		}
 		ml.AppendListener(listener, routes, listenerReporter)
 	}
-	return ml
+	return ml, sectionPolicies.conditions(parentGw)
 }
 
 type MergedListeners struct {
@@ -1363,6 +1367,13 @@ func translateTLSConfig(
 	queries query.GatewayQueries,
 	gateway *ir.Gateway,
 ) (*ir.TLSConfig, error) {
+	// A listener that does not terminate TLS, such as a TLS passthrough or TCP listener, has no TLS
+	// context and no client certificate validation. The Gateway's spec.tls.frontend validation applies
+	// to listeners serving HTTPS, so its errors do not fail this one either.
+	if tls == nil || tls.Mode == nil || *tls.Mode != gwv1.TLSModeTerminate {
+		return nil, nil
+	}
+
 	// Client certificate validation sources, in precedence order. ListenerPolicy clientCertificateValidation
 	// replaces the Gateway's spec.tls.frontend validation. Like the other ListenerPolicy fields, the most
 	// specific value wins: a policy targeting the listener (via sectionName) replaces a policy targeting the
@@ -1373,18 +1384,9 @@ func translateTLSConfig(
 		policySource = listenerPolicyCertSource(gateway.AttachedListenerPolicies)
 	}
 	frontendSource := frontendCertSource(listener.Port, gateway.FrontendTLSConfig, gateway.Namespace)
-	// A frontend without a valid CA ref fails the listener even when the listener does not terminate TLS,
-	// unless a ListenerPolicy replaces it.
+	// A frontend without a valid CA ref fails the listener, unless a ListenerPolicy replaces it.
 	if policySource == nil && frontendSource != nil && len(frontendSource.refs) == 0 {
 		return nil, frontendSource.refErr
-	}
-
-	if tls == nil {
-		return nil, nil
-	}
-	if tls.Mode == nil ||
-		*tls.Mode != gwv1.TLSModeTerminate {
-		return nil, nil
 	}
 
 	var alpnProtocols []string

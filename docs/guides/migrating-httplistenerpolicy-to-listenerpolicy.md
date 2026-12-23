@@ -228,6 +228,27 @@ spec:
     sectionName: https
 ```
 
+A policy that targets a listener by `sectionName` only configures the Envoy filter chain of that
+listener. Two things do not fit in one listener's filter chain, and are not applied from such a
+policy:
+
+- `proxyProtocol`, `tcpKeepalive` and `perConnectionBufferLimitBytes` configure the Envoy listener,
+  which serves the whole port.
+- The `HTTP` (not `HTTPS`) listeners on a port share one filter chain and `HttpConnectionManager`:
+  Envoy cannot tell them apart before it reads a request's `Host`. A policy cannot configure one
+  of them.
+
+Set these in a policy that targets the Gateway without a `sectionName`, under `default`, or under
+`perPort` to limit them to one port. The rest of a policy that mixes them with other settings is
+still applied: its `Accepted` condition has the reason `PartiallyValid` and names the settings and
+listeners it is not applied to. When nothing of the policy is applied, the condition is false with
+the reason `Invalid`.
+
+For example, a TLS passthrough listener can apply `transportSocketConnectTimeout` but cannot
+validate client certificates. A section policy that sets both gets `PartiallyValid` and names
+`clientCertificateValidation` in its status. On a terminating listener, multiple section policies
+can contribute trusted CAs. Their validation replaces Gateway-wide validation for that listener.
+
 ## Behaviour differences to check
 
 Config translation is unchanged — the same input produces the same Envoy `HttpConnectionManager`.
