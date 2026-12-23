@@ -52,6 +52,7 @@ Listeners:
           typedConfig:
             '@type': type.googleapis.com/envoy.extensions.filters.http.ratelimit.v3.RateLimit
             domain: api-gateway
+            enableRetryAfterHeader: true
             enableXRatelimitHeaders: DRAFT_VERSION_03
             failureModeDeny: true
             filterEnabled:
