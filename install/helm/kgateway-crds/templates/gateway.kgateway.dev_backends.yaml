@@ -304,6 +304,68 @@ spec:
                 required:
                 - host
                 type: object
+              internalListener:
+                description: |-
+                  InternalListener forwards requests to an internal listener of the Gateway
+                  that the referencing route is attached to. The listener must use the
+                  kgateway.dev/InternalHTTP protocol. Only HTTPRoute and GRPCRoute rules may
+                  reference a Backend of this type.
+                properties:
+                  listenerRef:
+                    description: |-
+                      ListenerRef identifies the internal listener by the Gateway or ListenerSet
+                      that declares it and the name of the listener within that resource.
+                    properties:
+                      group:
+                        description: |-
+                          Group is the API group of the resource that declares the listener.
+                          For Gateway API resources, the group is `gateway.networking.k8s.io`.
+                        maxLength: 253
+                        pattern: ^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                        type: string
+                      kind:
+                        description: 'Kind is the kind of the resource that declares
+                          the listener: Gateway or ListenerSet.'
+                        maxLength: 63
+                        minLength: 1
+                        pattern: ^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$
+                        type: string
+                      name:
+                        description: Name is the name of the resource that declares
+                          the listener.
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      namespace:
+                        description: |-
+                          Namespace is the namespace of the resource that declares the listener.
+                          If not set, defaults to the namespace of the Backend. A resource in another
+                          namespace requires a ReferenceGrant.
+                        maxLength: 63
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                        type: string
+                      sectionName:
+                        description: SectionName is the name of the listener within
+                          the referenced resource.
+                        maxLength: 253
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                        type: string
+                    required:
+                    - group
+                    - kind
+                    - name
+                    - sectionName
+                    type: object
+                    x-kubernetes-validations:
+                    - message: listenerRef must reference a Gateway or a ListenerSet
+                      rule: (self.group == 'gateway.networking.k8s.io' && (self.kind
+                        == 'Gateway' || self.kind == 'ListenerSet')) || (self.group
+                        == 'gateway.networking.x-k8s.io' && self.kind == 'XListenerSet')
+                required:
+                - listenerRef
+                type: object
               priorityGroups:
                 description: |-
                   PriorityGroups is an ordered list of backend groups used for failover.
@@ -425,8 +487,8 @@ spec:
               rule: '!has(self.type) || (self.type == ''PriorityGroups'' ? has(self.priorityGroups)
                 : true)'
             - message: exactly one of the fields in [aws static dynamicForwardProxy
-                gcp priorityGroups] must be set
-              rule: '[has(self.aws),has(self.static),has(self.dynamicForwardProxy),has(self.gcp),has(self.priorityGroups)].filter(x,x==true).size()
+                gcp priorityGroups internalListener] must be set
+              rule: '[has(self.aws),has(self.static),has(self.dynamicForwardProxy),has(self.gcp),has(self.priorityGroups),has(self.internalListener)].filter(x,x==true).size()
                 == 1'
           status:
             description: BackendStatus defines the observed state of Backend.
