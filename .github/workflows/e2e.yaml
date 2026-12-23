@@ -108,6 +108,13 @@ jobs:
             go-test-args: '-timeout=25m'
             go-test-run-regex: '^TestKgatewayMetrics$$|^TestControlPlaneTLS$$|^TestKgateway$$/^FrontendTLS$$|^TestKgateway$$/^ListenerIsolation$$|^TestKgateway$$/^ListenerPolicy$$'
             localstack: 'false'
+          # Proxies on delta xDS (KGW_XDS_DELTA): routing, listener sets, and
+          # the xDS warming and starvation suites, which exercise publication.
+          - cluster-name: 'cluster-delta'
+            go-test-args: '-timeout=25m'
+            go-test-run-regex: '^TestKgateway$$/^BasicRouting$$|^TestKgateway$$/^HTTPRouteServices$$|^TestKgateway$$/^BackendConfigPolicy$$|^TestKgateway$$/^XdsStarvation$$|^TestKgateway$$/^XdsIdentityRace$$|^TestKgateway$$/^XdsWarming$$|^TestListenerSet$$'
+            localstack: 'false'
+            xds-delta: 'true'
           # Oct 28, 2026: ~5 minutes
           # An IPv6-only cluster over the basic routing suites. This has to be
           # ipv6-only rather than dual-stack to be worth running: kind's
@@ -256,6 +263,13 @@ jobs:
           yq -i '.controller.extraEnv.KGW_ENABLE_ORDERED_ADS = "false"' \
             test/e2e/tests/manifests/common-recommendations.yaml
           echo "Set controller.extraEnv.KGW_ENABLE_ORDERED_ADS=false for ${{ matrix.test.cluster-name }}"
+      - name: Use delta xDS
+        if: ${{ matrix.test.xds-delta == 'true' }}
+        shell: bash
+        run: |
+          yq -i '.controller.extraEnv.KGW_XDS_DELTA = "true"' \
+            test/e2e/tests/manifests/common-recommendations.yaml
+          echo "Set controller.extraEnv.KGW_XDS_DELTA=true for ${{ matrix.test.cluster-name }}"
       - name: Wait for e2e test compile
         shell: bash
         run: |

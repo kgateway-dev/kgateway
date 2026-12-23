@@ -12,6 +12,9 @@ gateway:
   xds:
     host: ""
     port: 8080
+    # delta selects delta (incremental) ADS in the bootstrap; set by the
+    # control plane from the KGW_XDS_DELTA setting
+    delta: false
 
   # bind family for the proxy's own listeners (readiness, stats); set by the
   # control plane from the KGW_LISTENER_BIND_IPV6 setting so that these match

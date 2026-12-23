@@ -137,6 +137,8 @@ type HelmXds struct {
 	Host *string     `json:"host,omitempty"`
 	Port *uint32     `json:"port,omitempty"`
 	Tls  *HelmXdsTls `json:"tls,omitempty"`
+	// Delta selects delta (incremental) ADS in the proxy bootstrap.
+	Delta *bool `json:"delta,omitempty"`
 }
 
 type HelmXdsTls struct {
