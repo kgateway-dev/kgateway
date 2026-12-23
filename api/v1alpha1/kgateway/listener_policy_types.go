@@ -196,8 +196,8 @@ type HTTPSettings struct {
 	// +optional
 	AccessLog []AccessLog `json:"accessLog,omitempty"`
 
-	// Tracing contains various settings for Envoy's OpenTelemetry tracer.
-	// See here for more information: https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/trace/v3/opentelemetry.proto.html
+	// Tracing contains various settings for Envoy's tracer.
+	// See here for more information: https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/filters/network/http_connection_manager/v3/http_connection_manager.proto#extensions-filters-network-http-connection-manager-v3-httpconnectionmanager-tracing
 	// +optional
 	Tracing *Tracing `json:"tracing,omitempty"`
 
@@ -1117,6 +1117,64 @@ type TracingProvider struct {
 	// Tracing contains various settings for Envoy's OTel tracer.
 	// +optional
 	OpenTelemetry *OpenTelemetryTracingConfig `json:"openTelemetry,omitempty"`
+
+	// Datadog configures Envoy's Datadog tracer, which sends spans to a
+	// Datadog Agent (or another collector that accepts the Datadog trace
+	// intake API, such as the OpenTelemetry Collector's datadog receiver).
+	// +optional
+	Datadog *DatadogTracingConfig `json:"datadog,omitempty"`
+}
+
+// DatadogTracingConfig represents Envoy's Datadog tracer.
+// See here for more information: https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/trace/v3/datadog.proto.html
+//
+// The trace context formats the tracer reads and writes (Datadog, W3C
+// tracecontext, B3) are not part of Envoy's tracer config: the Datadog
+// tracing library reads them from the DD_TRACE_PROPAGATION_STYLE_EXTRACT and
+// DD_TRACE_PROPAGATION_STYLE_INJECT environment variables of the proxy
+// container, for example "datadog,tracecontext,b3multi". Set these with the
+// env field of the envoy container in GatewayParameters. They apply to every
+// listener of the proxy.
+type DatadogTracingConfig struct {
+	// BackendRef is the collector that receives the traces, typically the
+	// trace intake port (8126) of a Datadog Agent. Envoy sends the traces
+	// over HTTP/1.1 to the /v0.4/traces path.
+	// Can be any type of supported backend (Kubernetes Service, kgateway Backend, etc..)
+	// +required
+	BackendRef gwv1.BackendRef `json:"backendRef"`
+
+	// ServiceName is the service name reported for the spans Envoy creates.
+	// Defaults to the envoy cluster name. Ie: `<gateway-name>.<gateway-namespace>`
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	ServiceName *string `json:"serviceName,omitempty"`
+
+	// CollectorHostname is the Host header Envoy sends with the traces.
+	// Useful for collectors that require a specific hostname.
+	// Defaults to the hostname of the backend referenced by backendRef.
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	CollectorHostname *string `json:"collectorHostname,omitempty"`
+
+	// RemoteConfig enables Datadog Remote Configuration, which lets the
+	// tracer be configured from the Datadog UI. Set it to an empty object to
+	// enable it with the default polling interval. This can greatly increase
+	// the number of connections to the Datadog Agent, since every worker
+	// thread of every listener polls for updates.
+	// +optional
+	RemoteConfig *DatadogRemoteConfig `json:"remoteConfig,omitempty"`
+}
+
+// DatadogRemoteConfig configures Datadog Remote Configuration.
+type DatadogRemoteConfig struct {
+	// PollingInterval is how often the tracer polls for configuration updates.
+	// Defaults to the Datadog tracing library's default.
+	// +optional
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:MaxLength=32
+	// +kubebuilder:validation:XValidation:rule="matches(self, '^([0-9]{1,5}(h|m|s|ms)){1,4}$')",message="invalid duration value"
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1s')",message="pollingInterval must be at least 1s"
+	PollingInterval *metav1.Duration `json:"pollingInterval,omitempty"`
 }
 
 // OpenTelemetryTracingConfig represents the top-level Envoy's OpenTelemetry tracer.
