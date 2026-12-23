@@ -142,6 +142,11 @@ type LocalityPod struct {
 	// this to false, since pod termination does not apply to them (their health is
 	// managed by the remote cluster).
 	Terminating bool
+	// ValidationInputs holds the validation runtime and ports of the bootstrap that a
+	// proxy pod started with. They are read from the pod's
+	// bootstrapoverlay.ValidationAnnotation. It is nil when the pod has no such
+	// annotation. Such a pod runs Envoy's defaults on the default reserved ports.
+	ValidationInputs *ir.PodValidationInputs
 }
 
 // Addresses returns the first address if there are any.
@@ -158,7 +163,8 @@ func (c LocalityPod) Equals(in LocalityPod) bool {
 		c.Ready == in.Ready &&
 		c.Terminating == in.Terminating &&
 		maps.Equal(c.AugmentedLabels, in.AugmentedLabels) &&
-		slices.Equal(c.Addresses, in.Addresses)
+		slices.Equal(c.Addresses, in.Addresses) &&
+		c.ValidationInputs.Equals(in.ValidationInputs)
 }
 
 func newNodeCollection(client apiclient.Client, krtOptions krtutil.KrtOptions) krt.Collection[NodeMetadata] {
@@ -330,12 +336,13 @@ func augmentPodLabels(
 		}
 
 		return &LocalityPod{
-			Named:           krt.NewNamed(pod),
-			AugmentedLabels: labels,
-			Locality:        l,
-			Addresses:       extractPodIPs(pod),
-			Ready:           isPodReadyConditionTrue(pod.Status),
-			Terminating:     pod.GetDeletionTimestamp() != nil,
+			Named:            krt.NewNamed(pod),
+			AugmentedLabels:  labels,
+			Locality:         l,
+			Addresses:        extractPodIPs(pod),
+			Ready:            isPodReadyConditionTrue(pod.Status),
+			Terminating:      pod.GetDeletionTimestamp() != nil,
+			ValidationInputs: podValidationInputsFromAnnotations(pod.Annotations),
 		}
 	}
 }
