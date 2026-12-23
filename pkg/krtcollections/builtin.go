@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -496,20 +497,93 @@ func sessionPersistenceToAPI(sp *gwv1.SessionPersistence) *kgateway.SessionPersi
 	return out
 }
 
-func translatePathRewrite(outputRoute *envoyroutev3.RedirectAction, pathRewrite *gwv1.HTTPPathModifier) {
+// translatePathRewrite sets the redirect path. With pathFormatters, a ReplaceFullPath is
+// emitted as path_rewrite, which Envoy evaluates as a substitution format string, instead of
+// the literal path_redirect.
+func translatePathRewrite(outputRoute *envoyroutev3.RedirectAction, pathRewrite *gwv1.HTTPPathModifier, pathFormatters bool) error {
 	if pathRewrite == nil {
-		return
+		return nil
 	}
 	switch pathRewrite.Type {
 	case gwv1.FullPathHTTPPathModifier:
-		outputRoute.PathRewriteSpecifier = &envoyroutev3.RedirectAction_PathRedirect{
-			PathRedirect: ptr.Deref(pathRewrite.ReplaceFullPath, "/"),
+		path := ptr.Deref(pathRewrite.ReplaceFullPath, "/")
+		if !pathFormatters {
+			outputRoute.PathRewriteSpecifier = &envoyroutev3.RedirectAction_PathRedirect{
+				PathRedirect: path,
+			}
+			return nil
+		}
+		if err := validateSubstitutionFormat(path); err != nil {
+			return fmt.Errorf("invalid redirect path %q for %s: %w", path, apiannotations.HTTPRedirectPathFormatters, err)
+		}
+		outputRoute.PathRewriteSpecifier = &envoyroutev3.RedirectAction_PathRewrite{
+			PathRewrite: path,
 		}
 	case gwv1.PrefixMatchHTTPPathModifier:
 		outputRoute.PathRewriteSpecifier = &envoyroutev3.RedirectAction_PrefixRewrite{
 			PrefixRewrite: ptr.Deref(pathRewrite.ReplacePrefixMatch, "/"),
 		}
 	}
+	return nil
+}
+
+// substitutionCommandRegex mirrors the command syntax Envoy's substitution format parser
+// accepts: %COMMAND%, %COMMAND(args)% and %COMMAND(args):MAX_LENGTH%.
+var substitutionCommandRegex = regexp.MustCompile(`^%[A-Z0-9_]+(?:\((?:.*?)\))?(?::[0-9]+)?%`)
+
+// validateSubstitutionFormat checks the syntax of an Envoy substitution format string, so a
+// malformed one fails only its route instead of making Envoy reject the whole
+// RouteConfiguration. It does not check command names or arguments; strict validation runs
+// the result through Envoy for that.
+func validateSubstitutionFormat(format string) error {
+	for i := 0; i < len(format); {
+		if format[i] != '%' {
+			i++
+			continue
+		}
+		if strings.HasPrefix(format[i:], "%%") {
+			i += 2
+			continue
+		}
+		loc := substitutionCommandRegex.FindStringIndex(format[i:])
+		if loc == nil {
+			return fmt.Errorf(`no valid command at position %d; write a literal '%%' as "%%%%"`, i)
+		}
+		i += loc[1]
+	}
+	return nil
+}
+
+// parseRedirectPathFormattersAnnotation returns whether the HTTPRedirectPathFormatters
+// annotation enables formatters for the given rule. It takes the same value format as
+// HTTPRedirectStatusCode: one value for every rule, or rule-name=value pairs.
+func parseRedirectPathFormattersAnnotation(value string, ruleName *gwv1.SectionName) (bool, error) {
+	if value == "" {
+		return false, errors.New("missing value")
+	}
+	for entry := range strings.SplitSeq(value, ",") {
+		val := strings.TrimSpace(entry)
+		var forRule string
+		if name, ruleVal, ok := strings.Cut(val, "="); ok {
+			forRule = strings.TrimSpace(name)
+			val = strings.TrimSpace(ruleVal)
+		}
+		var enabled bool
+		switch val {
+		case "true":
+			enabled = true
+		case "false":
+			enabled = false
+		default:
+			return false, fmt.Errorf("invalid %s value: %s; must be true or false", apiannotations.HTTPRedirectPathFormatters, strings.TrimSpace(entry))
+		}
+		// A rule-scoped value only applies to the rule it names, so it can never match an unnamed rule.
+		if forRule != "" && (ruleName == nil || forRule != string(*ruleName)) {
+			continue
+		}
+		return enabled, nil
+	}
+	return false, nil
 }
 
 func translateScheme(out *envoyroutev3.RedirectAction, scheme *string) {
@@ -1095,7 +1169,17 @@ func convertRequestRedirectIR(
 		// PortRedirect is intentionally left unset; see applyRedirectPortPostProcessing.
 	}
 	translateScheme(redir, f.Scheme)
-	translatePathRewrite(redir, f.Path)
+
+	var pathFormatters bool
+	if value, ok := annotations[apiannotations.HTTPRedirectPathFormatters]; ok {
+		pathFormatters, err = parseRedirectPathFormattersAnnotation(value, ruleName)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := translatePathRewrite(redir, f.Path, pathFormatters); err != nil {
+		return nil, err
+	}
 
 	return &requestRedirectIr{
 		Redir:  redir,

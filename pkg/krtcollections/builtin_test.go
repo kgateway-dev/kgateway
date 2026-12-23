@@ -304,6 +304,155 @@ func TestParseRedirectStatusCodeAnnotation(t *testing.T) {
 	}
 }
 
+func TestParseRedirectPathFormattersAnnotation(t *testing.T) {
+	rule := func(s string) *gwv1.SectionName {
+		return new(gwv1.SectionName(s))
+	}
+
+	tests := []struct {
+		name    string
+		value   string
+		rule    *gwv1.SectionName
+		want    bool
+		wantErr string
+	}{
+		{name: "true applies to every rule", value: "true", rule: rule("rule1"), want: true},
+		{name: "true applies to unnamed rule", value: "true", want: true},
+		{name: "false", value: "false", rule: rule("rule1"), want: false},
+		{name: "rule-scoped match", value: "rule1=true,rule2=false", rule: rule("rule1"), want: true},
+		{name: "rule-scoped match with spaces", value: "rule1 = false, rule2 = true", rule: rule("rule2"), want: true},
+		{name: "rule-scoped no match", value: "rule2=true", rule: rule("rule1"), want: false},
+		{name: "rule-scoped never matches unnamed rule", value: "rule1=true", want: false},
+		{name: "empty value", value: "", rule: rule("rule1"), wantErr: "missing value"},
+		{name: "not a bool", value: "yes", rule: rule("rule1"), wantErr: "invalid kgateway.dev/http-redirect-path-formatters value: yes; must be true or false"},
+		{name: "invalid entry for another rule still errors", value: "rule2=1", rule: rule("rule1"), wantErr: "invalid kgateway.dev/http-redirect-path-formatters value: rule2=1; must be true or false"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseRedirectPathFormattersAnnotation(tc.value, tc.rule)
+			if tc.wantErr != "" {
+				require.EqualError(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestValidateSubstitutionFormat(t *testing.T) {
+	tests := []struct {
+		format  string
+		wantErr string
+	}{
+		{format: "/new/path"},
+		{format: "/new/%REQ(x-version)%"},
+		{format: "/new/%REQ(x-version):10%"},
+		{format: "/%START_TIME(%s)%/%PROTOCOL%"},
+		{format: "/a%%20b"},
+		{format: "/new?id=%REQ(:path)%&x=%%"},
+		{format: "/a%20b", wantErr: `no valid command at position 2; write a literal '%' as "%%"`},
+		{format: "/new/%REQ(x-version)", wantErr: `no valid command at position 5; write a literal '%' as "%%"`},
+		{format: "/new/%req(x)%", wantErr: `no valid command at position 5; write a literal '%' as "%%"`},
+		{format: "/new/%", wantErr: `no valid command at position 5; write a literal '%' as "%%"`},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.format, func(t *testing.T) {
+			err := validateSubstitutionFormat(tc.format)
+			if tc.wantErr != "" {
+				require.EqualError(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestConvertRequestRedirectIRPathFormatters(t *testing.T) {
+	fullPath := func(p string) *gwv1.HTTPRequestRedirectFilter {
+		return &gwv1.HTTPRequestRedirectFilter{
+			Path: &gwv1.HTTPPathModifier{Type: gwv1.FullPathHTTPPathModifier, ReplaceFullPath: new(p)},
+		}
+	}
+	annotated := func(v string) map[string]string {
+		return map[string]string{apiannotations.HTTPRedirectPathFormatters: v}
+	}
+
+	tests := []struct {
+		name        string
+		filter      *gwv1.HTTPRequestRedirectFilter
+		ruleName    *gwv1.SectionName
+		annotations map[string]string
+		want        *envoyroutev3.RedirectAction
+		wantErr     string
+	}{
+		{
+			name:   "no annotation keeps path_redirect even with a formatter-looking path",
+			filter: fullPath("/new/%REQ(x-version)%"),
+			want: &envoyroutev3.RedirectAction{
+				ResponseCode:         envoyroutev3.RedirectAction_FOUND,
+				PathRewriteSpecifier: &envoyroutev3.RedirectAction_PathRedirect{PathRedirect: "/new/%REQ(x-version)%"},
+			},
+		},
+		{
+			name:        "annotation emits path_rewrite",
+			filter:      fullPath("/new/%REQ(x-version)%"),
+			annotations: annotated("true"),
+			want: &envoyroutev3.RedirectAction{
+				ResponseCode:         envoyroutev3.RedirectAction_FOUND,
+				PathRewriteSpecifier: &envoyroutev3.RedirectAction_PathRewrite{PathRewrite: "/new/%REQ(x-version)%"},
+			},
+		},
+		{
+			name:        "annotation for another rule keeps path_redirect",
+			filter:      fullPath("/new"),
+			ruleName:    new(gwv1.SectionName("rule0")),
+			annotations: annotated("rule1=true"),
+			want: &envoyroutev3.RedirectAction{
+				ResponseCode:         envoyroutev3.RedirectAction_FOUND,
+				PathRewriteSpecifier: &envoyroutev3.RedirectAction_PathRedirect{PathRedirect: "/new"},
+			},
+		},
+		{
+			name: "annotation does not affect a prefix rewrite",
+			filter: &gwv1.HTTPRequestRedirectFilter{
+				Path: &gwv1.HTTPPathModifier{Type: gwv1.PrefixMatchHTTPPathModifier, ReplacePrefixMatch: new("/api")},
+			},
+			annotations: annotated("true"),
+			want: &envoyroutev3.RedirectAction{
+				ResponseCode:         envoyroutev3.RedirectAction_FOUND,
+				PathRewriteSpecifier: &envoyroutev3.RedirectAction_PrefixRewrite{PrefixRewrite: "/api"},
+			},
+		},
+		{
+			name:        "annotation with an invalid format string fails the filter",
+			filter:      fullPath("/a%20b"),
+			annotations: annotated("true"),
+			wantErr:     `invalid redirect path "/a%20b" for kgateway.dev/http-redirect-path-formatters: no valid command at position 2; write a literal '%' as "%%"`,
+		},
+		{
+			name:        "invalid annotation value fails the filter",
+			filter:      fullPath("/new"),
+			annotations: annotated("on"),
+			wantErr:     "invalid kgateway.dev/http-redirect-path-formatters value: on; must be true or false",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := convertRequestRedirectIR(nil, tc.filter, tc.ruleName, tc.annotations)
+			if tc.wantErr != "" {
+				require.EqualError(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.True(t, proto.Equal(tc.want, got.Redir), "redirect mismatch\nexpected: %v\nactual: %v", tc.want, got.Redir)
+		})
+	}
+}
+
 func TestGetFractionPercent(t *testing.T) {
 	tests := []struct {
 		name                string
