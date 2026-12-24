@@ -995,3 +995,99 @@ func TestMergeHttpACL(t *testing.T) {
 		assert.Contains(t, conflicts[0].Error(), "defaultAction conflict")
 	})
 }
+
+func TestMergeRustformationEmptyConfig(t *testing.T) {
+	newTP := func(t *testing.T, tr *kgateway.TransformationPolicy) *TrafficPolicy {
+		t.Helper()
+		tp := &TrafficPolicy{}
+		in := &kgateway.TrafficPolicy{
+			Spec: kgateway.TrafficPolicySpec{
+				Transformation: tr,
+			},
+		}
+		require.NoError(t, constructRustformation(in, &tp.spec))
+		return tp
+	}
+
+	nonEmpty := func() *kgateway.TransformationPolicy {
+		return &kgateway.TransformationPolicy{
+			Request: &kgateway.Transform{
+				Set: []kgateway.HeaderTransformation{
+					{Name: "x-test", Value: "1"},
+				},
+			},
+		}
+	}
+
+	transformJSON := func(t *testing.T, tp *TrafficPolicy) string {
+		t.Helper()
+		require.NotNil(t, tp.spec.rustformation)
+		require.NotNil(t, tp.spec.rustformation.config)
+		assert.Equal(t, RustformationModuleName, tp.spec.rustformation.config.GetDynamicModuleConfig().GetName())
+		assert.Equal(t, RustformationFilterName, tp.spec.rustformation.config.GetFilterName())
+		assert.Equal(t, RustformationFilterName, tp.spec.rustformation.config.GetPerRouteConfigName()) //nolint:staticcheck // SA1019: matches mergeRustformation initialization
+		sv := &wrapperspb.StringValue{}
+		require.NoError(t, tp.spec.rustformation.config.GetFilterConfig().UnmarshalTo(sv))
+		return sv.GetValue()
+	}
+
+	p2Ref := &ir.AttachedPolicyRef{Name: "p2", Namespace: "default"}
+	strategies := []struct {
+		name     string
+		strategy policy.MergeStrategy
+	}{
+		{name: "AugmentedDeepMerge", strategy: policy.AugmentedDeepMerge},
+		{name: "OverridableDeepMerge", strategy: policy.OverridableDeepMerge},
+	}
+
+	for _, s := range strategies {
+		t.Run(s.name, func(t *testing.T) {
+			t.Run("p1 empty and p2 non-empty uses p2 config", func(t *testing.T) {
+				p1 := newTP(t, &kgateway.TransformationPolicy{})
+				p2 := newTP(t, nonEmpty())
+				origins := ir.MergeOrigins{}
+
+				mergeRustformation(p1, p2, p2Ref, nil, policy.MergeOptions{Strategy: s.strategy}, origins, TrafficPolicyMergeOpts{})
+
+				got := transformJSON(t, p1)
+				assert.Contains(t, got, `"x-test"`)
+				assert.True(t, origins["transformation"].Has(p2Ref.ID()), "p2 should be recorded in merge origins")
+			})
+
+			t.Run("p1 non-empty and p2 empty is a no-op", func(t *testing.T) {
+				p1 := newTP(t, nonEmpty())
+				p2 := newTP(t, &kgateway.TransformationPolicy{})
+				want := transformJSON(t, p1)
+				origins := ir.MergeOrigins{}
+
+				mergeRustformation(p1, p2, p2Ref, nil, policy.MergeOptions{Strategy: s.strategy}, origins, TrafficPolicyMergeOpts{})
+
+				assert.Equal(t, want, transformJSON(t, p1))
+				assert.Empty(t, origins["transformation"], "empty p2 should not be recorded in merge origins")
+			})
+
+			t.Run("p1 nil and p2 empty stays nil", func(t *testing.T) {
+				p1 := newTP(t, nil)
+				p2 := newTP(t, &kgateway.TransformationPolicy{})
+				origins := ir.MergeOrigins{}
+
+				mergeRustformation(p1, p2, p2Ref, nil, policy.MergeOptions{Strategy: s.strategy}, origins, TrafficPolicyMergeOpts{})
+
+				assert.Nil(t, p1.spec.rustformation)
+				assert.Empty(t, origins["transformation"], "empty p2 should not be recorded in merge origins")
+			})
+
+			t.Run("both empty does not panic", func(t *testing.T) {
+				p1 := newTP(t, &kgateway.TransformationPolicy{})
+				p2 := newTP(t, &kgateway.TransformationPolicy{})
+				origins := ir.MergeOrigins{}
+
+				mergeRustformation(p1, p2, p2Ref, nil, policy.MergeOptions{Strategy: s.strategy}, origins, TrafficPolicyMergeOpts{})
+
+				require.NotNil(t, p1.spec.rustformation)
+				assert.Nil(t, p1.spec.rustformation.config)
+				assert.Empty(t, origins["transformation"], "empty p2 should not be recorded in merge origins")
+			})
+		})
+	}
+}
