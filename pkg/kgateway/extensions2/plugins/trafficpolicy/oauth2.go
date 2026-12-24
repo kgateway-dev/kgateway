@@ -242,20 +242,40 @@ func buildOAuth2ProviderConfig(
 		jwksBackend = resolved
 	}
 
-	// Fetch the client credentials
-	credSecret, err := secrets.GetSecret(krtctx,
-		krtcollections.From{GroupKind: wellknown.GatewayExtensionGVK.GroupKind(), Namespace: ext.Namespace},
-		gwv1.SecretObjectReference{
-			Name: gwv1.ObjectName(in.Credentials.ClientSecretRef.Name), Namespace: new(gwv1.Namespace(ext.Namespace)),
-		},
-	)
-	if err != nil {
-		return nil, err
+	ref := in.Credentials.ClientSecretRef
+	if (ref == nil) == (in.Credentials.ClientAssertion == nil) {
+		return nil, errors.New("exactly one of clientSecretRef and clientAssertion must be set")
 	}
-	clientSecretData, ok := credSecret.Data[clientSecretKey]
-	if !ok || len(clientSecretData) == 0 {
-		return nil, fmt.Errorf("%s not found or empty in secret %s referenced by GatewayExtension %s",
-			clientSecretKey, credSecret.ResourceName(), ext.ResourceName())
+	var tokenName string
+	var tokenSource *envoycorev3.DataSource
+	authType := envoyoauth2v3.OAuth2Config_URL_ENCODED_BODY
+	if ref != nil {
+		credSecret, err := secrets.GetSecret(krtctx,
+			krtcollections.From{GroupKind: wellknown.GatewayExtensionGVK.GroupKind(), Namespace: ext.Namespace},
+			gwv1.SecretObjectReference{
+				Name: gwv1.ObjectName(ref.Name), Namespace: new(gwv1.Namespace(ext.Namespace)),
+			},
+		)
+		if err != nil {
+			return nil, err
+		}
+		clientSecretData := credSecret.Data[clientSecretKey]
+		if len(clientSecretData) == 0 {
+			return nil, fmt.Errorf("%s not found or empty in secret %s referenced by GatewayExtension %s",
+				clientSecretKey, credSecret.ResourceName(), ext.ResourceName())
+		}
+		tokenName = oauthClientSecretName(ref.Name, ext.Namespace)
+		tokenSource = &envoycorev3.DataSource{Specifier: &envoycorev3.DataSource_InlineBytes{InlineBytes: clientSecretData}}
+	} else {
+		authType = envoyoauth2v3.OAuth2Config_CLIENT_ASSERTION
+		tokenName = fmt.Sprintf("oauth2/client_assertion/%s/%s", ext.Namespace, ext.Name)
+		// Only the operator can mount a token for this extension. Kubelet rotates
+		// the projection by atomically replacing the ..data symlink in this directory.
+		dir := fmt.Sprintf("/var/run/kgateway/oauth2/%s/%s", ext.Namespace, ext.Name)
+		tokenSource = &envoycorev3.DataSource{
+			Specifier:        &envoycorev3.DataSource_Filename{Filename: dir + "/token"},
+			WatchedDirectory: &envoycorev3.WatchedDirectory{Path: dir},
+		}
 	}
 	// TODO(shashank): customize cookie names for collisions
 	hmacSecret, err := secrets.GetSecretWithoutRefGrant(krtctx, wellknown.OAuth2HMACSecret.Name, wellknown.OAuth2HMACSecret.Namespace)
@@ -296,6 +316,7 @@ func buildOAuth2ProviderConfig(
 	forwardBearerToken := ptr.Deref(in.ForwardAccessToken, false)
 	cfg := &envoyoauth2v3.OAuth2{
 		Config: &envoyoauth2v3.OAuth2Config{
+			AuthType: authType,
 			TokenEndpoint: &envoycorev3.HttpUri{
 				Uri: tokenEndpoint,
 				HttpUpstreamType: &envoycorev3.HttpUri_Cluster{
@@ -312,7 +333,7 @@ func buildOAuth2ProviderConfig(
 			Credentials: &envoyoauth2v3.OAuth2Credentials{
 				ClientId: in.Credentials.ClientID,
 				TokenSecret: &envoytlsv3.SdsSecretConfig{
-					Name:      oauthClientSecretName(in.Credentials.ClientSecretRef.Name, ext.Namespace),
+					Name:      tokenName,
 					SdsConfig: adsConfigSource(),
 				},
 				TokenFormation: &envoyoauth2v3.OAuth2Credentials_HmacSecret{
@@ -396,15 +417,9 @@ func buildOAuth2ProviderConfig(
 		jwtCfg: jwtCfg,
 		secrets: []*envoytlsv3.Secret{
 			{
-				Name: oauthClientSecretName(in.Credentials.ClientSecretRef.Name, ext.Namespace),
+				Name: tokenName,
 				Type: &envoytlsv3.Secret_GenericSecret{
-					GenericSecret: &envoytlsv3.GenericSecret{
-						Secret: &envoycorev3.DataSource{
-							Specifier: &envoycorev3.DataSource_InlineBytes{
-								InlineBytes: clientSecretData,
-							},
-						},
-					},
+					GenericSecret: &envoytlsv3.GenericSecret{Secret: tokenSource},
 				},
 			},
 			{

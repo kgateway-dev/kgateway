@@ -260,6 +260,58 @@ EOF
 
 **Note:** Make sure to replace `your-client-id` with your actual Client ID. For the `client-secret`, you must base64 encode your Client Secret and replace the value in the `google-oauth-client-secret` Secret. You can base64 encode your secret with: `echo -n 'your-client-secret' | base64`.
 
+### Alternative: projected service account token
+
+For an identity provider that accepts externally issued JWTs as OAuth client assertions
+(RFC 7523), you can omit the client Secret. This requires an Envoy build containing
+[envoyproxy/envoy#48940](https://github.com/envoyproxy/envoy/pull/48940).
+The default Envoy v1.40.2 does **not** support this mode. Upgrade the proxy before
+enabling it; an incompatible proxy can reject the configuration.
+
+Configure the provider to trust the cluster issuer, the proxy service account subject
+(`system:serviceaccount:<gateway-namespace>:<service-account>`) and a dedicated audience.
+Use a TLS-verified token endpoint. For a GatewayExtension named `sso` in `platform`,
+the gateway operator adds the following to the gateway's GatewayParameters:
+
+```yaml
+spec:
+  kube:
+    podTemplate:
+      extraVolumes:
+      - name: sso-assertion
+        projected:
+          sources:
+          - serviceAccountToken:
+              audience: https://idp.example.com/token
+              expirationSeconds: 3600
+              path: token
+    envoyContainer:
+      extraVolumeMounts:
+      - name: sso-assertion
+        mountPath: /var/run/kgateway/oauth2/platform/sso
+        readOnly: true
+```
+
+Mount the entire directory, not a `subPath`, so dynamic SDS sees kubelet's atomic
+token rotations. The path is fixed by the GatewayExtension namespace and name, not
+the TrafficPolicy or Gateway namespace. Once every proxy has the mount, replace
+`spec.oauth2.credentials` in that extension with:
+
+```yaml
+clientID: your-client-id
+clientAssertion: {}
+```
+
+Envoy uses the current JWT for both authorization code exchange and refresh.
+The cookie HMAC Secret is still required. The control plane does not read the JWT.
+
+**Shared gateways:** A mount authorizes the named extension, including a replacement
+with the same name, to send the pod's identity to its configured token endpoint.
+Keep the extension, backend, TLS settings and GatewayParameters under operator control.
+Restrict who can attach policies using the extension. Use a dedicated gateway and
+service account when tenants cannot share that trust boundary. Remove the mount before
+releasing the extension name or namespace to another owner.
+
 ## 5. Expose and Protect the Application
 
 Now, create a `Gateway` to expose a port to the internet and an `HTTPRoute` to route traffic for `example.com` to your `httpbin` backend. Then, use a `TrafficPolicy` to protect the route with the OIDC configuration you created in the previous step.
