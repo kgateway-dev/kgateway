@@ -119,6 +119,9 @@ func (r *PolicyReport) ancestorRefs() []gwv1.ParentReference {
 		if key.SectionName != "" {
 			parentRef.SectionName = new(gwv1.SectionName(key.SectionName))
 		}
+		if key.Port != 0 {
+			parentRef.Port = new(key.Port)
+		}
 		refs = append(refs, parentRef)
 	}
 	return refs

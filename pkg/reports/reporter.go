@@ -70,13 +70,16 @@ type ParentRefKey struct {
 	Kind  string
 	types.NamespacedName
 	SectionName string
+	// Port distinguishes parentRefs that differ only by port; 0 means unset
+	// (valid Gateway API ports start at 1).
+	Port gwv1.PortNumber
 }
 
 func (p *ParentRefKey) String() string {
 	if p.SectionName != "" {
-		return fmt.Sprintf("%s/%s/%s/%s", p.Group, p.Kind, p.NamespacedName.String(), p.SectionName)
+		return fmt.Sprintf("%s/%s/%s/%s/%d", p.Group, p.Kind, p.NamespacedName.String(), p.SectionName, p.Port)
 	}
-	return fmt.Sprintf("%s/%s/%s", p.Group, p.Kind, p.NamespacedName.String())
+	return fmt.Sprintf("%s/%s/%s/%d", p.Group, p.Kind, p.NamespacedName.String(), p.Port)
 }
 
 func NewReportMap() ReportMap {
@@ -448,6 +451,10 @@ func getParentRefKey(parentRef *gwv1.ParentReference) ParentRefKey {
 	if parentRef.SectionName != nil {
 		sectionName = string(*parentRef.SectionName)
 	}
+	var port gwv1.PortNumber
+	if parentRef.Port != nil {
+		port = *parentRef.Port
+	}
 	return ParentRefKey{
 		Group: group,
 		Kind:  kind,
@@ -456,6 +463,7 @@ func getParentRefKey(parentRef *gwv1.ParentReference) ParentRefKey {
 			Name:      string(parentRef.Name),
 		},
 		SectionName: sectionName,
+		Port:        port,
 	}
 }
 
@@ -499,6 +507,9 @@ func (r *RouteReport) parentRefs() []gwv1.ParentReference {
 		}
 		if key.SectionName != "" {
 			parentRef.SectionName = new(gwv1.SectionName(key.SectionName))
+		}
+		if key.Port != 0 {
+			parentRef.Port = new(key.Port)
 		}
 		refs = append(refs, parentRef)
 	}
