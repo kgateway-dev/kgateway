@@ -168,6 +168,8 @@ type OAuth2CookieConfig struct {
 }
 
 // OAuth2Credentials specifies the Oauth2 client credentials.
+//
+// +kubebuilder:validation:ExactlyOneOf=clientSecretRef;clientAssertion
 type OAuth2Credentials struct {
 	// ClientID specifies the client ID issued to the client during the registration process.
 	// Refer to https://datatracker.ietf.org/doc/html/rfc6749#section-2.3.1 for more details.
@@ -179,9 +181,20 @@ type OAuth2Credentials struct {
 	// ClientSecretRef specifies a Secret that contains the client secret stored in the key 'client-secret'
 	// to use in the authentication request to obtain the access token.
 	// Refer to https://datatracker.ietf.org/doc/html/rfc6749#section-2.3.1 for more details.
-	// +required
-	ClientSecretRef corev1.LocalObjectReference `json:"clientSecretRef"`
+	// +optional
+	ClientSecretRef *corev1.LocalObjectReference `json:"clientSecretRef,omitempty"`
+
+	// ClientAssertion authenticates token and refresh requests with an externally issued
+	// JWT (RFC 7523). Requires Envoy CLIENT_ASSERTION support. The gateway operator must
+	// project a service account token at /var/run/kgateway/oauth2/<namespace>/<name>/token
+	// using this GatewayExtension's namespace and name. Only grant write access to this
+	// extension and its provider backend to principals trusted with the gateway identity.
+	// +optional
+	ClientAssertion *OAuth2ClientAssertion `json:"clientAssertion,omitempty"`
 }
+
+// OAuth2ClientAssertion selects the projected service account token of the proxy pod.
+type OAuth2ClientAssertion struct{}
 
 // OAuth2CookieNames specifies the names of the cookies used to store the tokens.
 type OAuth2CookieNames struct {

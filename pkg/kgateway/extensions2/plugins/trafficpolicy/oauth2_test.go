@@ -16,6 +16,38 @@ import (
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
 )
 
+func TestOAuth2ClientAssertion(t *testing.T) {
+	ext := oauth2Extension("platform", "sso", "https://idp.example.com")
+	provider := ext.Spec.OAuth2
+	provider.IssuerURI = nil
+	provider.AuthorizationEndpoint = new(kgwv1a1.HttpsUri("https://idp.example.com/auth"))
+	provider.TokenEndpoint = new(kgwv1a1.HttpsUri("https://idp.example.com/token"))
+	provider.Credentials.ClientSecretRef = nil
+	provider.Credentials.ClientAssertion = &kgwv1a1.OAuth2ClientAssertion{}
+	// Supply the Service but no OAuth client Secret.
+	h := newOIDCHarness(t, nil, oauth2Namespace("platform")[0], ext)
+	require.Eventually(t, h.extensions.HasSynced, 10*time.Second, 10*time.Millisecond)
+	out := h.get("platform", "sso")
+	require.NotNil(t, out)
+	require.NoError(t, out.Err)
+	require.NotNil(t, out.OAuth2)
+	require.NoError(t, (&oauthIR{oauthPerProviderConfig: out.OAuth2}).Validate())
+	cfg := out.OAuth2.cfg.GetConfig()
+	require.Equal(t, envoyoauth2v3.OAuth2Config_CLIENT_ASSERTION, cfg.GetAuthType())
+	creds := cfg.GetCredentials()
+	require.Equal(t, "kgateway", creds.GetClientId())
+	require.NotNil(t, creds.GetTokenSecret().GetSdsConfig().GetAds())
+	require.Len(t, out.OAuth2.secrets, 2)
+	token, hmac := out.OAuth2.secrets[0], out.OAuth2.secrets[1]
+	require.Equal(t, "oauth2/client_assertion/platform/sso", token.GetName())
+	require.Equal(t, token.GetName(), creds.GetTokenSecret().GetName())
+	source := token.GetGenericSecret().GetSecret()
+	require.Equal(t, "/var/run/kgateway/oauth2/platform/sso/token", source.GetFilename())
+	require.Equal(t, "/var/run/kgateway/oauth2/platform/sso", source.GetWatchedDirectory().GetPath())
+	require.Equal(t, hmac.GetName(), creds.GetHmacSecret().GetName())
+	require.Equal(t, []byte("hmac"), hmac.GetGenericSecret().GetSecret().GetInlineBytes())
+}
+
 func TestBuildOAuth2JWTConfig(t *testing.T) {
 	makeBackend := func(name string) *ir.BackendObjectIR {
 		b := ir.NewBackendObjectIR(ir.ObjectSource{

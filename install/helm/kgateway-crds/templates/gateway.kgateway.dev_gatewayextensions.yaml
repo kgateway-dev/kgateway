@@ -1546,6 +1546,14 @@ spec:
                     description: Credentials specifies the Oauth2 client credentials
                       to use for authentication.
                     properties:
+                      clientAssertion:
+                        description: |-
+                          ClientAssertion authenticates token and refresh requests with an externally issued
+                          JWT (RFC 7523). Requires Envoy CLIENT_ASSERTION support. The gateway operator must
+                          project a service account token at /var/run/kgateway/oauth2/<namespace>/<name>/token
+                          using this GatewayExtension's namespace and name. Only grant write access to this
+                          extension and its provider backend to principals trusted with the gateway identity.
+                        type: object
                       clientID:
                         description: |-
                           ClientID specifies the client ID issued to the client during the registration process.
@@ -1571,8 +1579,12 @@ spec:
                         x-kubernetes-map-type: atomic
                     required:
                     - clientID
-                    - clientSecretRef
                     type: object
+                    x-kubernetes-validations:
+                    - message: exactly one of the fields in [clientSecretRef clientAssertion]
+                        must be set
+                      rule: '[has(self.clientSecretRef),has(self.clientAssertion)].filter(x,x==true).size()
+                        == 1'
                   denyRedirect:
                     description: |-
                       DenyRedirectMatcher specifies the matcher to match requests that should be denied redirects to the authorization endpoint.
