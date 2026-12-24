@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -843,7 +844,7 @@ func (o *oidcProviderConfigDiscoverer) newResult(cfg *oidcProviderConfig, err er
 
 // oidcDiscoveryURL builds the well-known discovery URL for an issuer.
 func oidcDiscoveryURL(issuerURI string) (string, error) {
-	u, err := url.Parse(issuerURI + wellKnownOpenIDConfPath)
+	u, err := url.Parse(strings.TrimRight(issuerURI, "/") + wellKnownOpenIDConfPath)
 	if err != nil {
 		return "", fmt.Errorf("error parsing discovery URL: %w", err)
 	}
