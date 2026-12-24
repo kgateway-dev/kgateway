@@ -1725,6 +1725,15 @@ spec:
                             backend TLS disabled when the payload must reach the upstream unchanged.
                           type: boolean
                       type: object
+                    disable:
+                      description: |-
+                        Disable turns this upgrade type off for the targeted routes, even when
+                        it is enabled for the whole listener by a ListenerPolicy
+                        upgradeConfig.enabledUpgrades entry or by a broader TrafficPolicy.
+                        Requests on these routes that ask for this upgrade are rejected with
+                        HTTP 403. Requests without an upgrade are not affected. A disabled
+                        upgrade does not conflict with buffer.
+                      type: object
                     type:
                       description: |-
                         Type is the case-insensitive protocol upgrade token, such as "websocket",
@@ -1739,6 +1748,8 @@ spec:
                   x-kubernetes-validations:
                   - message: connect configuration is only allowed when type is CONNECT
                     rule: '!has(self.connect) || self.type.lowerAscii() == ''connect'''
+                  - message: connect cannot be set when disable is set
+                    rule: '!(has(self.disable) && has(self.connect))'
                 maxItems: 16
                 type: array
                 x-kubernetes-list-map-keys:
@@ -2893,10 +2904,10 @@ spec:
               rule: '!(has(self.retry) && has(self.retry.perTryTimeout) && has(self.timeouts)
                 && has(self.timeouts.request) && duration(self.timeouts.request) !=
                 duration(''0s'') && duration(self.retry.perTryTimeout) > duration(self.timeouts.request))'
-            - message: buffer cannot be used together with httpUpgrade unless buffering
-                is disabled
+            - message: buffer cannot be used together with an enabled httpUpgrade
+                unless buffering is disabled
               rule: '!has(self.buffer) || has(self.buffer.disable) || !has(self.httpUpgrade)
-                || self.httpUpgrade.size() == 0'
+                || self.httpUpgrade.all(u, has(u.disable))'
           status:
             description: |-
               PolicyStatus defines the common attributes that all Policies should include within
