@@ -373,7 +373,10 @@ func mergeRustformation(
 		defaultMerge(p1, p2, p2Ref, p2MergeOrigins, opts, mergeOrigins, accessor, "transformation")
 
 	case policy.AugmentedDeepMerge, policy.OverridableDeepMerge:
-		if p1.spec.rustformation == nil {
+		if p2.spec.rustformation == nil || p2.spec.rustformation.config == nil {
+			return
+		}
+		if p1.spec.rustformation == nil || p1.spec.rustformation.config == nil {
 			filterCfg, _ := utils.MessageToAny(&wrapperspb.StringValue{
 				Value: "{}",
 			})
