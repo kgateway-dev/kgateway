@@ -105,10 +105,28 @@ func (d *builtinPlugin) CreationTime() time.Time {
 }
 
 func (d *builtinPlugin) Equals(in any) bool {
-	// we don't really need equality check here, because this policy is embedded in the httproute,
-	// and we have generation based equality checks for that already.
-	// +noKrtEquals
-	return true
+	other, ok := in.(*builtinPlugin)
+	if !ok {
+		return false
+	}
+	// Other fields are embedded in the httproute, which already has generation based equality checks.
+	// The mirror backend is resolved outside the route (a Service can appear later), so compare it.
+	return mirrorOf(d).equals(mirrorOf(other))
+}
+
+func mirrorOf(p *builtinPlugin) *mirrorIr {
+	if p == nil || p.filter == nil {
+		return nil
+	}
+	m, _ := p.filter.policy.(*mirrorIr)
+	return m
+}
+
+func (m *mirrorIr) equals(o *mirrorIr) bool {
+	if m == nil || o == nil {
+		return m == o
+	}
+	return m.Cluster == o.Cluster && proto.Equal(m.RuntimeFraction, o.RuntimeFraction)
 }
 
 type builtinPluginGwPass struct {
