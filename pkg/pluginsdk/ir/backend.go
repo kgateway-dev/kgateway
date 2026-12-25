@@ -507,7 +507,12 @@ func (l Secret) MarshalJSON() ([]byte, error) {
 // TODO: why is this in backend.go?
 type Listener struct {
 	gwv1.Listener
-	Parent            client.Object
+	Parent client.Object
+	// ParentGVK is the kind Parent was read as. Read the parent's kind from here and never from
+	// Parent's TypeMeta: typed informers leave TypeMeta empty, and one Go type can back several
+	// kinds (a legacy XListenerSet is normalized into a *gwv1.ListenerSet). Whoever builds the
+	// Listener sets it.
+	ParentGVK         schema.GroupVersionKind
 	AttachedPolicies  AttachedPolicies
 	PolicyAncestorRef gwv1.ParentReference
 }
@@ -517,7 +522,7 @@ func (listener Listener) GetParentReporter(reporter reporter.Reporter) reporter.
 	case *gwv1.Gateway:
 		return reporter.Gateway(t)
 	default:
-		return reporter.ListenerSet(t)
+		return reporter.ListenerSet(listener.ParentGVK, t)
 	}
 }
 
@@ -535,7 +540,8 @@ func (c Listener) Equals(in Listener) bool {
 	if c.Parent != nil && !versionEquals(c.Parent, in.Parent) {
 		return false
 	}
-	return reflect.DeepEqual(c.Listener, in.Listener) &&
+	return c.ParentGVK == in.ParentGVK &&
+		reflect.DeepEqual(c.Listener, in.Listener) &&
 		c.AttachedPolicies.Equals(in.AttachedPolicies) &&
 		reflect.DeepEqual(c.PolicyAncestorRef, in.PolicyAncestorRef)
 }
@@ -770,8 +776,12 @@ func errorsEqual(a, b error) bool {
 // TODO: why is this in backend.go?
 type ListenerSet struct {
 	ObjectSource `json:",inline"`
-	Listeners    Listeners
-	Obj          client.Object
+	// Version is the API version Obj was read as. With the group and kind in ObjectSource it
+	// gives GVK, which is how the kind of a ListenerSet is told: never read it from Obj's
+	// TypeMeta, which typed informers leave empty.
+	Version   string
+	Listeners Listeners
+	Obj       client.Object
 	// ListenerSet polices are attached to the individual listeners in addition
 	// to their specific policies
 
@@ -783,8 +793,15 @@ func (c ListenerSet) ResourceName() string {
 	return c.ObjectSource.ResourceName()
 }
 
+// GVK returns the kind the ListenerSet was read as. It keys Gateway.AllowedListenerSets and
+// Gateway.DeniedListenerSets, and the ListenerSet's status report.
+func (c ListenerSet) GVK() schema.GroupVersionKind {
+	return schema.GroupVersionKind{Group: c.Group, Version: c.Version, Kind: c.Kind}
+}
+
 func (c ListenerSet) Equals(in ListenerSet) bool {
 	return c.ObjectSource.Equals(in.ObjectSource) &&
+		c.Version == in.Version &&
 		versionEquals(c.Obj, in.Obj) &&
 		c.Listeners.Equals(in.Listeners) &&
 		errorsEqual(c.Err, in.Err)

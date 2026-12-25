@@ -2,6 +2,8 @@ package backendconfigpolicy
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"hash/fnv"
@@ -76,12 +78,19 @@ func translateTunnelResources(
 		return sdk.BaseClusterResources{}, err
 	}
 	name := connectTunnelPrefix + out.GetName()
-	// @ is Envoy's prefix for a Linux abstract Unix socket. Its path is limited
-	// to 108 bytes, so it hashes the cluster name.
-	socket := "@" + connectTunnelPrefix + strconv.FormatUint(utils.HashString(out.GetName()), 16)
+	socket := tunnelSocket(out.GetName())
 	listener, secrets := buildTunnelListener(name, socket, proxyCluster, target, tunnel.headers)
 	rewriteTunnelCluster(out, target, socket)
 	return sdk.BaseClusterResources{Listeners: []*envoylistenerv3.Listener{listener}, Secrets: secrets}, nil
+}
+
+// tunnelSocket returns the path of a cluster's tunnel socket. @ is Envoy's
+// prefix for a Linux abstract Unix socket. Its path is limited to 108 bytes, so
+// it hashes the cluster name. All namespaces' tunnels share a proxy's sockets
+// and users choose Backend names, so the hash must be collision resistant.
+func tunnelSocket(clusterName string) string {
+	sum := sha256.Sum256([]byte(clusterName))
+	return "@" + connectTunnelPrefix + hex.EncodeToString(sum[:])
 }
 
 // effectiveTunnel returns the tunnel selected by policy precedence.

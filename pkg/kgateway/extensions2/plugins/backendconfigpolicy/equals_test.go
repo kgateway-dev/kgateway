@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	envoycommondnsv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/clusters/common/dns/v3"
 	"github.com/stretchr/testify/assert"
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -62,6 +63,16 @@ func TestBackendConfigPolicyIREquals(t *testing.T) {
 		a, b = base(), base()
 		b.dnsJitter = durationpb.New(1 * time.Second)
 		assert.False(t, a.Equals(b))
+	})
+
+	t.Run("differing tlsAutoSni is not equal", func(t *testing.T) {
+		a, b := base(), base()
+		b.tlsAutoSni = &envoycorev3.UpstreamHttpProtocolOptions{AutoSni: true}
+		assert.False(t, a.Equals(b), "adding autoSni must invalidate the cached IR")
+		assert.False(t, b.Equals(a), "and the comparison must be symmetric")
+
+		a.tlsAutoSni = &envoycorev3.UpstreamHttpProtocolOptions{AutoSni: true, OverrideAutoSniHeader: "x-sni"}
+		assert.False(t, a.Equals(b), "a changed autoSni header must invalidate the cached IR")
 	})
 
 	t.Run("a different type is not equal", func(t *testing.T) {

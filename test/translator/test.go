@@ -812,8 +812,7 @@ func AreReportsSuccess(gwNN types.NamespacedName, reportsMap reports.ReportMap) 
 					Namespace: ls.Namespace,
 				},
 			}
-			l.SetGroupVersionKind(gvk)
-			status := reportsMap.BuildListenerSetStatus(l)
+			status := reportsMap.BuildListenerSetStatus(gvk, l)
 			for _, c := range status.Conditions {
 				if c.Status != metav1.ConditionTrue {
 					return fmt.Errorf("condition not accepted for listenerSet %s condition: %v", ls, c)

@@ -13,7 +13,6 @@ import (
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 	gwv1a2 "sigs.k8s.io/gateway-api/apis/v1alpha2"
 
-	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/wellknown"
 	"github.com/kgateway-dev/kgateway/v2/pkg/logging"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/reporter"
 )
@@ -151,11 +150,7 @@ func (r *ReportMap) newGatewayReport(gateway *gwv1.Gateway) *GatewayReport {
 // reports are not generated for a ListenerSet that has been translated.
 //
 // NOTE: Exported for unit testing, validation_test.go should be refactored to reduce this visibility
-func (r *ReportMap) ListenerSet(listenerSet client.Object) *ListenerSetReport {
-	gvk := listenerSet.GetObjectKind().GroupVersionKind()
-	if gvk.Empty() {
-		gvk = wellknown.ListenerSetGVK
-	}
+func (r *ReportMap) ListenerSet(gvk schema.GroupVersionKind, listenerSet client.Object) *ListenerSetReport {
 	lsByGVK := r.ListenerSets[gvk]
 	if lsByGVK == nil {
 		return nil
@@ -163,15 +158,11 @@ func (r *ReportMap) ListenerSet(listenerSet client.Object) *ListenerSetReport {
 	return lsByGVK[key(listenerSet)]
 }
 
-func (r *ReportMap) newListenerSetReport(listenerSet client.Object) *ListenerSetReport {
+func (r *ReportMap) newListenerSetReport(gvk schema.GroupVersionKind, listenerSet client.Object) *ListenerSetReport {
 	lsr := &ListenerSetReport{
 		observedGeneration: listenerSet.GetGeneration(),
 	}
 
-	gvk := listenerSet.GetObjectKind().GroupVersionKind()
-	if gvk.Empty() {
-		gvk = wellknown.ListenerSetGVK
-	}
 	if r.ListenerSets[gvk] == nil {
 		r.ListenerSets[gvk] = make(map[types.NamespacedName]*ListenerSetReport)
 	}
@@ -411,10 +402,10 @@ func (r *statusReporter) Gateway(gateway *gwv1.Gateway) reporter.GatewayReporter
 	return gr
 }
 
-func (r *statusReporter) ListenerSet(listenerSet client.Object) reporter.ListenerSetReporter {
-	lsr := r.report.ListenerSet(listenerSet)
+func (r *statusReporter) ListenerSet(gvk schema.GroupVersionKind, listenerSet client.Object) reporter.ListenerSetReporter {
+	lsr := r.report.ListenerSet(gvk, listenerSet)
 	if lsr == nil {
-		lsr = r.report.newListenerSetReport(listenerSet)
+		lsr = r.report.newListenerSetReport(gvk, listenerSet)
 	} else {
 		lsr.observedGeneration = listenerSet.GetGeneration()
 	}

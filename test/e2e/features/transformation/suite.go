@@ -62,6 +62,9 @@ var (
 	transformModelExtractionParseAsNoneManifest = filepath.Join(fsutils.MustGetThisDir(), "testdata", "transform-for-model-extraction-parseas-none.yaml")
 	transformForGetCookieManifest               = filepath.Join(fsutils.MustGetThisDir(), "testdata", "transform-for-get-cookie.yaml")
 	transformForGetCookieIManifest              = filepath.Join(fsutils.MustGetThisDir(), "testdata", "transform-for-get-cookie-i.yaml")
+	transformWithTrailersManifest               = filepath.Join(fsutils.MustGetThisDir(), "testdata", "transform-with-trailers.yaml")
+	transformReservedContextManifest            = filepath.Join(fsutils.MustGetThisDir(), "testdata", "transform-reserved-context.yaml")
+	transformSplitBodyManifest                  = filepath.Join(fsutils.MustGetThisDir(), "testdata", "transform-split-body.yaml")
 
 	proxyObjectMeta = metav1.ObjectMeta{
 		Name:      "gw",
@@ -91,6 +94,10 @@ var (
 			transformModelExtractionParseAsNoneManifest,
 			transformForGetCookieManifest,
 			transformForGetCookieIManifest,
+			transformWithTrailersManifest,
+			transformReservedContextManifest,
+			transformSplitBodyManifest,
+			defaults.H2cFramesManifest,
 		},
 	}
 )
@@ -994,6 +1001,11 @@ func (s *testingSuite) assertSuiteResourceStatus() {
 		"example-route-for-model-extraction-parseas-none",
 		"example-route-for-get-cookie",
 		"example-route-for-get-cookie-i",
+		"example-route-with-trailers",
+		"reserved-context-request",
+		"reserved-context-response",
+		"example-route-for-split-body",
+		"example-route-for-split-response-body",
 	}
 	trafficPoliciesToCheck := []string{
 		"example-traffic-policy-for-body-as-string",
@@ -1013,6 +1025,11 @@ func (s *testingSuite) assertSuiteResourceStatus() {
 		"example-traffic-policy-for-model-extraction-parseas-none",
 		"example-traffic-policy-for-get-cookie",
 		"example-traffic-policy-for-get-cookie-i",
+		"example-traffic-policy-with-trailers",
+		"reserved-context-request",
+		"reserved-context-response",
+		"example-traffic-policy-for-split-body",
+		"example-traffic-policy-for-split-response-body",
 	}
 	s.assertRouteAndTrafficPolicyStatus(routesToCheck, trafficPoliciesToCheck)
 }

@@ -99,10 +99,7 @@ func buildStatusesFromReports(
 					},
 				}
 			}
-			if listenerSet.GroupVersionKind().Empty() {
-				listenerSet.SetGroupVersionKind(gvk)
-			}
-			if status := reportsMap.BuildListenerSetStatus(listenerSet); status != nil {
+			if status := reportsMap.BuildListenerSetStatus(gvk, listenerSet); status != nil {
 				normalizeListenerSetStatus(status, fixedTime)
 				statuses.ListenerSets[listenerSetNN.String()] = status
 			}

@@ -7,7 +7,7 @@ Clusters:
       - endpoint:
           address:
             pipe:
-              path: '@tunnel_ecd26dc88015dd7c'
+              path: '@tunnel_b97601acfd9a059f0fb45c76433522063785bca7649b190ed3ad34983041cfe5'
           hostname: mixed.example.com
   name: backend_gwtest_mixed-static_0
   type: STATIC
@@ -19,7 +19,7 @@ Clusters:
       - endpoint:
           address:
             pipe:
-              path: '@tunnel_fb296e58d68f4850'
+              path: '@tunnel_fe7e6ab02224b611b341fe0a0d28a6b5f3faa1f52ed6168c2382413f5f1f0062'
           hostname: valid.example.com
   name: backend_gwtest_valid_0
   type: STATIC
@@ -75,7 +75,7 @@ Listeners:
   name: listener~8080
 - address:
     pipe:
-      path: '@tunnel_ecd26dc88015dd7c'
+      path: '@tunnel_b97601acfd9a059f0fb45c76433522063785bca7649b190ed3ad34983041cfe5'
   filterChains:
   - filters:
     - name: envoy.filters.network.tcp_proxy
@@ -89,7 +89,7 @@ Listeners:
   statPrefix: tunnel_backend_gwtest_mixed-static_0
 - address:
     pipe:
-      path: '@tunnel_fb296e58d68f4850'
+      path: '@tunnel_fe7e6ab02224b611b341fe0a0d28a6b5f3faa1f52ed6168c2382413f5f1f0062'
   filterChains:
   - filters:
     - name: envoy.filters.network.tcp_proxy
