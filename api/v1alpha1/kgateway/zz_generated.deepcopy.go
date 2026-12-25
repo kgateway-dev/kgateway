@@ -4543,6 +4543,11 @@ func (in *OAuth2Provider) DeepCopyInto(out *OAuth2Provider) {
 		*out = make([]string, len(*in))
 		copy(*out, *in)
 	}
+	if in.SendScopesOnRefresh != nil {
+		in, out := &in.SendScopesOnRefresh, &out.SendScopesOnRefresh
+		*out = new(bool)
+		**out = **in
+	}
 	out.Credentials = in.Credentials
 	if in.IssuerURI != nil {
 		in, out := &in.IssuerURI, &out.IssuerURI

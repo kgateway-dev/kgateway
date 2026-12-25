@@ -309,6 +309,7 @@ func buildOAuth2ProviderConfig(
 			// This is useful when the client explicitly sets the Authorization header, e.g., for basic auth
 			PreserveAuthorizationHeader: !forwardBearerToken,
 			AuthScopes:                  in.Scopes,
+			SendScopesOnRefresh:         ptr.Deref(in.SendScopesOnRefresh, false),
 			Credentials: &envoyoauth2v3.OAuth2Credentials{
 				ClientId: in.Credentials.ClientID,
 				TokenSecret: &envoytlsv3.SdsSecretConfig{
