@@ -81,6 +81,14 @@ type OAuth2Provider struct {
 	// +optional
 	Scopes []string `json:"scopes,omitempty"`
 
+	// SendScopesOnRefresh specifies whether Envoy includes the configured scopes
+	// in refresh token requests. Enable this for providers that require an explicit
+	// scope on refresh, such as Microsoft Entra ID when the client is also the API.
+	// Requires an Envoy OAuth2 filter that supports send_scopes_on_refresh.
+	// Defaults to false.
+	// +optional
+	SendScopesOnRefresh *bool `json:"sendScopesOnRefresh,omitempty"`
+
 	// Credentials specifies the Oauth2 client credentials to use for authentication.
 	// +required
 	Credentials OAuth2Credentials `json:"credentials"`

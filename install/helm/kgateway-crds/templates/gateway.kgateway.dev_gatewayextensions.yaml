@@ -1977,6 +1977,14 @@ spec:
                     items:
                       type: string
                     type: array
+                  sendScopesOnRefresh:
+                    description: |-
+                      SendScopesOnRefresh specifies whether Envoy includes the configured scopes
+                      in refresh token requests. Enable this for providers that require an explicit
+                      scope on refresh, such as Microsoft Entra ID when the client is also the API.
+                      Requires an Envoy OAuth2 filter that supports send_scopes_on_refresh.
+                      Defaults to false.
+                    type: boolean
                   tokenEndpoint:
                     description: |-
                       TokenEndpoint specifies the endpoint on the authorization server to retrieve the access token from.

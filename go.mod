@@ -20,7 +20,7 @@ require (
 	github.com/cncf/xds/go v0.0.0-20260202195803-dba9d589def2
 	github.com/envoyproxy/go-control-plane v0.14.1-0.20260702184136-1cd1226616f5
 	github.com/envoyproxy/go-control-plane/contrib v1.36.1-0.20261205014310-073e958de748
-	github.com/envoyproxy/go-control-plane/envoy v1.40.1-0.20261205014310-073e958de748
+	github.com/envoyproxy/go-control-plane/envoy v1.40.1-0.20261225202240-3877081c4158
 	github.com/envoyproxy/go-control-plane/ratelimit v0.1.1-0.20250507123352-93990c5ec02f
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/ghodss/yaml v1.0.1-0.20190212211648-25d852aebe32
