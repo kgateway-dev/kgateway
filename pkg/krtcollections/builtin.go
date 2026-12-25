@@ -876,7 +876,7 @@ func ruleOwner(in *ir.HttpRouteRuleMatchIR, pol ir.PolicyIR) *ir.HttpRouteRuleMa
 }
 
 // parentRefKey normalizes ref the same way the reports package keys route parent status (by value,
-// ignoring the port), so references with equal values but different pointers share a key.
+// including the port), so references with equal values but different pointers share a key.
 func parentRefKey(ref gwv1.ParentReference) reports.ParentRefKey {
 	return reports.ParentRefKey{
 		Group: string(ptr.Deref(ref.Group, "")),
@@ -886,6 +886,7 @@ func parentRefKey(ref gwv1.ParentReference) reports.ParentRefKey {
 			Name:      string(ref.Name),
 		},
 		SectionName: string(ptr.Deref(ref.SectionName, "")),
+		Port:        ptr.Deref(ref.Port, 0),
 	}
 }
 

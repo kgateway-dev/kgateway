@@ -65,6 +65,9 @@ func BuildDesiredPolicyStatus(report *reports.PolicyReport, pol *gwv1.BackendTLS
 		if parentKey.SectionName != "" {
 			ancestorRef.SectionName = new(gwv1.SectionName(parentKey.SectionName))
 		}
+		if parentKey.Port != 0 {
+			ancestorRef.Port = new(parentKey.Port)
+		}
 
 		var currentParentConditions []metav1.Condition
 		currentParentRefIdx := slices.IndexFunc(currentStatus.Ancestors, func(s gwv1.PolicyAncestorStatus) bool {
