@@ -3,6 +3,7 @@ package delegation
 import (
 	"path"
 	"reflect"
+	"regexp/syntax"
 	"slices"
 	"strings"
 
@@ -94,7 +95,7 @@ func IsDelegatedRouteMatch(
 		return false
 	}
 	childPath := *child.Path.Value
-	if !strings.HasPrefix(childPath, parentPath) {
+	if !pathMatchWithinPrefix(*child.Path.Type, childPath, parentPath) {
 		return false
 	}
 
@@ -132,6 +133,168 @@ func IsDelegatedRouteMatch(
 	}
 
 	return true
+}
+
+// pathMatchWithinPrefix reports whether every path the child match can match is also
+// matched by the parent's path prefix. A parent only delegates the requests it matches, so
+// a child that can match anything else would take traffic the parent routes elsewhere.
+func pathMatchWithinPrefix(matchType gwv1.PathMatchType, childPath, parentPath string) bool {
+	if matchType != gwv1.PathMatchRegularExpression {
+		return pathWithinPrefix(childPath, parentPath)
+	}
+	re, err := syntax.Parse(childPath, syntax.Perl)
+	if err != nil {
+		return false
+	}
+	return regexWithinPrefix(re, parentPath)
+}
+
+// pathWithinPrefix reports whether a path or path prefix stays inside prefix. A path prefix
+// covers whole path elements, so /a covers /a and /a/b but not /ab.
+func pathWithinPrefix(p, prefix string) bool {
+	prefix = strings.TrimSuffix(prefix, "/")
+	if prefix == "" {
+		return strings.HasPrefix(p, "/")
+	}
+	if p == prefix {
+		return true
+	}
+	return strings.HasPrefix(p, prefix+"/")
+}
+
+// regexWithinPrefix reports whether every path a regular expression matches stays inside
+// prefix. A regular expression cannot be intersected with the prefix, so it is delegated
+// only when its leading literal already places it inside, for every alternative, and
+// nothing after that literal can extend the last path element.
+func regexWithinPrefix(re *syntax.Regexp, prefix string) bool {
+	if re.Op == syntax.OpAlternate {
+		for _, sub := range re.Sub {
+			if !regexWithinPrefix(sub, prefix) {
+				return false
+			}
+		}
+		return true
+	}
+	literal, rest, ok := leadingLiteral(re)
+	if !ok || !pathWithinPrefix(literal, prefix) {
+		return false
+	}
+	if literal != strings.TrimSuffix(prefix, "/") {
+		// The literal already ends past a separator inside the prefix.
+		return true
+	}
+	// A literal equal to the prefix may continue only with nothing or a new path element:
+	// /a(/.*)? and /a/? stay inside /a, while /a.* also matches /admin.
+	return emptyOrSlash(rest)
+}
+
+// leadingLiteral returns the literal text every match of re starts with, the expressions
+// that follow it, and false when the match can start with something other than a literal.
+func leadingLiteral(re *syntax.Regexp) (literal string, rest []*syntax.Regexp, ok bool) {
+	switch re.Op {
+	case syntax.OpLiteral:
+		if re.Flags&syntax.FoldCase != 0 {
+			// A case-insensitive literal can match outside the case-sensitive prefix.
+			return "", nil, false
+		}
+		return string(re.Rune), nil, true
+	case syntax.OpCapture:
+		return leadingLiteral(re.Sub[0])
+	case syntax.OpConcat:
+		for i, sub := range re.Sub {
+			if isZeroWidth(sub) {
+				continue
+			}
+			subLiteral, subRest, subOK := leadingLiteral(sub)
+			if !subOK {
+				return "", nil, false
+			}
+			rest = append(append([]*syntax.Regexp{}, subRest...), re.Sub[i+1:]...)
+			return subLiteral, rest, true
+		}
+		return "", nil, true
+	}
+	if isZeroWidth(re) {
+		return "", nil, true
+	}
+	return "", nil, false
+}
+
+// emptyOrSlash reports whether every match of the expressions in sequence is empty or
+// starts with a slash.
+func emptyOrSlash(seq []*syntax.Regexp) bool {
+	for _, re := range seq {
+		if !startsWithSlash(re) {
+			return false
+		}
+		if !canBeEmpty(re) {
+			return true
+		}
+	}
+	return true
+}
+
+// startsWithSlash reports whether every non-empty match of re starts with a slash.
+func startsWithSlash(re *syntax.Regexp) bool {
+	switch re.Op {
+	case syntax.OpLiteral:
+		return len(re.Rune) == 0 || re.Rune[0] == '/'
+	case syntax.OpCharClass:
+		return len(re.Rune) == 2 && re.Rune[0] == '/' && re.Rune[1] == '/'
+	case syntax.OpCapture, syntax.OpQuest, syntax.OpStar, syntax.OpPlus, syntax.OpRepeat:
+		return startsWithSlash(re.Sub[0])
+	case syntax.OpConcat:
+		return emptyOrSlash(re.Sub)
+	case syntax.OpAlternate:
+		for _, sub := range re.Sub {
+			if !startsWithSlash(sub) {
+				return false
+			}
+		}
+		return true
+	}
+	return isZeroWidth(re)
+}
+
+// canBeEmpty reports whether re can match the empty string.
+func canBeEmpty(re *syntax.Regexp) bool {
+	switch re.Op {
+	case syntax.OpLiteral:
+		return len(re.Rune) == 0
+	case syntax.OpQuest, syntax.OpStar:
+		return true
+	case syntax.OpCapture, syntax.OpPlus:
+		return canBeEmpty(re.Sub[0])
+	case syntax.OpRepeat:
+		return re.Min == 0 || canBeEmpty(re.Sub[0])
+	case syntax.OpConcat:
+		for _, sub := range re.Sub {
+			if !canBeEmpty(sub) {
+				return false
+			}
+		}
+		return true
+	case syntax.OpAlternate:
+		for _, sub := range re.Sub {
+			if canBeEmpty(sub) {
+				return true
+			}
+		}
+		return false
+	}
+	return isZeroWidth(re)
+}
+
+// isZeroWidth reports whether re matches an empty string and consumes no path characters.
+func isZeroWidth(re *syntax.Regexp) bool {
+	switch re.Op {
+	case syntax.OpEmptyMatch,
+		syntax.OpBeginLine, syntax.OpEndLine,
+		syntax.OpBeginText, syntax.OpEndText,
+		syntax.OpWordBoundary, syntax.OpNoWordBoundary:
+		return true
+	}
+	return false
 }
 
 // FilterDelegatedRuleMatches returns the matches of one delegatee route rule that
