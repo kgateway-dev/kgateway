@@ -817,6 +817,8 @@ type LabelSelector struct {
 // +kubebuilder:validation:ExactlyOneOf=maxRequestSize;disable
 // +kubebuilder:validation:XValidation:message="filterStage cannot be set when disable is set",rule="!(has(self.disable) && has(self.filterStage))"
 // +kubebuilder:validation:XValidation:message="filterStage.weight has no effect for buffer and must be 0: a filter chain carries at most one buffer filter, so there is nothing to break ties against",rule="!has(self.filterStage) || self.filterStage.weight == 0"
+// +kubebuilder:validation:XValidation:message="storage cannot be set when disable is set",rule="!(has(self.disable) && has(self.storage))"
+// +kubebuilder:validation:XValidation:message="storage.disk.memoryBufferSize (default 1Mi) must be less than maxRequestSize",rule="!has(self.maxRequestSize) || !has(self.storage) || !has(self.storage.disk) || quantity(has(self.storage.disk.memoryBufferSize) ? string(self.storage.disk.memoryBufferSize) : '1Mi').isLessThan(quantity(string(self.maxRequestSize)))"
 type Buffer struct {
 	// MaxRequestSize sets the maximum size in bytes of a message body to buffer.
 	// Requests exceeding this size will receive HTTP 413.
@@ -850,6 +852,60 @@ type Buffer struct {
 	// filterStage.weight must be 0.
 	// +optional
 	FilterStage *FilterStageSpec `json:"filterStage,omitempty"`
+
+	// Storage selects where buffered request bytes are held. This field is
+	// experimental.
+	//
+	// When unset, the request body is held entirely in proxy memory, up to
+	// maxRequestSize. Setting disk keeps at most memoryBufferSize bytes of each
+	// request in memory and spills the rest to a directory on the proxy, which
+	// avoids proxy memory growth for large request bodies at the cost of disk
+	// I/O and local ephemeral storage. maxRequestSize still limits the total
+	// size of the request body, memory and disk combined, and larger requests
+	// still receive HTTP 413. Response bodies are not buffered.
+	//
+	// Disk storage needs a writable directory in the proxy container. The
+	// default proxy container has a read-only root filesystem, so mount a
+	// volume (for example an emptyDir) through the GatewayParameters
+	// extraVolumes and envoyContainer extraVolumeMounts fields and set
+	// disk.path to its mount path. Without one, buffered requests fail with
+	// HTTP 500 instead of being limited.
+	//
+	// A listener cannot mix disk storage with memory storage: if any buffer
+	// policy on a listener sets storage.disk, every buffer policy on that
+	// listener must set it too, and buffer.disable cannot be used to turn disk
+	// buffering off for a route. Use separate listeners instead.
+	// +optional
+	Storage *BufferStorage `json:"storage,omitempty"`
+}
+
+// BufferStorage selects where the buffer filter holds request bytes.
+// +kubebuilder:validation:ExactlyOneOf=disk
+type BufferStorage struct {
+	// Disk buffers request bytes past an in-memory threshold to a directory on
+	// the proxy.
+	// +optional
+	Disk *BufferDiskStorage `json:"disk,omitempty"`
+}
+
+// BufferDiskStorage configures disk-backed request buffering.
+type BufferDiskStorage struct {
+	// Path is the directory buffered request bytes are written to. It must be
+	// writable by the proxy, for example a volume mounted through the
+	// GatewayParameters extraVolumeMounts field. Defaults to the TMPDIR
+	// environment variable of the proxy, or /tmp if TMPDIR is unset; neither is
+	// writable under the default proxy security context.
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	Path *string `json:"path,omitempty"`
+
+	// MemoryBufferSize is the number of bytes of each request held in memory
+	// before the rest is written to disk. Must be less than maxRequestSize.
+	// Defaults to 1Mi.
+	// Example format: "1Mi", "512Ki"
+	// +optional
+	// +kubebuilder:validation:XValidation:message="memoryBufferSize must be greater than 0 and less than 4Gi",rule="(type(self) == int && int(self) > 0 && int(self) < 4294967296) || (type(self) == string && quantity(self).isGreaterThan(quantity('0')) && quantity(self).isLessThan(quantity('4Gi')))"
+	MemoryBufferSize *resource.Quantity `json:"memoryBufferSize,omitempty"`
 }
 
 // Compression configures HTTP response compression and request decompression behavior.

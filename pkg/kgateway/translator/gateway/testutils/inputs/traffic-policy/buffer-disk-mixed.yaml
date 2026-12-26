@@ -1,0 +1,143 @@
+kind: Gateway
+apiVersion: gateway.networking.k8s.io/v1
+metadata:
+  name: example-gateway
+spec:
+  gatewayClassName: kgateway
+  listeners:
+  - protocol: HTTP
+    port: 8080
+    name: http
+    hostname: "www.example.com"
+  - protocol: HTTP
+    port: 8081
+    name: http2
+    hostname: "www.test.com"
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: example-route
+spec:
+  parentRefs:
+    - name: example-gateway
+      sectionName: http
+  hostnames:
+    - "www.example.com"
+  rules:
+    - name: uploads
+      matches:
+      - path:
+          type: PathPrefix
+          value: /uploads
+      backendRefs:
+        - name: example-svc
+          port: 80
+    - name: default
+      matches:
+      - path:
+          type: PathPrefix
+          value: /
+      backendRefs:
+        - name: example-svc
+          port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: example-route-2
+spec:
+  parentRefs:
+    - name: example-gateway
+      sectionName: http2
+  hostnames:
+    - "www.test.com"
+  rules:
+    - backendRefs:
+        - name: example-svc-2
+          port: 3000
+---
+# Disk storage with an explicit path and memory buffer size.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: disk-buffer-uploads
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: example-route
+      sectionName: uploads
+  buffer:
+    maxRequestSize: 1Gi
+    storage:
+      disk:
+        path: /var/run/kgateway-buffer
+        memoryBufferSize: 2Mi
+---
+# Disk storage with the default path and memory buffer size, on the same listener.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: disk-buffer-default
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: example-route
+      sectionName: default
+  buffer:
+    maxRequestSize: 8Mi
+    storage:
+      disk: {}
+---
+# Memory storage at Gateway level, mixed with the disk policies on listener http.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: memory-buffer-gateway
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: example-gateway
+      sectionName: http
+  buffer:
+    maxRequestSize: 1Ki
+---
+# Memory storage on a different listener is unaffected.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: memory-buffer
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: example-route-2
+  buffer:
+    maxRequestSize: "65536"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: example-svc
+spec:
+  selector:
+    test: test
+  ports:
+  - protocol: TCP
+    port: 80
+    targetPort: test
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: example-svc-2
+spec:
+  selector:
+    test: test
+  ports:
+  - protocol: TCP
+    port: 3000
+    targetPort: test

@@ -716,7 +716,10 @@ func mergeHTTPUpgrade(
 }
 
 func bufferEnabled(buffer *bufferIR) bool {
-	return buffer != nil && buffer.perRoute != nil && buffer.perRoute.GetBuffer() != nil
+	if buffer == nil {
+		return false
+	}
+	return buffer.diskConfig != nil || (buffer.perRoute != nil && buffer.perRoute.GetBuffer() != nil)
 }
 
 // resolveBufferHTTPUpgradeConflict enforces the Envoy constraint that an
