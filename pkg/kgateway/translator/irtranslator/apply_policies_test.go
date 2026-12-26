@@ -128,3 +128,25 @@ func TestApplyPoliciesReportsStatusAndMergeOrigins(t *testing.T) {
 		assert.Equal(t, state, report.AttachmentState, "attachment state of %s", name)
 	}
 }
+
+// A delegating parent route rule emits no Envoy route, so the policies applied while
+// translating it attach nowhere: they still report Accepted, but no attachment state.
+func TestApplyPoliciesSkipAttachmentState(t *testing.T) {
+	passes := TranslationPassPlugins{applyTestGK: &TranslationPass{}}
+	rm := reports.NewReportMap()
+	var applied []string
+	errs := applyPolicies(passes, applyTestAttached(applyTestPolicy("a")), &policyApplyOptions{
+		reporter:            reports.NewReporter(&rm),
+		ancestorRef:         applyTestAncestor,
+		skipAttachmentState: true,
+	}, appliedNames(t, &applied))
+	assert.Empty(t, errs)
+	assert.Equal(t, []string{"a"}, applied)
+
+	report := applyTestAncestorReport(rm, "a")
+	require.NotNil(t, report, "policy a must be reported")
+	accepted := meta.FindStatusCondition(report.Conditions, string(shared.PolicyConditionAccepted))
+	require.NotNil(t, accepted)
+	assert.Equal(t, metav1.ConditionTrue, accepted.Status)
+	assert.Equal(t, reporter.PolicyAttachmentStatePending, report.AttachmentState)
+}
