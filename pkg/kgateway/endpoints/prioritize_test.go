@@ -217,3 +217,26 @@ func TestDependsOnClient(t *testing.T) {
 		})
 	}
 }
+
+func TestPriorityInfoFromTrafficDistributionUsesTopologyRegion(t *testing.T) {
+info := priorityInfoFromTrafficDistribution(wellknown.TrafficDistributionPreferSameZone)
+require.NotNil(t, info)
+require.NotNil(t, info.FailoverPriority)
+
+proxyLabels := map[string]string{
+corev1.LabelTopologyRegion: "r1",
+corev1.LabelTopologyZone:   "z1",
+}
+sameRegionLabels := map[string]string{
+corev1.LabelTopologyRegion: "r1",
+corev1.LabelTopologyZone:   "z2",
+}
+diffRegionLabels := map[string]string{
+corev1.LabelTopologyRegion: "r2",
+corev1.LabelTopologyZone:   "z3",
+}
+
+sameRegionPriority := info.FailoverPriority.GetPriority(proxyLabels, sameRegionLabels)
+diffRegionPriority := info.FailoverPriority.GetPriority(proxyLabels, diffRegionLabels)
+require.Less(t, sameRegionPriority, diffRegionPriority, "same-region endpoint (r1/z2) should be preferred over different-region endpoint (r2/z3)")
+}

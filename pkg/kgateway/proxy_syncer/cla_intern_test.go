@@ -40,7 +40,7 @@ func TestNewPerClientEnvoyEndpointsSharesClaAcrossEquivalentContexts(t *testing.
 		LbEndpoint: lbEndpointPipe("same-zone"),
 		EndpointMd: ir.EndpointMetadata{
 			Labels: map[string]string{
-				corev1.LabelZoneRegion:   "r1",
+				corev1.LabelTopologyRegion:   "r1",
 				corev1.LabelTopologyZone: "z1",
 			},
 		},
@@ -49,7 +49,7 @@ func TestNewPerClientEnvoyEndpointsSharesClaAcrossEquivalentContexts(t *testing.
 		LbEndpoint: lbEndpointPipe("other-zone"),
 		EndpointMd: ir.EndpointMetadata{
 			Labels: map[string]string{
-				corev1.LabelZoneRegion:   "r1",
+				corev1.LabelTopologyRegion:   "r1",
 				corev1.LabelTopologyZone: "z2",
 			},
 		},
@@ -59,17 +59,17 @@ func TestNewPerClientEnvoyEndpointsSharesClaAcrossEquivalentContexts(t *testing.
 	// zone/region must live in the UCC labels. A and B share a zone (differing only
 	// in an irrelevant custom label); C is in a different zone.
 	uccA := ir.NewUniquelyConnectedClient("role", "ns", map[string]string{
-		corev1.LabelZoneRegion:   "r1",
+		corev1.LabelTopologyRegion:   "r1",
 		corev1.LabelTopologyZone: "z1",
 		"custom":                 "a",
 	}, ir.PodLocality{Region: "r1", Zone: "z1"})
 	uccB := ir.NewUniquelyConnectedClient("role", "ns", map[string]string{
-		corev1.LabelZoneRegion:   "r1",
+		corev1.LabelTopologyRegion:   "r1",
 		corev1.LabelTopologyZone: "z1",
 		"custom":                 "b",
 	}, ir.PodLocality{Region: "r1", Zone: "z1"})
 	uccC := ir.NewUniquelyConnectedClient("role", "ns", map[string]string{
-		corev1.LabelZoneRegion:   "r1",
+		corev1.LabelTopologyRegion:   "r1",
 		corev1.LabelTopologyZone: "z2",
 		"custom":                 "c",
 	}, ir.PodLocality{Region: "r1", Zone: "z2"})
