@@ -12,6 +12,7 @@ Name|Version|License
 [service/ec2](https://github.com/aws/aws-sdk-go-v2)|v1.299.1|Apache License 2.0
 [service/sts](https://github.com/aws/aws-sdk-go-v2)|v1.43.2|Apache License 2.0
 [aws/smithy-go](https://github.com/aws/smithy-go)|v1.27.1|Apache License 2.0
+[xxhash/v2](https://github.com/cespare/xxhash)|v2.3.0|MIT License
 [xds/go](https://github.com/cncf/xds)|v0.0.0-20260202195803-dba9d589def2|Apache License 2.0
 [envoyproxy/go-control-plane](https://github.com/envoyproxy/go-control-plane)|v0.14.1-0.20260702184136-1cd1226616f5|Apache License 2.0
 [go-control-plane/contrib](https://github.com/envoyproxy/go-control-plane)|v1.36.1-0.20261205014310-073e958de748|Apache License 2.0

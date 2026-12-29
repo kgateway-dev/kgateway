@@ -320,6 +320,14 @@ type Settings struct {
 	// rebuilt.
 	XdsRespondOnReconnect bool `split_words:"true" default:"true"`
 
+	// XdsDelta makes the proxies kgateway deploys use delta (incremental) xDS:
+	// their bootstrap sets ads_config.api_type to DELTA_GRPC. A delta proxy is
+	// sent only the resources that changed, not every resource of a changed
+	// type. The controller serves SotW and delta proxies at once, so the setting
+	// can be flipped with proxies of both kinds connected; each proxy switches
+	// when it restarts with the new bootstrap.
+	XdsDelta bool `split_words:"true" default:"false"`
+
 	// WeightedRoutePrecedence enables routes with a larger weight to take precedence over routes with a smaller weight.
 	// If two routes have the same weight, Gateway API route precedence rules apply.
 	// When enabled, the default weight for a route is 0.

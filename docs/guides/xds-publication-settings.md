@@ -79,6 +79,7 @@ nothing, so the controller uses its own default. A variable set in
 | `KGW_PER_CLIENT_WARM_WITHHOLD_BOUND` | `10m` | duration | Warm withholds and missing-cluster carries have no limit. |
 | `KGW_XDS_SNAPSHOT_CONSISTENCY_CHECK` | `false` | boolean | `false`: no check. |
 | `KGW_XDS_RESPOND_ON_RECONNECT` | `true` | boolean | `false`: held-version requests wait for a version change. |
+| `KGW_XDS_DELTA` | `false` | boolean | `false`: deployed proxies use SotW ADS. |
 | `KGW_XDS_SCOPING_MODE` | `ALL` | `ALL`, `REFERENCED`, any case | `ALL`: no scoping and no transition windows. |
 | `KGW_XDS_SCOPING_DEREFERENCE_GRACE` | `5s` | duration | A de-referenced cluster is removed at once. |
 | `KGW_XDS_SCOPING_REFERENCE_AHEAD` | `2s` | duration | A new cluster and the configuration naming it publish together. |
@@ -313,6 +314,58 @@ the held version. There is no setting. The cost is one hash per cluster per CDS
 response, and one endpoint response carrying only the changed clusters. A
 changed cluster that still waits shows up in Envoy's log as `initial fetch timed
 out` for `ClusterLoadAssignment`.
+
+### `KGW_XDS_DELTA` (default `false`)
+
+With `true`, the proxies kgateway deploys use delta (incremental) ADS: their
+bootstrap sets `ads_config.api_type: DELTA_GRPC`. A SotW proxy is sent every
+resource of a type whenever any of them changes. A delta proxy is sent only the
+resources whose content changed, plus removals.
+
+A GatewayParameters field overrides the setting for the gateways that use it,
+so delta can be tried on one gateway first:
+
+```yaml
+spec:
+  kube:
+    envoyContainer:
+      bootstrap:
+        xdsTransport: Delta   # or SotW; unset follows KGW_XDS_DELTA
+```
+
+The controller always serves both kinds of proxy, from the same published
+snapshots, so publication and every setting above apply to both. A proxy
+switches when it restarts with the new bootstrap, so the setting can be changed
+with both kinds connected. Delta streams differ in these ways:
+
+- **Versions.** Each resource's version is a hash of its content. A proxy that
+  reconnects reports the versions it holds and is sent only what differs. So
+  `KGW_XDS_RESPOND_ON_RECONNECT` is not needed for delta: an endpoint, route or
+  secret request at a held version is answered by the comparison, not by
+  clearing the version.
+- **Removals.** Clusters and listeners the snapshot drops are removed.
+  Endpoints, routes and secrets are never removed: one the snapshot omits keeps
+  the proxy's last value, as a missing resource does with SotW. Envoy drops
+  them itself when nothing refers to them any more.
+- **NACKs.** A rejected response is not re-sent at once. Its resources, and
+  its removals, are re-sent after a backoff of 1 second, doubling per
+  consecutive rejection of the same resource version, at most 1 minute, if
+  they have not changed since. Delta rejections are per response, so an
+  accepted response for other resources does not reset the backoff.
+  Rejections reach the same log and `kgateway_envoy_xds_rejects_*` metrics.
+- **Re-defined clusters.** A response that changes an EDS cluster is followed
+  by that cluster's endpoints, even unchanged, so the new cluster warms at once.
+  This includes a reconnect where a cluster changed while the proxy was away:
+  the endpoints it reports holding are sent again.
+
+Metrics: `kgateway_envoy_xds_delta_resources_sent_total{type_url}`,
+`kgateway_envoy_xds_delta_resources_removed_total{type_url}` and
+`kgateway_envoy_xds_delta_nacks_parked_total{type_url}`.
+
+The delta server is always on, whatever this setting says. A self-managed
+proxy whose bootstrap already sets `DELTA_GRPC` used to be served by
+go-control-plane's delta implementation and is now served by kgateway's, with
+the rules above.
 
 ## xDS scoping
 

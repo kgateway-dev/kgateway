@@ -315,7 +315,7 @@ data:
     dynamic_resources:
       ads_config:
         transport_api_version: V3
-        api_type: GRPC
+        api_type: {{ if $gateway.xds.delta }}DELTA_GRPC{{ else }}GRPC{{ end }}
         rate_limit_settings: {}
         grpc_services:
         - envoy_grpc:

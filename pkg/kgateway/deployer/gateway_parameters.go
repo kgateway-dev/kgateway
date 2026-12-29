@@ -356,6 +356,7 @@ func (k *kgatewayParameters) getValues(gw *gwv1.Gateway, gwParam *kgateway.Gatew
 	// family as the translated data-plane listeners; otherwise the kubelet probe
 	// and the metrics scrape reach the pod on an address Envoy is not listening on.
 	gtw.BindIpv6 = new(k.inputs.CommonCollections.Settings.ListenerBindIpv6)
+	gtw.Xds.Delta = new(k.inputs.CommonCollections.Settings.XdsDelta)
 	deployer.SetInfrastructureMetadataFromGateway(gw, gtw)
 	// construct the default values
 	vals := &deployer.HelmConfig{

@@ -427,6 +427,10 @@ func ApplyKubernetesProxyConfigValues(gateway *HelmGateway, cfg *kgateway.Kubern
 
 	gateway.EnableReadinessProbeProxyProtocol = envoyContainerConfig.GetBootstrap().GetEnableReadinessProbeProxyProtocol()
 	gateway.MaxDownstreamConnections = envoyContainerConfig.GetBootstrap().GetMaxDownstreamConnections()
+	// An explicit transport overrides the control plane's KGW_XDS_DELTA default.
+	if transport := envoyContainerConfig.GetBootstrap().GetXdsTransport(); transport != nil && gateway.Xds != nil {
+		gateway.Xds.Delta = new(*transport == kgateway.XdsTransportDelta)
+	}
 
 	gateway.Resources = envoyContainerConfig.GetResources()
 	gateway.SecurityContext = envoyContainerConfig.GetSecurityContext()
