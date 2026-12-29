@@ -30,16 +30,16 @@ func TestClusterLoadAssignmentsEqualAgreesWithProtoEqual(t *testing.T) {
 	for i, loc := range []ir.PodLocality{{Region: "r1", Zone: "z1"}, {Region: "r1", Zone: "z2"}, {Region: "r2", Zone: "z3"}} {
 		eps.Add(loc, ir.EndpointWithMd{
 			LbEndpoint: lbEndpointPipe(fmt.Sprintf("ep-%d", i)),
-			EndpointMd: ir.EndpointMetadata{Labels: map[string]string{corev1.LabelZoneRegion: loc.Region, corev1.LabelTopologyZone: loc.Zone}},
+			EndpointMd: ir.EndpointMetadata{Labels: map[string]string{corev1.LabelTopologyRegion: loc.Region, corev1.LabelTopologyZone: loc.Zone}},
 		})
 	}
 	zonal := *eps
 	zonal.TrafficDistribution = wellknown.TrafficDistributionPreferSameZone
 
 	clients := []ir.UniquelyConnectedClient{
-		ir.NewUniquelyConnectedClient("a", "ns", map[string]string{corev1.LabelZoneRegion: "r1", corev1.LabelTopologyZone: "z1"}, ir.PodLocality{Region: "r1", Zone: "z1"}),
-		ir.NewUniquelyConnectedClient("b", "ns", map[string]string{corev1.LabelZoneRegion: "r1", corev1.LabelTopologyZone: "z1", "x": "y"}, ir.PodLocality{Region: "r1", Zone: "z1"}),
-		ir.NewUniquelyConnectedClient("c", "ns", map[string]string{corev1.LabelZoneRegion: "r1", corev1.LabelTopologyZone: "z2"}, ir.PodLocality{Region: "r1", Zone: "z2"}),
+		ir.NewUniquelyConnectedClient("a", "ns", map[string]string{corev1.LabelTopologyRegion: "r1", corev1.LabelTopologyZone: "z1"}, ir.PodLocality{Region: "r1", Zone: "z1"}),
+		ir.NewUniquelyConnectedClient("b", "ns", map[string]string{corev1.LabelTopologyRegion: "r1", corev1.LabelTopologyZone: "z1", "x": "y"}, ir.PodLocality{Region: "r1", Zone: "z1"}),
+		ir.NewUniquelyConnectedClient("c", "ns", map[string]string{corev1.LabelTopologyRegion: "r1", corev1.LabelTopologyZone: "z2"}, ir.PodLocality{Region: "r1", Zone: "z2"}),
 	}
 
 	// Production-shaped CLAs: built per client, sharing LbEndpoint pointers.

@@ -403,13 +403,13 @@ func priorityInfoFromTrafficDistribution(trafficDistribution wellknown.TrafficDi
 	case wellknown.TrafficDistributionPreferSameZone:
 		priorities = NewPriorities([]string{
 			label.TopologyNetwork.Name,
-			corev1.LabelZoneRegion,
+			corev1.LabelTopologyRegion,
 			corev1.LabelTopologyZone,
 		})
 	case wellknown.TrafficDistributionPreferSameNode:
 		priorities = NewPriorities([]string{
 			label.TopologyNetwork.Name,
-			corev1.LabelZoneRegion,
+			corev1.LabelTopologyRegion,
 			corev1.LabelTopologyZone,
 			label.TopologySubzone.Name,
 			corev1.LabelHostname,

@@ -86,7 +86,7 @@ func TestLoadBalancingContextHashSoundness(t *testing.T) {
 		"failoverPriority": {
 			EndpointsForBackend: *ep,
 			PriorityInfo: &PriorityInfo{
-				FailoverPriority: NewPriorities([]string{corev1.LabelZoneRegion, corev1.LabelTopologyZone}),
+				FailoverPriority: NewPriorities([]string{corev1.LabelTopologyRegion, corev1.LabelTopologyZone}),
 			},
 		},
 		// Locality failover (no FailoverPriority): hash + CLA key on PodLocality.
@@ -146,7 +146,7 @@ func TestLoadBalancingContextHashSoundness(t *testing.T) {
 
 func newUCC(role, region, zone string, extra map[string]string) ir.UniquelyConnectedClient {
 	labels := map[string]string{
-		corev1.LabelZoneRegion:   region,
+		corev1.LabelTopologyRegion:   region,
 		corev1.LabelTopologyZone: zone,
 	}
 	maps.Copy(labels, extra)
@@ -161,7 +161,7 @@ func newUCCNoTopology(role, region, zone string) ir.UniquelyConnectedClient {
 // disagree, so a hash that reads the wrong one of the two is observable.
 func newUCCLabelsVsLocality(role, labelRegion, labelZone, localityRegion, localityZone string) ir.UniquelyConnectedClient {
 	labels := map[string]string{
-		corev1.LabelZoneRegion:   labelRegion,
+		corev1.LabelTopologyRegion:   labelRegion,
 		corev1.LabelTopologyZone: labelZone,
 	}
 	return ir.NewUniquelyConnectedClient(role, "ns", labels, ir.PodLocality{Region: localityRegion, Zone: localityZone})
@@ -180,7 +180,7 @@ func addEndpoint(ep *ir.EndpointsForBackend, region, zone, path string) {
 		},
 		EndpointMd: ir.EndpointMetadata{
 			Labels: map[string]string{
-				corev1.LabelZoneRegion:   region,
+				corev1.LabelTopologyRegion:   region,
 				corev1.LabelTopologyZone: zone,
 			},
 		},
