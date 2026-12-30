@@ -6,10 +6,12 @@ import (
 	envoyroutev3 "github.com/envoyproxy/go-control-plane/envoy/config/route/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/shared"
+	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
 )
 
 func TestConstructHTTPUpgrade(t *testing.T) {
@@ -95,7 +97,7 @@ func TestApplyHTTPUpgrade(t *testing.T) {
 		{UpgradeType: "CONNECT", ConnectConfig: terminate},
 	}}
 
-	applyHTTPUpgrade(upgrade, action)
+	applyHTTPUpgrade(upgrade, action, true)
 
 	require.Len(t, action.GetUpgradeConfigs(), 2)
 	assert.Equal(t, "websocket", action.GetUpgradeConfigs()[0].GetUpgradeType())
@@ -133,4 +135,50 @@ func TestTrafficPolicyEqualsIncludesHTTPUpgrade(t *testing.T) {
 
 	assert.True(t, base.Equals(equal))
 	assert.False(t, base.Equals(different))
+}
+
+// Policies are applied from the most to the least specific attachment, so a
+// policy on the listener or Gateway must not replace what the route's policy set.
+func TestHTTPUpgradeRoutePolicyOverridesGatewayPolicy(t *testing.T) {
+	policy := func(configs ...*envoyroutev3.RouteAction_UpgradeConfig) *TrafficPolicy {
+		return &TrafficPolicy{spec: trafficPolicySpecIr{httpUpgrade: &httpUpgradeIR{configs: configs}}}
+	}
+	proxied := &envoyroutev3.RouteAction_UpgradeConfig{UpgradeType: "CONNECT"}
+	terminated := &envoyroutev3.RouteAction_UpgradeConfig{
+		UpgradeType:   "CONNECT",
+		ConnectConfig: &envoyroutev3.RouteAction_UpgradeConfig_ConnectConfig{},
+	}
+	websocket := &envoyroutev3.RouteAction_UpgradeConfig{UpgradeType: "websocket"}
+
+	for _, tt := range []struct {
+		name           string
+		route, gateway *envoyroutev3.RouteAction_UpgradeConfig
+	}{
+		{name: "route terminates, gateway proxies", route: terminated, gateway: proxied},
+		{name: "route proxies, gateway terminates", route: proxied, gateway: terminated},
+	} {
+		for level, applyAboveRoute := range map[string]func(*trafficPolicyPluginGwPass, *TrafficPolicy, *envoyroutev3.VirtualHost){
+			"listener": func(p *trafficPolicyPluginGwPass, pol *TrafficPolicy, vh *envoyroutev3.VirtualHost) {
+				p.ApplyVhostPlugin(&ir.VirtualHostContext{Policy: pol}, vh)
+			},
+			"gateway": func(p *trafficPolicyPluginGwPass, pol *TrafficPolicy, vh *envoyroutev3.VirtualHost) {
+				p.ApplyRouteConfigPlugin(&ir.RouteConfigContext{Policy: pol}, &envoyroutev3.RouteConfiguration{
+					VirtualHosts: []*envoyroutev3.VirtualHost{vh},
+				})
+			},
+		} {
+			t.Run(tt.name+"/"+level, func(t *testing.T) {
+				pass := &trafficPolicyPluginGwPass{}
+				route := &envoyroutev3.Route{Action: &envoyroutev3.Route_Route{Route: &envoyroutev3.RouteAction{}}}
+
+				require.NoError(t, pass.ApplyForRoute(&ir.RouteContext{Policy: policy(tt.route)}, route))
+				applyAboveRoute(pass, policy(tt.gateway, websocket), &envoyroutev3.VirtualHost{Routes: []*envoyroutev3.Route{route}})
+
+				got := route.GetRoute().GetUpgradeConfigs()
+				require.Len(t, got, 2)
+				assert.True(t, proto.Equal(tt.route, got[0]), "want the route's %v, got %v", tt.route, got[0])
+				assert.True(t, proto.Equal(websocket, got[1]), "types only set above the route still apply")
+			})
+		}
+	}
 }

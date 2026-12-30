@@ -71,7 +71,9 @@ func constructHTTPUpgrade(spec kgateway.TrafficPolicySpec, out *trafficPolicySpe
 	return nil
 }
 
-func applyHTTPUpgrade(upgrade *httpUpgradeIR, action *envoyroutev3.RouteAction) {
+// applyHTTPUpgrade adds the upgrade configs to the route action. If the action already
+// has a config of the same type, it is replaced only when override is set.
+func applyHTTPUpgrade(upgrade *httpUpgradeIR, action *envoyroutev3.RouteAction, override bool) {
 	if upgrade == nil || action == nil {
 		return
 	}
@@ -80,6 +82,9 @@ func applyHTTPUpgrade(upgrade *httpUpgradeIR, action *envoyroutev3.RouteAction) 
 		idx := slices.IndexFunc(action.GetUpgradeConfigs(), func(existing *envoyroutev3.RouteAction_UpgradeConfig) bool {
 			return strings.EqualFold(existing.GetUpgradeType(), desired.GetUpgradeType())
 		})
+		if idx >= 0 && !override {
+			continue
+		}
 		config := proto.Clone(desired).(*envoyroutev3.RouteAction_UpgradeConfig)
 		if idx >= 0 {
 			action.UpgradeConfigs[idx] = config
