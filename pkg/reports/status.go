@@ -56,9 +56,11 @@ func BuildGWStatus(gwReport *GatewayReport, gw gwv1.Gateway, attachedRoutes map[
 	finalListeners := make([]gwv1.ListenerStatus, 0, len(gw.Spec.Listeners))
 	var invalidListeners []string
 	var invalidMessages []string
+	invalidParams := invalidParametersCondition(&gw, gwReport.observedGeneration, gwReport.parameters)
 
 	for _, lis := range gw.Spec.Listeners {
 		listenerStatus := listenerStatusFromGatewayReport(gwReport, lis)
+		listenerStatus.Conditions = listenerInvalidParameters(listenerStatus.Conditions, invalidParams)
 		// Get attached routes for this listener
 		if attachedRoutes != nil {
 			if count, exists := attachedRoutes[string(lis.Name)]; exists {
@@ -124,7 +126,7 @@ func BuildGWStatus(gwReport *GatewayReport, gw gwv1.Gateway, attachedRoutes map[
 	gwConditions = handleInsecureFrontendValidationMode(gwConditions, &gw)
 	// After every other Accepted the report or this builder derives, so the deployer's verdict
 	// takes precedence over all of them.
-	gwConditions = gatewayAccepted(gwConditions, &gw, gwReport.observedGeneration, gwReport.parameters)
+	gwConditions = gatewayInvalidParameters(gwConditions, invalidParams)
 	gwConditions = gatewayConditionsWithDefaults(gwConditions, finalListeners)
 
 	finalConditions := make([]metav1.Condition, 0)
@@ -133,7 +135,7 @@ func BuildGWStatus(gwReport *GatewayReport, gw gwv1.Gateway, attachedRoutes map[
 		// skew between the translation cache and the syncer's cache cannot freeze
 		// observedGeneration.
 		//
-		// Only gatewayAccepted sets a generation of its own: the deployer's verdict is about
+		// Only gatewayInvalidParameters sets a generation of its own: the deployer's verdict is about
 		// the generation the deployer reconciled.
 		if gwCondition.ObservedGeneration == 0 {
 			gwCondition.ObservedGeneration = gwReport.observedGeneration

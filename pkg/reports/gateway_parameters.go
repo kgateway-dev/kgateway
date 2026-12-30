@@ -101,41 +101,68 @@ func (s *GatewayParametersStatus) Remove(gw types.NamespacedName) {
 	s.col.DeleteObject(gatewayParametersContribution(gw, nil).ResourceName())
 }
 
-// gatewayAccepted applies the deployer's verdict to the Accepted condition the report would
-// otherwise publish, in this order of precedence:
+// invalidParametersCondition is the Accepted condition of a Gateway whose objects the deployer
+// could not build, or nil if the report's own conditions stand, in this order of precedence:
 //
 //  1. The deployer has reconciled this generation (or a later one) and failed:
-//     Accepted=False/InvalidParameters, at the generation the deployer reconciled. This wins
-//     over every Accepted the report or BuildGWStatus derived, including ListenersNotValid.
-//  2. The deployer has reconciled this generation and succeeded: the report's own Accepted.
+//     Accepted=False/InvalidParameters, at the generation the deployer reconciled.
+//  2. The deployer has reconciled this generation and succeeded: nil.
 //  3. The deployer has not reconciled this generation yet (a new leader before its first pass,
 //     or a spec edit it has not caught up with): an InvalidParameters verdict already on the
 //     Gateway is kept as it is, generation included, until the deployer says otherwise.
 //
 // In cases 1 and 3 the condition carries its own ObservedGeneration, which BuildGWStatus keeps.
-func gatewayAccepted(
-	conditions []metav1.Condition,
-	gw *gwv1.Gateway,
-	reportGeneration int64,
-	params *GatewayParametersReport,
-) []metav1.Condition {
+func invalidParametersCondition(gw *gwv1.Gateway, reportGeneration int64, params *GatewayParametersReport) *metav1.Condition {
 	if params != nil && params.observedGeneration >= reportGeneration {
-		if params.err != "" {
-			meta.SetStatusCondition(&conditions, metav1.Condition{
-				Type:               string(gwv1.GatewayConditionAccepted),
-				Status:             metav1.ConditionFalse,
-				Reason:             string(gwv1.GatewayReasonInvalidParameters),
-				Message:            params.err,
-				ObservedGeneration: params.observedGeneration,
-			})
+		if params.err == "" {
+			return nil
 		}
-		return conditions
+		return &metav1.Condition{
+			Type:               string(gwv1.GatewayConditionAccepted),
+			Status:             metav1.ConditionFalse,
+			Reason:             string(gwv1.GatewayReasonInvalidParameters),
+			Message:            params.err,
+			ObservedGeneration: params.observedGeneration,
+		}
 	}
 	live := meta.FindStatusCondition(gw.Status.Conditions, string(gwv1.GatewayConditionAccepted))
 	if !isInvalidParameters(live) {
+		return nil
+	}
+	return live
+}
+
+// gatewayInvalidParameters applies invalidParams, unless it is nil. It wins over every Accepted
+// the report or BuildGWStatus derived, including ListenersNotValid. Without its objects the
+// Gateway is not programmed either; a Programmed=False that is already there says more and stays.
+func gatewayInvalidParameters(conditions []metav1.Condition, invalidParams *metav1.Condition) []metav1.Condition {
+	if invalidParams == nil {
 		return conditions
 	}
-	meta.SetStatusCondition(&conditions, *live)
+	meta.SetStatusCondition(&conditions, *invalidParams)
+	if !meta.IsStatusConditionFalse(conditions, string(gwv1.GatewayConditionProgrammed)) {
+		meta.SetStatusCondition(&conditions, metav1.Condition{
+			Type:               string(gwv1.GatewayConditionProgrammed),
+			Status:             metav1.ConditionFalse,
+			Reason:             string(gwv1.GatewayReasonInvalid),
+			Message:            invalidParams.Message,
+			ObservedGeneration: invalidParams.ObservedGeneration,
+		})
+	}
+	return conditions
+}
+
+// listenerInvalidParameters is gatewayInvalidParameters for the conditions of a listener.
+func listenerInvalidParameters(conditions []metav1.Condition, invalidParams *metav1.Condition) []metav1.Condition {
+	if invalidParams == nil || meta.IsStatusConditionFalse(conditions, string(gwv1.ListenerConditionProgrammed)) {
+		return conditions
+	}
+	meta.SetStatusCondition(&conditions, metav1.Condition{
+		Type:    string(gwv1.ListenerConditionProgrammed),
+		Status:  metav1.ConditionFalse,
+		Reason:  string(gwv1.ListenerReasonInvalid),
+		Message: invalidParams.Message,
+	})
 	return conditions
 }
 

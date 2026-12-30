@@ -108,6 +108,66 @@ spec:
 	})
 }
 
+// TestGatewayNotProgrammedWithoutItsParameters runs the deployer and the status syncer on a Gateway
+// whose GatewayClass refers to GatewayParameters that do not exist, and then creates them.
+func TestGatewayNotProgrammedWithoutItsParameters(t *testing.T) {
+	st, err := envtestutil.BuildSettings()
+	require.NoError(t, err)
+	setupEnvTestAndRun(t, st, func(t *testing.T, ctx context.Context, _ *krt.DebugHandler, client istiokube.CLIClient, _ int) {
+		const ns = "gwprogrammed"
+		_, err := client.Kube().CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}, metav1.CreateOptions{})
+		require.NoError(t, err)
+		require.NoError(t, client.ApplyYAMLContents("", `apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: missing-params
+spec:
+  controllerName: kgateway.dev/kgateway
+  parametersRef:
+    group: gateway.kgateway.dev
+    kind: GatewayParameters
+    name: gwp
+    namespace: gwprogrammed`))
+		require.NoError(t, client.ApplyYAMLContents(ns, `apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: gw
+spec:
+  gatewayClassName: missing-params
+  listeners:
+  - protocol: HTTP
+    port: 8080
+    name: http`))
+
+		waitForProgrammed := func(want metav1.ConditionStatus, why string) {
+			t.Helper()
+			require.EventuallyWithT(t, func(c *assert.CollectT) {
+				gw, err := client.GatewayAPI().GatewayV1().Gateways(ns).Get(ctx, "gw", metav1.GetOptions{})
+				require.NoError(c, err)
+				accepted := meta.FindStatusCondition(gw.Status.Conditions, string(gwv1.GatewayConditionAccepted))
+				require.NotNil(c, accepted)
+				require.Equal(c, want, accepted.Status, "Accepted: %s", accepted.Message)
+				programmed := meta.FindStatusCondition(gw.Status.Conditions, string(gwv1.GatewayConditionProgrammed))
+				require.NotNil(c, programmed)
+				require.Equal(c, want, programmed.Status, "Programmed: %s", programmed.Message)
+				require.Len(c, gw.Status.Listeners, 1)
+				listener := meta.FindStatusCondition(gw.Status.Listeners[0].Conditions, string(gwv1.ListenerConditionProgrammed))
+				require.NotNil(c, listener)
+				require.Equal(c, want, listener.Status, "listener Programmed: %s", listener.Message)
+			}, 30*time.Second, 100*time.Millisecond, why)
+		}
+		waitForProgrammed(metav1.ConditionFalse, "without its GatewayParameters the Gateway has no proxy")
+
+		require.NoError(t, client.ApplyYAMLContents(ns, `apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayParameters
+metadata:
+  name: gwp
+spec:
+  kube: {}`))
+		waitForProgrammed(metav1.ConditionTrue, "creating the GatewayParameters should clear it")
+	})
+}
+
 func reasonOf(cond *metav1.Condition) string {
 	if cond == nil {
 		return ""
