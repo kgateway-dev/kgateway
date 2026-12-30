@@ -114,6 +114,9 @@ type (
 		// cluster that leaves takes its mark with it while another cluster
 		// sharing the service name keeps it.
 		rewarmBy map[string]string
+		// rewarmClusters maps each endpoint resource name to the clusters
+		// re-defined under it, so an endpoint response can clear only its own marks.
+		rewarmClusters map[string]map[string]struct{}
 		// rewarmRequest is this stream's entry in watchPolicy.rewarming.
 		rewarmRequest *discoveryv3.DiscoveryRequest
 	}
@@ -252,42 +255,58 @@ func (s *watchPolicy) noteClustersLocked(st *streamState, resources []*anypb.Any
 		}
 		endpoints, eds := endpointResourceName(resource.GetValue())
 		if !eds {
-			delete(st.rewarmBy, name)
+			st.unmarkRewarmCluster(name)
 			continue
 		}
-		if st.rewarm == nil {
-			st.rewarm = make(map[string]struct{})
-			st.rewarmBy = make(map[string]string)
-		}
-		st.rewarm[endpoints] = struct{}{}
-		st.rewarmBy[name] = endpoints
+		st.markRewarmCluster(name, endpoints)
 	}
 	for cluster := range st.rewarmBy {
 		if _, kept := sent[cluster]; !kept {
-			delete(st.rewarmBy, cluster)
-		}
-	}
-	marked := make(map[string]struct{}, len(st.rewarmBy))
-	for _, endpoints := range st.rewarmBy {
-		marked[endpoints] = struct{}{}
-	}
-	for endpoints := range st.rewarm {
-		if _, ok := marked[endpoints]; !ok {
-			delete(st.rewarm, endpoints)
+			st.unmarkRewarmCluster(cluster)
 		}
 	}
 	st.clusters = sent
+}
+
+func (st *streamState) markRewarmCluster(cluster, endpoints string) {
+	st.unmarkRewarmCluster(cluster)
+	if st.rewarm == nil {
+		st.rewarm = make(map[string]struct{})
+		st.rewarmBy = make(map[string]string)
+		st.rewarmClusters = make(map[string]map[string]struct{})
+	}
+	st.rewarm[endpoints] = struct{}{}
+	st.rewarmBy[cluster] = endpoints
+	clusters := st.rewarmClusters[endpoints]
+	if clusters == nil {
+		clusters = make(map[string]struct{})
+		st.rewarmClusters[endpoints] = clusters
+	}
+	clusters[cluster] = struct{}{}
+}
+
+func (st *streamState) unmarkRewarmCluster(cluster string) {
+	endpoints, ok := st.rewarmBy[cluster]
+	if !ok {
+		return
+	}
+	delete(st.rewarmBy, cluster)
+	clusters := st.rewarmClusters[endpoints]
+	delete(clusters, cluster)
+	if len(clusters) == 0 {
+		delete(st.rewarmClusters, endpoints)
+		delete(st.rewarm, endpoints)
+	}
 }
 
 // rewarmDone ends the mark on an endpoint resource an endpoint response
 // carried, for every cluster re-defined under it.
 func (st *streamState) rewarmDone(endpoints string) {
 	delete(st.rewarm, endpoints)
-	for cluster, name := range st.rewarmBy {
-		if name == endpoints {
-			delete(st.rewarmBy, cluster)
-		}
+	for cluster := range st.rewarmClusters[endpoints] {
+		delete(st.rewarmBy, cluster)
 	}
+	delete(st.rewarmClusters, endpoints)
 }
 
 // endpointResourceName decodes a cluster for the name Envoy requests its
