@@ -666,7 +666,8 @@ MOCK_SOURCE_FILES := pkg/kgateway/query/query_test.go
 
 # Files that track dependency changes
 MOD_FILES := go.mod go.sum \
-	tools/go.mod tools/go.sum
+	tools/go.mod tools/go.sum \
+	tools/actionlint/go.mod tools/actionlint/go.sum
 
 # Clean generated code
 .PHONY: clean-gen
