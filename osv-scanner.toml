@@ -34,22 +34,27 @@ reason = "False positive: fixed in Istio 1.11.7 / 1.12.4 / 1.13.1. At the time t
 id = "CVE-2022-31045"
 reason = "False positive: fixed in Istio 1.12.18 / 1.13.5 / 1.14.1. At the time this entry was added our pin v0.0.0-20260605182440-f18fd540c0e8 was an Istio 1.31-dev build"
 
-# GO-2026-5932 is not a versioned vulnerability but a permanent "won't fix"
-# design advisory: golang.org/x/crypto/openpgp is unmaintained and unsafe by
-# design, so no fixed version will ever be published. Bumping x/crypto cannot
-# clear it.
+# GHSA-fjhj-hvgg-j937 (CVE-2026-162186) is flagged against the base module
+# go.opentelemetry.io/otel/exporters/otlp/otlptrace, which we pin at v1.48.0.
 #
-# The package is linked into kgateway only through Helm's chart-signature
-# verification path (pkg/deployer -> helm.sh/helm/v3/pkg/action ->
-# helm.sh/helm/v3/pkg/provenance), never through our own code. It is not
-# reachable at runtime: pkg/deployer imports only Helm's action, chart,
-# storage and storage/driver packages, renders embedded charts in-process,
-# and never enables chart provenance verification or configures a keyring.
+# The GitHub advisory lists that module as affected only for
+# ">= 1.0.0-RC1, < 1.3.0", with no first patched version: the vulnerable
+# retry code moved out of the base module into otlptracegrpc/otlptracehttp in
+# v1.3.0. Because no patched version is set, OSV's import of the advisory
+# emits only an "introduced: 1.0.0-RC1" event and keeps "< 1.3.0" under
+# database_specific.last_known_affected_version_range, which OSV-Scanner does
+# not evaluate. Every version >= 1.0.0-RC1 is therefore flagged. The modules
+# that actually carry the code (otlptracegrpc, otlptracehttp) are fixed in
+# v1.48.0, which we pin.
+#
+# osv-scanner ignores by ID, not by package, so this entry also hides the
+# advisory for the other OTLP exporter modules. Remove it once the advisory
+# sets a first patched version for otlptrace and OSV emits a "fixed" event.
 #
 # Re-verify with:
-#   go list -deps -tags e2e ./... | grep x/crypto/openpgp
-#   grep -rn 'provenance\|Keyring\|Verify' pkg/deployer/
+#   curl -s https://api.osv.dev/v1/vulns/GHSA-fjhj-hvgg-j937 | jq '.affected[] | select(.package.name=="go.opentelemetry.io/otel/exporters/otlp/otlptrace") | .ranges'
+#   grep 'go.opentelemetry.io/otel/exporters/otlp/otlptrace' go.mod
 
 [[IgnoredVulns]]
-id = "GO-2026-5932"
-reason = "Won't-fix design advisory for golang.org/x/crypto/openpgp; no fixed version will ever exist. The package is linked into kgateway only via helm.sh/helm/v3/pkg/provenance (pulled in by pkg/deployer -> helm/pkg/action) and is never invoked: pkg/deployer imports Helm's action/chart/storage packages only, renders embedded charts in-process, and never enables chart provenance verification or configures a keyring"
+id = "GHSA-fjhj-hvgg-j937"
+reason = "False positive for go.opentelemetry.io/otel/exporters/otlp/otlptrace v1.48.0. GitHub lists the base module as affected only for >= 1.0.0-RC1, < 1.3.0 (the retry code moved to otlptracegrpc/otlptracehttp in v1.3.0), but with no first patched version OSV records only introduced=1.0.0-RC1 and keeps < 1.3.0 under database_specific, which OSV-Scanner ignores. otlptracegrpc is pinned at the fixed v1.48.0. Remove once the advisory sets a patched version for otlptrace"

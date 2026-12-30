@@ -41,24 +41,24 @@ Name|Version|License
 [go.uber.org/atomic](https://go.uber.org/atomic)|v1.12.0|MIT License
 [go.uber.org/mock](https://go.uber.org/mock)|v0.6.0|Apache License 2.0
 [go.uber.org/zap](https://go.uber.org/zap)|v1.28.0|MIT License
-[x/exp](https://golang.org/x/exp)|v0.0.0-20260908205506-85c1c2202aba|BSD 3-clause "New" or "Revised" License
+[x/exp](https://golang.org/x/exp)|v0.0.0-20261113113407-e3970619a1a4|BSD 3-clause "New" or "Revised" License
 [x/sync](https://golang.org/x/sync)|v0.25.0|BSD 3-clause "New" or "Revised" License
 [x/time](https://golang.org/x/time)|v0.16.0|BSD 3-clause "New" or "Revised" License
-[googleapis/rpc](https://google.golang.org/genproto/googleapis/rpc)|v0.0.0-20260928230214-8a89bd6388cc|Apache License 2.0
+[googleapis/rpc](https://google.golang.org/genproto/googleapis/rpc)|v0.0.0-20261202194610-22e8acf14972|Apache License 2.0
 [google.golang.org/grpc](https://google.golang.org/grpc)|v1.85.0|Apache License 2.0
 [google.golang.org/protobuf](https://google.golang.org/protobuf)|v1.36.12|BSD 3-clause "New" or "Revised" License
-[helm/v3](https://helm.sh/helm/v3)|v3.21.3|Apache License 2.0
+[helm/v3](https://helm.sh/helm/v3)|v3.21.4|Apache License 2.0
 [istio.io/api](https://istio.io/api)|v1.32.0-alpha.0.0.20261130232941-0b6d841b7a80|Apache License 2.0
 [istio.io/client-go](https://istio.io/client-go)|v1.32.0-alpha.0.0.20261130233341-e4c9ab5d963f|Apache License 2.0
 [istio.io/istio](https://istio.io/istio)|v0.0.0-20261207212314-c04288dc250d|Apache License 2.0
-[k8s.io/api](https://k8s.io/api)|v0.37.1|Apache License 2.0
-[k8s.io/apiextensions-apiserver](https://k8s.io/apiextensions-apiserver)|v0.37.1|Apache License 2.0
-[k8s.io/apimachinery](https://k8s.io/apimachinery)|v0.37.1|Apache License 2.0
-[k8s.io/apiserver](https://k8s.io/apiserver)|v0.37.1|Apache License 2.0
-[k8s.io/cli-runtime](https://k8s.io/cli-runtime)|v0.37.1|Apache License 2.0
-[k8s.io/client-go](https://k8s.io/client-go)|v0.37.1|Apache License 2.0
+[k8s.io/api](https://k8s.io/api)|v0.37.4|Apache License 2.0
+[k8s.io/apiextensions-apiserver](https://k8s.io/apiextensions-apiserver)|v0.37.4|Apache License 2.0
+[k8s.io/apimachinery](https://k8s.io/apimachinery)|v0.37.4|Apache License 2.0
+[k8s.io/apiserver](https://k8s.io/apiserver)|v0.37.4|Apache License 2.0
+[k8s.io/cli-runtime](https://k8s.io/cli-runtime)|v0.37.4|Apache License 2.0
+[k8s.io/client-go](https://k8s.io/client-go)|v0.37.4|Apache License 2.0
 [klog/v2](https://k8s.io/klog/v2)|v2.140.0|Apache License 2.0
-[k8s.io/kubectl](https://k8s.io/kubectl)|v0.37.1|Apache License 2.0
+[k8s.io/kubectl](https://k8s.io/kubectl)|v0.37.4|Apache License 2.0
 [k8s.io/utils](https://k8s.io/utils)|v0.0.0-20260626114624-be93311217bd|Apache License 2.0
 [sigs.k8s.io/controller-runtime](https://sigs.k8s.io/controller-runtime)|v0.25.2|Apache License 2.0
 [sigs.k8s.io/gateway-api](https://sigs.k8s.io/gateway-api)|v1.7.0|Apache License 2.0
