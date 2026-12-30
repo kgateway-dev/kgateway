@@ -16,6 +16,7 @@ import (
 	roundrobinv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/load_balancing_policies/round_robin/v3"
 	typev3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
@@ -1023,4 +1024,55 @@ func TestLoadBalancerConfigIREqualsWithZoneAware(t *testing.T) {
 		}
 		assert.False(t, a.Equals(b))
 	})
+}
+
+// One policy can target backends of different cluster types. Turning hostname
+// hashing off for a cluster that does not support it must not change the policy,
+// which is shared by all of its targets.
+func TestUseHostnameForHashingIsDecidedPerCluster(t *testing.T) {
+	hashesHostname := func(t *testing.T, cluster *envoyclusterv3.Cluster) bool {
+		t.Helper()
+		msg, err := utils.AnyToMessage(cluster.GetLoadBalancingPolicy().GetPolicies()[0].GetTypedExtensionConfig().GetTypedConfig())
+		require.NoError(t, err)
+		return msg.(interface {
+			GetConsistentHashingLbConfig() *envoycommonv3.ConsistentHashingLbConfig
+		}).GetConsistentHashingLbConfig().GetUseHostnameForHashing()
+	}
+	dnsClusterMsg, err := utils.MessageToAny(&envoydnsv3.DnsCluster{})
+	require.NoError(t, err)
+
+	for name, config := range map[string]*kgateway.LoadBalancer{
+		"ringHash": {RingHash: &kgateway.LoadBalancerRingHashConfig{UseHostnameForHashing: new(true)}},
+		"maglev":   {Maglev: &kgateway.LoadBalancerMaglevConfig{UseHostnameForHashing: new(true)}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			lbConfig, err := translateLoadBalancerConfig(config, "test", "test-ns")
+			require.NoError(t, err)
+
+			newDNSCluster := func() *envoyclusterv3.Cluster {
+				return &envoyclusterv3.Cluster{
+					Name: "dns",
+					ClusterDiscoveryType: &envoyclusterv3.Cluster_ClusterType{
+						ClusterType: &envoyclusterv3.Cluster_CustomClusterType{
+							Name:        dnsClusterExtensionName,
+							TypedConfig: dnsClusterMsg,
+						},
+					},
+				}
+			}
+			dnsBefore, dnsAfter := newDNSCluster(), newDNSCluster()
+			eds := &envoyclusterv3.Cluster{
+				Name:                 "eds",
+				ClusterDiscoveryType: &envoyclusterv3.Cluster_Type{Type: envoyclusterv3.Cluster_EDS},
+			}
+
+			applyLoadBalancerConfig(lbConfig, dnsBefore)
+			applyLoadBalancerConfig(lbConfig, eds)
+			applyLoadBalancerConfig(lbConfig, dnsAfter)
+
+			assert.True(t, hashesHostname(t, dnsBefore), "DNS cluster translated before the EDS cluster")
+			assert.False(t, hashesHostname(t, eds), "EDS cluster")
+			assert.True(t, hashesHostname(t, dnsAfter), "DNS cluster translated after the EDS cluster")
+		})
+	}
 }
