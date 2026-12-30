@@ -9,10 +9,6 @@ The entry point for an e2e test is a Go test function of the form `func TestXyz(
 Each feature suite is invoked as a subtest of the top level suite. The subtests use [testify](https://github.com/stretchr/testify) to structure the tests in the feature's test suite and make use of the library's assertions.
 
 ## Step 1: Setting Up A Cluster
-### Using a previously released version
-It is possible to run these tests against a previously released version of kgateway. This is useful for testing a release candidate, or a nightly build.
-
-There is no setup required for this option, as the test suite will download the helm chart archive from the specified release. You will use the `RELEASED_VERSION` environment variable when running the tests. See the [variable definition](/test/testutils/env.go) for more details.
 
 ### Using a locally built version
 For these tests to run, we require the following conditions:
@@ -83,8 +79,6 @@ _To run the regression tests, your kubeconfig file must point to a running Kuber
 kubectl config current-context
 ```
 _should run `kind-<CLUSTER_NAME>`_
-
-> Note: If you are running tests against a previously released version, you must set RELEASED_VERSION when invoking the tests
 
 **Tip for Local Development:**
 - For faster iteration during development, use `FAIL_FAST_AND_PERSIST=true`
