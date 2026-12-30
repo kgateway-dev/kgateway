@@ -257,6 +257,22 @@ func TestRewarmDoneClearsOnlyClustersForEndpoint(t *testing.T) {
 	require.Equal(t, map[string]map[string]struct{}{"other": {"c": {}}}, st.rewarmClusters)
 }
 
+func TestRewarmClusterChangesEndpointName(t *testing.T) {
+	st := &streamState{}
+	st.markRewarmCluster("c", "a")
+	st.markRewarmCluster("c", "b")
+
+	require.Equal(t, map[string]struct{}{"b": {}}, st.rewarm)
+	require.Equal(t, map[string]string{"c": "b"}, st.rewarmBy)
+	require.Equal(t, map[string]map[string]struct{}{"b": {"c": {}}}, st.rewarmClusters)
+
+	st.unmarkRewarmCluster("c")
+
+	require.Empty(t, st.rewarm)
+	require.Empty(t, st.rewarmBy)
+	require.Empty(t, st.rewarmClusters)
+}
+
 // End to end in both ADS modes: a re-defined cluster whose endpoints are
 // requested under a service name gets them at the held version.
 func TestRewarmedClusterWithAServiceNameIsAnswered(t *testing.T) {
