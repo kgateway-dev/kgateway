@@ -654,7 +654,8 @@ MOCK_SOURCE_FILES := pkg/kgateway/query/query_test.go
 # Files that track dependency changes
 MOD_FILES := go.mod go.sum \
 	tools/go.mod tools/go.sum \
-	test/e2e/defaults/extproc/go.mod test/e2e/defaults/extproc/go.sum
+	test/e2e/defaults/extproc/go.mod test/e2e/defaults/extproc/go.sum \
+	tools/actionlint/go.mod tools/actionlint/go.sum
 
 # Clean generated code
 .PHONY: clean-gen
