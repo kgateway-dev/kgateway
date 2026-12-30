@@ -191,11 +191,13 @@ fmt-changed: fmt-go-changed fmt-yaml-changed ## Format changed Go and YAML files
 mod-download:  ## Download transitive dependencies
 	go mod download
 	cd tools && go mod download
+	cd tools/actionlint && go mod download
 	cd test/e2e/defaults/extproc && go mod download
 
 .PHONY: mod-tidy
 mod-tidy: ## Tidy the go mod file
 	@echo "Tidying tools..." && cd tools && go mod tidy
+	@echo "Tidying actionlint..." && cd tools/actionlint && go mod tidy
 	@echo "Tidying test/e2e/defaults/extproc..." && cd test/e2e/defaults/extproc && go mod tidy
 	@echo "Tidying top level" && go mod tidy
 
@@ -211,7 +213,7 @@ analyze: $(CUSTOM_GOLANGCI_LINT_BIN)  ## Run repository lint checks. Override go
 $(CUSTOM_GOLANGCI_LINT_BIN): go.mod go.sum .custom-gcl.yml
 	GOTOOLCHAIN=$(GOTOOLCHAIN) $(GOLANGCI_LINT) custom
 
-ACTION_LINT ?= go tool github.com/rhysd/actionlint/cmd/actionlint
+ACTION_LINT ?= go tool -modfile tools/actionlint/go.mod actionlint
 .PHONY: lint-actions
 lint-actions: ## Lint the GitHub Actions workflows
 	$(ACTION_LINT)
