@@ -293,17 +293,20 @@ func applyLoadBalancerConfig(config *LoadBalancerConfigIR, out *envoyclusterv3.C
 		return
 	}
 
+	lbPolicy := config.loadBalancingPolicy
 	if config.useHostnameForHashing && !supportsHostnameForHashing(out) {
 		logger.Error("useHostnameForHashing is only supported for strict DNS clusters. Ignoring useHostnameForHashing.",
 			"cluster", out.GetName())
-		if config.loadBalancingPolicy != nil && len(config.loadBalancingPolicy.Policies) > 0 {
-			typedCfg := config.loadBalancingPolicy.Policies[0].GetTypedExtensionConfig()
+		if lbPolicy != nil && len(lbPolicy.Policies) > 0 {
+			// The policy is shared by all clusters it targets, so change a copy.
+			lbPolicy = proto.CloneOf(lbPolicy)
+			typedCfg := lbPolicy.Policies[0].GetTypedExtensionConfig()
 			disableUseHostnameForHashingIfPresent(typedCfg)
 		}
 	}
 
 	out.CommonLbConfig = config.commonLbConfig
-	out.LoadBalancingPolicy = config.loadBalancingPolicy
+	out.LoadBalancingPolicy = lbPolicy
 }
 
 func supportsHostnameForHashing(cluster *envoyclusterv3.Cluster) bool {
