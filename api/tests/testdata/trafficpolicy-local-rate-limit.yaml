@@ -1,0 +1,81 @@
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: local-empty-disables
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: example
+  rateLimit:
+    local: {}
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: local-descriptors-with-token-bucket
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: example
+  rateLimit:
+    local:
+      tokenBucket:
+        maxTokens: 1000
+        fillInterval: 1s
+      alwaysConsumeDefaultTokenBucket: false
+      maxDynamicDescriptors: 50
+      descriptors:
+      - entries:
+        - type: RemoteAddress
+        tokenBucket:
+          maxTokens: 10
+          fillInterval: 1s
+---
+_err: descriptors, alwaysConsumeDefaultTokenBucket, and maxDynamicDescriptors require tokenBucket to be set
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: local-descriptors-without-token-bucket
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: example
+  rateLimit:
+    local:
+      descriptors:
+      - entries:
+        - type: RemoteAddress
+        tokenBucket:
+          maxTokens: 10
+          fillInterval: 1s
+---
+_err: descriptors, alwaysConsumeDefaultTokenBucket, and maxDynamicDescriptors require tokenBucket to be set
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: local-always-consume-without-token-bucket
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: example
+  rateLimit:
+    local:
+      alwaysConsumeDefaultTokenBucket: false
+---
+_err: descriptors, alwaysConsumeDefaultTokenBucket, and maxDynamicDescriptors require tokenBucket to be set
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: local-max-dynamic-without-token-bucket
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: example
+  rateLimit:
+    local:
+      maxDynamicDescriptors: 10
