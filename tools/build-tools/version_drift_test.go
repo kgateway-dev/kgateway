@@ -78,15 +78,52 @@ func TestToolsGoModVersionMatchesRoot(t *testing.T) {
 		return string(m[1])
 	}
 
-	rootPath := filepath.Join(rootDir, "go.mod")
-	toolsPath := filepath.Join(rootDir, "tools", "go.mod")
-	for _, name := range []string{"go", "toolchain"} {
-		rootVersion, toolsVersion := directive(rootPath, name), directive(toolsPath, name)
-		if name == "go" && rootVersion == "" {
-			t.Fatalf("no 'go' directive found in %s", rootPath)
+	// toolsModFiles returns every go.mod under tools/, relative to the repo root,
+	// skipping the directories the go tool ignores (testdata, vendor, and names
+	// starting with "." or "_").
+	toolsModFiles := func() []string {
+		t.Helper()
+		var mods []string
+		err := filepath.WalkDir(filepath.Join(rootDir, "tools"), func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				if name := d.Name(); name == "testdata" || name == "vendor" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if d.Name() == "go.mod" {
+				rel, err := filepath.Rel(rootDir, path)
+				if err != nil {
+					return err
+				}
+				mods = append(mods, rel)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walk tools: %v", err)
 		}
-		if rootVersion != toolsVersion {
-			t.Errorf("%s directive mismatch: go.mod has %q but tools/go.mod has %q; they must be kept in sync", name, rootVersion, toolsVersion)
+		if len(mods) == 0 {
+			t.Fatalf("no go.mod files found under %s", filepath.Join(rootDir, "tools"))
+		}
+		return mods
+	}
+
+	rootPath := filepath.Join(rootDir, "go.mod")
+	// Every Go module under tools/ must stay on the root module's Go version.
+	for _, modPath := range toolsModFiles() {
+		toolsPath := filepath.Join(rootDir, modPath)
+		for _, name := range []string{"go", "toolchain"} {
+			rootVersion, toolsVersion := directive(rootPath, name), directive(toolsPath, name)
+			if name == "go" && rootVersion == "" {
+				t.Fatalf("no 'go' directive found in %s", rootPath)
+			}
+			if rootVersion != toolsVersion {
+				t.Errorf("%s directive mismatch: go.mod has %q but %s has %q; they must be kept in sync", name, rootVersion, modPath, toolsVersion)
+			}
 		}
 	}
 }
