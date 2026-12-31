@@ -77,11 +77,47 @@ func TestToolsGoModVersionMatchesRoot(t *testing.T) {
 		return string(m[1])
 	}
 
-	rootVersion := goVersion(filepath.Join(rootDir, "go.mod"))
-	toolsVersion := goVersion(filepath.Join(rootDir, "tools", "go.mod"))
+	// toolsModFiles returns every go.mod under tools/, relative to the repo root,
+	// skipping the directories the go tool ignores (testdata, vendor, and names
+	// starting with "." or "_").
+	toolsModFiles := func() []string {
+		t.Helper()
+		var mods []string
+		err := filepath.WalkDir(filepath.Join(rootDir, "tools"), func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				if name := d.Name(); name == "testdata" || name == "vendor" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if d.Name() == "go.mod" {
+				rel, err := filepath.Rel(rootDir, path)
+				if err != nil {
+					return err
+				}
+				mods = append(mods, rel)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walk tools: %v", err)
+		}
+		if len(mods) == 0 {
+			t.Fatalf("no go.mod files found under %s", filepath.Join(rootDir, "tools"))
+		}
+		return mods
+	}
 
-	if rootVersion != toolsVersion {
-		t.Errorf("go version mismatch: go.mod has %q but tools/go.mod has %q; they must be kept in sync", rootVersion, toolsVersion)
+	rootVersion := goVersion(filepath.Join(rootDir, "go.mod"))
+	// Every Go module under tools/ must stay on the root module's Go version.
+	for _, modPath := range toolsModFiles() {
+		toolsVersion := goVersion(filepath.Join(rootDir, modPath))
+		if rootVersion != toolsVersion {
+			t.Errorf("go version mismatch: go.mod has %q but %s has %q; they must be kept in sync", rootVersion, modPath, toolsVersion)
+		}
 	}
 }
 
