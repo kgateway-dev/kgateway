@@ -326,6 +326,73 @@ spec:
                       rule: matches(self, '^([0-9]{1,5}(h|m|s|ms)){1,4}$')
                     - message: noTrafficInterval must be at least 1ms
                       rule: duration(self) >= duration('1ms')
+                  tcp:
+                    description: |-
+                      Tcp contains the options to configure the TCP health check. An empty
+                      object (`tcp: {}`) configures a connect-only check: the host is healthy
+                      when a TCP connection to it succeeds.
+                    properties:
+                      receive:
+                        description: |-
+                          Receive lists the payloads the backend response must contain for the
+                          host to be considered healthy. Each payload must be found in the
+                          response, in the order listed, but not necessarily contiguously.
+                          If empty, the check is connect-only: the host is healthy as soon as a
+                          connection is established, and Send is not used.
+                        items:
+                          description: |-
+                            HealthCheckPayload is a payload sent or expected by a TCP health check.
+                            Exactly one of Text or Hex must be set.
+                          properties:
+                            hex:
+                              description: |-
+                                Hex is a payload given as a hex-encoded byte string, for example
+                                `000000FF`. Use it for binary protocols.
+                              maxLength: 8192
+                              minLength: 2
+                              pattern: ^([0-9a-fA-F]{2})+$
+                              type: string
+                            text:
+                              description: |-
+                                Text is a payload given as plain text. It is sent or matched as its
+                                raw UTF-8 bytes, for example `PING` for a line-based protocol.
+                              maxLength: 4096
+                              minLength: 1
+                              type: string
+                          type: object
+                          x-kubernetes-validations:
+                          - message: exactly one of text or hex must be set
+                            rule: has(self.text) != has(self.hex)
+                        maxItems: 16
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      send:
+                        description: |-
+                          Send is the payload written to the backend once the connection is
+                          established. If unset, nothing is sent. Send only takes effect when
+                          Receive is set: without Receive the check passes as soon as the
+                          connection is established.
+                        properties:
+                          hex:
+                            description: |-
+                              Hex is a payload given as a hex-encoded byte string, for example
+                              `000000FF`. Use it for binary protocols.
+                            maxLength: 8192
+                            minLength: 2
+                            pattern: ^([0-9a-fA-F]{2})+$
+                            type: string
+                          text:
+                            description: |-
+                              Text is a payload given as plain text. It is sent or matched as its
+                              raw UTF-8 bytes, for example `PING` for a line-based protocol.
+                            maxLength: 4096
+                            minLength: 1
+                            type: string
+                        type: object
+                        x-kubernetes-validations:
+                        - message: exactly one of text or hex must be set
+                          rule: has(self.text) != has(self.hex)
+                    type: object
                   timeout:
                     description: |-
                       Timeout is time to wait for a health check response. If the timeout is reached the
@@ -354,8 +421,9 @@ spec:
                 - unhealthyThreshold
                 type: object
                 x-kubernetes-validations:
-                - message: exactly one of http or grpc must be set
-                  rule: has(self.http) != has(self.grpc)
+                - message: exactly one of http, grpc, or tcp must be set
+                  rule: '[has(self.http), has(self.grpc), has(self.tcp)].filter(x,
+                    x).size() == 1'
               http1ProtocolOptions:
                 description: Additional options when handling HTTP1 requests upstream.
                 properties:

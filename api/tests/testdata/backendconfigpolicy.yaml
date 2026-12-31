@@ -515,3 +515,140 @@ spec:
     ringHash:
       minimumRingSize: 16
       maximumRingSize: 16
+---
+# BackendConfigPolicy: TCP connect-only health check is accepted
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: backend-config-hc-tcp-connect-only
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: test-service
+  healthCheck:
+    timeout: 1s
+    interval: 2s
+    unhealthyThreshold: 1
+    healthyThreshold: 1
+    tcp: {}
+---
+# BackendConfigPolicy: TCP health check with send and receive payloads is accepted
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: backend-config-hc-tcp-payloads
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: test-service
+  healthCheck:
+    timeout: 1s
+    interval: 2s
+    unhealthyThreshold: 1
+    healthyThreshold: 1
+    tcp:
+      send:
+        text: PING
+      receive:
+      - text: PONG
+      - hex: 0D0a
+---
+# BackendConfigPolicy: healthCheck with both http and tcp is rejected
+_err: 'exactly one of http, grpc, or tcp must be set'
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: backend-config-hc-http-and-tcp
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: test-service
+  healthCheck:
+    timeout: 1s
+    interval: 2s
+    unhealthyThreshold: 1
+    healthyThreshold: 1
+    http:
+      path: /healthz
+    tcp: {}
+---
+# BackendConfigPolicy: healthCheck with no checker is rejected
+_err: 'exactly one of http, grpc, or tcp must be set'
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: backend-config-hc-no-checker
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: test-service
+  healthCheck:
+    timeout: 1s
+    interval: 2s
+    unhealthyThreshold: 1
+    healthyThreshold: 1
+---
+# BackendConfigPolicy: TCP payload with both text and hex is rejected
+_err: 'exactly one of text or hex must be set'
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: backend-config-hc-tcp-text-and-hex
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: test-service
+  healthCheck:
+    timeout: 1s
+    interval: 2s
+    unhealthyThreshold: 1
+    healthyThreshold: 1
+    tcp:
+      send:
+        text: PING
+        hex: "50494e47"
+---
+# BackendConfigPolicy: TCP payload with neither text nor hex is rejected
+_err: 'exactly one of text or hex must be set'
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: backend-config-hc-tcp-empty-payload
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: test-service
+  healthCheck:
+    timeout: 1s
+    interval: 2s
+    unhealthyThreshold: 1
+    healthyThreshold: 1
+    tcp:
+      receive:
+      - {}
+---
+# BackendConfigPolicy: TCP hex payload must be an even-length hex string
+_err: 'spec.healthCheck.tcp.send.hex in body should match'
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: backend-config-hc-tcp-bad-hex
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: test-service
+  healthCheck:
+    timeout: 1s
+    interval: 2s
+    unhealthyThreshold: 1
+    healthyThreshold: 1
+    tcp:
+      send:
+        hex: abc

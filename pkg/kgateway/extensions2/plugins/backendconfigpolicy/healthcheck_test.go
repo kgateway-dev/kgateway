@@ -100,6 +100,84 @@ func TestTranslateHealthCheck(t *testing.T) {
 			},
 		},
 		{
+			name: "TCP connect-only health check",
+			config: &kgateway.HealthCheck{
+				Timeout:            metav1.Duration{Duration: time.Second},
+				Interval:           metav1.Duration{Duration: 5 * time.Second},
+				UnhealthyThreshold: 2,
+				HealthyThreshold:   1,
+				Tcp:                &kgateway.HealthCheckTcp{},
+			},
+			expected: &envoycorev3.HealthCheck{
+				Timeout:            durationpb.New(time.Second),
+				Interval:           durationpb.New(5 * time.Second),
+				UnhealthyThreshold: &wrapperspb.UInt32Value{Value: 2},
+				HealthyThreshold:   &wrapperspb.UInt32Value{Value: 1},
+				HealthChecker: &envoycorev3.HealthCheck_TcpHealthCheck_{
+					TcpHealthCheck: &envoycorev3.HealthCheck_TcpHealthCheck{},
+				},
+			},
+		},
+		{
+			name: "TCP health check with send and receive payloads",
+			config: &kgateway.HealthCheck{
+				Timeout:            metav1.Duration{Duration: time.Second},
+				Interval:           metav1.Duration{Duration: 5 * time.Second},
+				UnhealthyThreshold: 2,
+				HealthyThreshold:   1,
+				Tcp: &kgateway.HealthCheckTcp{
+					Send: &kgateway.HealthCheckPayload{Text: new("PING\r\n")},
+					Receive: []kgateway.HealthCheckPayload{
+						{Text: new("+PONG")},
+						{Hex: new("0d0a")},
+					},
+				},
+			},
+			expected: &envoycorev3.HealthCheck{
+				Timeout:            durationpb.New(time.Second),
+				Interval:           durationpb.New(5 * time.Second),
+				UnhealthyThreshold: &wrapperspb.UInt32Value{Value: 2},
+				HealthyThreshold:   &wrapperspb.UInt32Value{Value: 1},
+				HealthChecker: &envoycorev3.HealthCheck_TcpHealthCheck_{
+					TcpHealthCheck: &envoycorev3.HealthCheck_TcpHealthCheck{
+						Send: &envoycorev3.HealthCheck_Payload{
+							Payload: &envoycorev3.HealthCheck_Payload_Text{Text: "50494e470d0a"},
+						},
+						Receive: []*envoycorev3.HealthCheck_Payload{
+							{Payload: &envoycorev3.HealthCheck_Payload_Text{Text: "2b504f4e47"}},
+							{Payload: &envoycorev3.HealthCheck_Payload_Text{Text: "0d0a"}},
+						},
+					},
+				},
+			},
+		},
+		{
+			name: "TCP receive-only health check opens a fresh connection per probe",
+			config: &kgateway.HealthCheck{
+				Timeout:            metav1.Duration{Duration: time.Second},
+				Interval:           metav1.Duration{Duration: 5 * time.Second},
+				UnhealthyThreshold: 2,
+				HealthyThreshold:   1,
+				Tcp: &kgateway.HealthCheckTcp{
+					Receive: []kgateway.HealthCheckPayload{{Text: new("220 ")}},
+				},
+			},
+			expected: &envoycorev3.HealthCheck{
+				Timeout:            durationpb.New(time.Second),
+				Interval:           durationpb.New(5 * time.Second),
+				UnhealthyThreshold: &wrapperspb.UInt32Value{Value: 2},
+				HealthyThreshold:   &wrapperspb.UInt32Value{Value: 1},
+				ReuseConnection:    wrapperspb.Bool(false),
+				HealthChecker: &envoycorev3.HealthCheck_TcpHealthCheck_{
+					TcpHealthCheck: &envoycorev3.HealthCheck_TcpHealthCheck{
+						Receive: []*envoycorev3.HealthCheck_Payload{
+							{Payload: &envoycorev3.HealthCheck_Payload_Text{Text: "32323020"}},
+						},
+					},
+				},
+			},
+		},
+		{
 			name: "HTTP health check with multiple status ranges",
 			config: &kgateway.HealthCheck{
 				Timeout:            metav1.Duration{Duration: 5 * time.Second},
@@ -159,17 +237,20 @@ func TestHealthCheckNoTrafficIntervalDefault(t *testing.T) {
 }
 
 func TestHealthCheckNoTrafficIntervalOverride(t *testing.T) {
-	for _, protocol := range []string{"http", "grpc"} {
+	for _, protocol := range []string{"http", "grpc", "tcp"} {
 		for _, interval := range []time.Duration{250 * time.Millisecond, time.Second, 90 * time.Second} {
 			t.Run(protocol+"/"+interval.String(), func(t *testing.T) {
 				hc := &kgateway.HealthCheck{
 					Interval:          metav1.Duration{Duration: 10 * time.Second},
 					NoTrafficInterval: &metav1.Duration{Duration: interval},
 				}
-				if protocol == "http" {
+				switch protocol {
+				case "http":
 					hc.Http = &kgateway.HealthCheckHttp{Path: "/health"}
-				} else {
+				case "grpc":
 					hc.Grpc = &kgateway.HealthCheckGrpc{}
+				default:
+					hc.Tcp = &kgateway.HealthCheckTcp{}
 				}
 				got := translateHealthCheck(hc)
 				if !proto.Equal(got.GetNoTrafficInterval(), durationpb.New(interval)) {
