@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	eiutils "github.com/kgateway-dev/kgateway/v2/internal/envoyinit/pkg/utils"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/bootstrapoverlay"
@@ -322,6 +323,39 @@ func TestWithIdentityPlaceholders(t *testing.T) {
 		assert.Equal(t, "127.0.0.1", generic.GetAdmin().GetAddress().GetSocketAddress().GetAddress())
 		assert.Equal(t, "a.ns1", generic.GetClusterManager().GetLocalClusterName())
 		assert.Equal(t, rolePlaceholder, generic.GetNode().GetMetadata().GetFields()["role"].GetStringValue())
+	})
+
+	t.Run("a role that an overlay sets is not replaced", func(t *testing.T) {
+		for _, role := range []string{"127.0.0.1", "kgateway-kube-gateway-api~ns1~a("} {
+			// Set the role and a listener name to the same string.
+			bs := gatewayBootstrap(t, "a", "ns1")
+			bs.Node.Metadata.Fields["role"] = structpb.NewStringValue(role)
+			bs.StaticResources.Listeners[0].Name = role
+			generic, _, err := withIdentityPlaceholders(bs)
+			require.NoError(t, err)
+
+			// Only the cluster name is replaced.
+			assert.Equal(t, role, generic.GetNode().GetMetadata().GetFields()["role"].GetStringValue())
+			assert.Equal(t, role, generic.GetStaticResources().GetListeners()[0].GetName())
+			assert.Equal(t, localClusterPlaceholder, generic.GetNode().GetCluster())
+		}
+	})
+
+	t.Run("matching cluster names and role that an overlay sets are not replaced", func(t *testing.T) {
+		for _, cluster := range []string{"user_(", "user_(.ns1"} {
+			// Point the node cluster, the local cluster and the role at an overlay's cluster.
+			bs := gatewayBootstrap(t, "a", "ns1")
+			bs.Node.Cluster = cluster
+			bs.ClusterManager.LocalClusterName = cluster
+			bs.StaticResources.Clusters[0].Name = cluster
+			bs.Node.Metadata.Fields["role"] = structpb.NewStringValue("kgateway-kube-gateway-api~ns1~user_(")
+
+			// Nothing is replaced.
+			generic, restore, err := withIdentityPlaceholders(bs)
+			require.NoError(t, err)
+			assert.Same(t, bs, generic)
+			assert.Nil(t, restore)
+		}
 	})
 
 	t.Run("a bootstrap without per-Gateway values is returned as is", func(t *testing.T) {

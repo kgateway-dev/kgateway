@@ -17,7 +17,11 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/anypb"
+	"k8s.io/apimachinery/pkg/util/validation"
 
+	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/wellknown"
+	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/xds"
+	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
 	"github.com/kgateway-dev/kgateway/v2/pkg/xds/bootstrap"
 )
 
@@ -343,10 +347,12 @@ var errPlaceholderInBootstrap = errors.New("the bootstrap holds a validation pla
 // different. The generated values are names that Envoy does not parse, so Envoy accepts
 // or rejects the copy as it would bs.
 //
-// The generated bootstrap has the same name in local_cluster_name and node.cluster.
-// When they differ, an overlay set at least one of them, and neither is replaced. The
-// value from an overlay can equal the value of another field, such as an IP address.
-// Replacing it there would make Envoy reject a valid bootstrap.
+// Only generated values are replaced. A value from an overlay can equal the value of
+// another field that Envoy parses, such as an IP address or a regex. Replacing it there
+// could change whether Envoy accepts the bootstrap. So:
+//   - The cluster name is replaced only when local_cluster_name and node.cluster are
+//     the same and pass isGeneratedClusterName.
+//   - The role is replaced only when it passes isGeneratedRole.
 //
 // The returned replacer puts the real values back in a text, such as Envoy's
 // rejection. When bs has none of these values, bs and a nil replacer are returned.
@@ -354,11 +360,11 @@ func withIdentityPlaceholders(bs *envoybootstrapv3.Bootstrap) (*envoybootstrapv3
 	// Map each per-Gateway value to its placeholder.
 	toPlaceholder := map[string]string{}
 	var restore []string
-	if role := bs.GetNode().GetMetadata().GetFields()["role"].GetStringValue(); role != "" {
+	if role := bs.GetNode().GetMetadata().GetFields()["role"].GetStringValue(); isGeneratedRole(role, bs.GetClusterManager().GetLocalClusterName()) {
 		toPlaceholder[role] = rolePlaceholder
 		restore = append(restore, rolePlaceholder, role)
 	}
-	if name := bs.GetClusterManager().GetLocalClusterName(); name != "" && name == bs.GetNode().GetCluster() {
+	if name := bs.GetClusterManager().GetLocalClusterName(); name == bs.GetNode().GetCluster() && isGeneratedClusterName(name) {
 		toPlaceholder[name] = localClusterPlaceholder
 		restore = append(restore, localClusterPlaceholder, name)
 	}
@@ -384,6 +390,23 @@ func withIdentityPlaceholders(bs *envoybootstrapv3.Bootstrap) (*envoybootstrapv3
 		return nil, nil, err
 	}
 	return clone, strings.NewReplacer(restore...), nil
+}
+
+// isGeneratedClusterName reports whether localCluster can be the name kgateway generates
+// from a Gateway's name and namespace, which is a DNS name. Envoy requires
+// local_cluster_name to name a static cluster. The name of every other static cluster,
+// generated or from an overlay, contains "_", which a DNS name cannot.
+func isGeneratedClusterName(localCluster string) bool {
+	return len(validation.IsDNS1123Subdomain(localCluster)) == 0
+}
+
+// isGeneratedRole reports whether role is the one kgateway generates for the Gateway
+// that localCluster is named after.
+func isGeneratedRole(role, localCluster string) bool {
+	parts := strings.Split(role, ir.KeyDelimiter)
+	return len(parts) == 3 && isGeneratedClusterName(localCluster) &&
+		role == xds.OwnerNamespaceNameID(wellknown.GatewayApiProxyValue, parts[1], parts[2]) &&
+		localCluster == ir.LocalClusterName(parts[2], parts[1])
 }
 
 // replaceStrings replaces each string that m holds in its own fields: string fields,

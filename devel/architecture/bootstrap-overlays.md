@@ -199,6 +199,11 @@ Entry points:
      as the default, `/etc/envoy/envoy.yaml`); or
    - a second volume is mounted at `/etc/envoy/envoy.yaml`.
 
+   The check does not read `envFrom`, which only a `deploymentOverlay` can set. When
+   `INPUT_CONF` comes from there, the overlay is reported as applied although the proxy
+   reads another file. Set `INPUT_CONF` in the container's env instead, which takes
+   precedence over `envFrom`.
+
    When there is no problem, `WriteValidationInputs` writes `xds_validation.json`
    and checks the `ConfigMap` against the API server's 1 MiB limit.
 6. **Reserve Service ports** with `ReserveServicePorts`. This runs after the object
@@ -520,10 +525,18 @@ different strings stay different. Envoy does not parse the generated names, so t
 validation result does not change. Gateways with the same GatewayParameters and overlays
 then share one validation result.
 
-When an overlay sets `node.cluster` or `local_cluster_name` so that they differ, neither
-is replaced, and the Gateway's bootstrap is validated separately. The value from an
-overlay can equal the value of another field, such as an IP address, and replacing it
-there would make Envoy reject a valid bootstrap.
+Only generated values are replaced. A value from an overlay can equal the value of
+another field that Envoy parses, such as an IP address or a regex, and replacing it there
+could change whether Envoy accepts the bootstrap:
+
+- The cluster name is replaced only when `node.cluster` and `local_cluster_name` are the
+  same and are a valid DNS name. Envoy requires `local_cluster_name` to name a static
+  cluster, and the name of every other static cluster contains `_`, which a DNS name
+  cannot.
+- `role` is replaced only when it is the role kgateway generates for the Gateway that
+  `local_cluster_name` is named after.
+
+A Gateway whose overlay sets one of these values is validated separately.
 
 A cached rejection is reported with each Gateway's own values. A bootstrap that already
 holds a placeholder is validated as is, without the cache.
@@ -550,6 +563,11 @@ files, as xDS validation does for translated resources with the helper in
 [`tls_files.go`](../../pkg/xds/bootstrap/tls_files.go), but that helper covers only
 the certificate, key and CA; a CRL, a PKCS#12 bundle and an OCSP staple each need
 their own placeholder.
+
+`prepareProxyBootstrap` does not replace a `path_config_source` path inside a
+`TypedStruct`, because `walkMessages` sees the wrapped message as a generic `Struct`.
+An overlay with such a path fails with `ValidationFailed` when the controller container
+does not have the file. Write the message with its own `@type` instead.
 
 `classifyRunError` and the docker runner's exit-code handling sort the result:
 
@@ -775,6 +793,14 @@ overlays depends on the interfaces the override implements:
 | neither `ObjectPostProcessor` nor `BootstrapOverlayProvider` | kgateway's `GatewayParameters` bootstrap overlays and object overlays apply as usual |
 | `ObjectPostProcessor` only | The override's post-processor runs in place of both the bootstrap overlays and the object overlays, so no bootstrap overlay is applied and no condition is set |
 | `BootstrapOverlayProvider`, with or without `ObjectPostProcessor` | The override chooses the bootstrap overlays, and sets `Source.Kind` so messages name its own resource kind. kgateway merges, validates, writes the validation inputs, reserves Service ports and reports. kgateway's object overlays apply unless the override also implements `ObjectPostProcessor`, whose post-processor then replaces them and runs after the merge |
+
+An override must set the chart's `gateway.fullnameOverride` to the Gateway's name, as
+kgateway does. The chart names the generated `ConfigMap` with it, and
+`newGatewayValidation` finds the `ConfigMap` by the Gateway's name. With another name,
+the translator uses Envoy's defaults and the default reserved ports instead of the
+overlay's validation inputs. Under strict validation, a route that needs the overlay's
+runtime layers is then dropped. The first-snapshot hold also keeps a new proxy unready
+when its bootstrap's runtime layers or ports are not covered by those defaults.
 
 ## Tests
 

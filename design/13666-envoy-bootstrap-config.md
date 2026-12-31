@@ -353,6 +353,12 @@ follow-up: validation would stand in for each file with a placeholder, as xDS
 validation does for the certificate, key and CA files of translated resources,
 and needs a placeholder Envoy accepts for each other file field.
 
+A file-based SDS path inside a `TypedStruct` is not supported either. Validation
+replaces a `path_config_source` path only in a message whose own `@type` is given, so
+Envoy looks for the original file in the controller container. The overlay fails with
+`ValidationFailed`, although the proxy would accept it. The same configuration written
+with the message's own `@type`, such as `UpstreamTlsContext`, passes.
+
 Parsing an overlay resolves each `@type` through the Go types registered in the
 controller binary. The controller registers every type `envoyproxy/go-control-plane`
 defines, so the parse does not reject an extension the proxy's Envoy supports.
@@ -474,6 +480,15 @@ merged bootstrap's validation inputs, and the Gateway has none. If the reported
 inputs differ from Envoy's defaults and the constant ports, the first-snapshot hold
 keeps each new pod unready until the mount problem is fixed.
 
+The check does not read `envFrom`, which only a `deploymentOverlay` can set. When a
+`ConfigMap` or `Secret` named there sets `INPUT_CONF` to another file, the proxy does
+not run the merged bootstrap, but the condition still reports that the overlay is
+applied. Under strict validation, if the overlay sets runtime layers, the
+first-snapshot hold also keeps each new pod unready. Setting `INPUT_CONF` in the
+container's env avoids both, because env takes precedence over `envFrom` and the check
+reads it. Reporting every `envFrom` as a mount problem would turn off the validation
+inputs for proxies that use it for unrelated variables.
+
 #### Listener ports
 
 `envoy --mode validate` does not bind ports, so it does not catch a static listener
@@ -502,7 +517,9 @@ A project that replaces Helm value generation and object post-processing with
 `WithHelmValuesGeneratorOverride` gets no bootstrap overlays unless its override
 also implements a new optional interface that returns the overlays to merge. The
 deployer then runs the same pipeline for its Gateways, and calls the override's
-post-processor after the merge.
+post-processor after the merge. The override must keep the chart's `fullnameOverride`
+set to the Gateway's name, because the translator finds the generated `ConfigMap` by
+that name.
 
 ### Translator and Proxy Syncer
 
