@@ -315,3 +315,51 @@ func TestResourceNameReadsTheEncodedName(t *testing.T) {
 	_, ok = resourceName(encoded)
 	require.False(t, ok, "a cluster without a name has none")
 }
+
+// A proxy that reconnects to an empty cache gets its endpoints at the versions
+// it held, but no cluster response: the clusters' version did not change. The
+// first cluster response on the stream can then re-define a cluster, and
+// nothing earlier on the stream shows it changed. Its endpoints must still be
+// answered, or it waits for its fetch timeout with CDS paused.
+func TestRewarmAfterReconnectToEmptyCacheIsAnswered(t *testing.T) {
+	for _, ordered := range []bool{true, false} {
+		t.Run(adsModeName(ordered), func(t *testing.T) {
+			h := newPolicyHarness(t, ordered, true)
+			h.send(&discoveryv3.DiscoveryRequest{Node: h.node, TypeUrl: envoyresource.ClusterType, VersionInfo: "c1"})
+			h.send(&discoveryv3.DiscoveryRequest{Node: h.node, TypeUrl: envoyresource.EndpointType, VersionInfo: "e1", ResourceNames: []string{adsTestCluster}})
+			h.waitForOpenWatches(2)
+
+			h.setSnapshot(rewarmSnapshot("c1", "e1", time.Second))
+			eds := h.receiveType(envoyresource.EndpointType, "e1")
+			h.ackNamed(eds, adsTestCluster)
+			h.waitForOpenWatches(2)
+
+			h.setSnapshot(rewarmSnapshot("c2", "e1", 2*time.Second))
+			h.ack(h.receiveType(envoyresource.ClusterType, "c2"))
+			h.ackNamed(eds, adsTestCluster)
+			answer := h.receiveType(envoyresource.EndpointType, "e1")
+			require.Len(t, answer.GetResources(), 1)
+
+			// The answer ends the rule: its ACK is not answered again.
+			h.ackNamed(answer, adsTestCluster)
+			h.waitForOpenWatches(2)
+			h.expectSilence("the re-warm answer must not repeat")
+		})
+	}
+}
+
+// The hint finds the name Envoy requests a cluster's endpoints by.
+func TestEndpointNameHint(t *testing.T) {
+	aliased := rewarmCluster("cluster", time.Second)
+	aliased.EdsClusterConfig.ServiceName = "service"
+	unnamed := rewarmCluster("cluster", time.Second)
+	unnamed.EdsClusterConfig.ServiceName = ""
+	for want, cluster := range map[string]*envoyclusterv3.Cluster{"service": aliased, "cluster": unnamed} {
+		encoded, err := proto.Marshal(cluster)
+		require.NoError(t, err)
+		require.Equal(t, want, endpointNameHint(encoded, "cluster"))
+		decoded, eds := endpointResourceName(encoded)
+		require.True(t, eds)
+		require.Equal(t, want, decoded)
+	}
+}

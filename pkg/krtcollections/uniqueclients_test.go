@@ -960,20 +960,25 @@ func TestUniqueClientsConnectionStartHooks(t *testing.T) {
 	cb, uccBuilder, state := NewUniquelyConnectedClients(false)
 	ucc := uccBuilder(ctx, krtutil.KrtOptions{}, nil)
 	ucc.WaitUntilSynced(ctx.Done())
-	var events []string
+	var events, warmed []string
 	state.(ConnectionStartHooks).SetConnectionStartHooks(
 		func(name string) { events = append(events, "admitting "+name) },
 		func(name string) { events = append(events, "admitted "+name) },
+		func(name string) { warmed = append(warmed, name) },
 	)
 
 	g.Expect(cb.OnStreamRequest(1, priorVersionRequest(role, "", ""))).To(Succeed())
 	g.Expect(cb.OnStreamRequest(1, priorVersionRequest(role, "v1", "n1"))).To(Succeed())
+	g.Expect(warmed).To(BeEmpty(), "an ACK does not prove the client warm")
 	g.Expect(cb.OnStreamRequest(2, priorVersionRequest(role, "", ""))).To(Succeed())
 	g.Expect(events).To(Equal([]string{"admitting " + role, "admitted " + role}), "one connection start for the key")
 
 	cb.OnStreamClosed(1, nil)
 	g.Expect(cb.OnStreamRequest(3, priorVersionRequest(role, "v1", ""))).To(Succeed())
 	g.Expect(events).To(HaveLen(2), "the key stayed connected through stream 2")
+	g.Expect(warmed).To(Equal([]string{role}))
+	g.Expect(cb.OnStreamRequest(3, priorVersionRequest(role, "v1", ""))).To(Succeed())
+	g.Expect(warmed).To(HaveLen(1), "a stream proves warm once")
 
 	cb.OnStreamClosed(2, nil)
 	cb.OnStreamClosed(3, nil)

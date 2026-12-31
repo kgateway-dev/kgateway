@@ -278,11 +278,18 @@ func NewProxyTranslator(
 //
 // A stream joining a connected key keeps the existing entry. currentRow
 // returns the client's current row, or nil.
+//
+// It also gives the gate the synchronous connection state, so a late departure
+// event cannot end a new connection (publishGate.connected), and tells it when
+// a client proves warm.
 func (t ProxyTranslator) registerConnectionStartHooks(ctx context.Context, state krtcollections.XDSClientState, currentRow func(proxyKey string) *XdsSnapWrapper) bool {
 	hooks, ok := state.(krtcollections.ConnectionStartHooks)
 	if !ok {
 		return false
 	}
+	t.gate.setConnected(func(proxyKey string) bool {
+		return !state.RunIfDisconnected(proxyKey, func() {})
+	})
 	hooks.SetConnectionStartHooks(
 		func(proxyKey string) {
 			t.gate.fence.start(t.xdsCache, proxyKey)
@@ -293,18 +300,18 @@ func (t ProxyTranslator) registerConnectionStartHooks(ctx context.Context, state
 				t.syncXds(ctx, *row)
 			}
 		},
+		t.gate.clientWarmed,
 	)
 	return true
 }
 
 // clientSnapshotDeleted withdraws a connected client's snapshot row
 // (publishGate.snapshotWithdrawn) or ends a departed client's connection.
+// connected is the connected-client collection's view, which can lag a return.
 func (t ProxyTranslator) clientSnapshotDeleted(proxyKey string, connected bool) {
-	if connected {
+	if connected || !t.gate.clientDeparted(proxyKey) {
 		t.gate.snapshotWithdrawn(proxyKey)
-		return
 	}
-	t.gate.clientDeparted(proxyKey)
 }
 
 var logger = logging.New("proxy_syncer")
@@ -484,7 +491,8 @@ func (s *ProxySyncer) Start(ctx context.Context) error {
 		return s.perclientSnapCollection.GetKey(proxyKey)
 	}
 	// A client whose snapshot row was already gone when it disconnected gets no
-	// row Delete, so end its connection here, unless it has reconnected. When
+	// row Delete, so end its connection here, unless it has reconnected: the
+	// gate also checks that itself, since this collection lags admission. When
 	// it was its gateway's last client, drop the gateway's scoping series too;
 	// otherwise drop only its part of the gateway's scoping state.
 	s.uniqueClients.RegisterBatch(func(events []krt.Event[ir.UniquelyConnectedClient]) {

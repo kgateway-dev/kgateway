@@ -64,8 +64,9 @@ import (
 // (KGW_PER_CLIENT_WARM_WITHHOLD_BOUND, minutes) from the budget's expiry. A
 // cluster missing that long is not restart catch-up, and holding longer would
 // freeze routes, listeners and certificates until the proxy restarts.
-// Reconnects resume the episode. A cold proxy sharing the key (pod locality
-// off) lifts the withhold once it has waited a budget (firePending).
+// Reconnects resume the episode, and the client counts as warm until the new
+// stream's own signal arrives (resumedWarm). A cold proxy sharing the key (pod
+// locality off) lifts the withhold once it has waited a budget (firePending).
 //
 // Gaps that are only underived CLAs (missingEndpointsReferenced) do not extend
 // the warm withhold: after a budget they have no convergence guarantee, and
@@ -160,6 +161,10 @@ type publishGate struct {
 	// currentBuild returns a client's current row, or nil, for beginBuildLocked.
 	// ProxySyncer.Start sets it before first use; nil skips the check.
 	currentBuild func(proxyKey string) *XdsSnapWrapper
+	// connected reports, synchronously with stream admission, whether a client
+	// has a stream, for clientDeparted. registerConnectionStartHooks sets it;
+	// nil skips the check. Guarded by mu.
+	connected func(proxyKey string) bool
 	// publishedEDS holds each client's contributions as last installed on its
 	// current connection. Guarded by mu.
 	publishedEDS map[string]map[string]uint64
@@ -183,6 +188,18 @@ type pendingFirstPublish struct {
 	since time.Time
 	// Preserve the warm withhold start across budget rechecks.
 	warmWithheldSince time.Time
+	// warm means a stream was warm during this episode. A departure keeps it
+	// for the next connection as resumedWarm.
+	warm bool
+	// resumedWarm means the episode resumed from a warm connection and this one
+	// has not proved warm yet. The resumed budget can expire before the
+	// listener request that would, so firePending treats the client as warm. A
+	// cold proxy that took over the key is released after one budget, like one
+	// sharing a warm key.
+	resumedWarm bool
+	// resumedAt is when this connection resumed the episode. The connection is
+	// at least that old, which times the check that releases a cold proxy.
+	resumedAt time.Time
 	// counted means the client is in firstPublishPending, until its first
 	// publish or the entry ends.
 	counted bool
@@ -193,6 +210,8 @@ type pendingFirstPublish struct {
 type warmEpisode struct {
 	since      time.Time
 	departedAt time.Time
+	// warm is set on a first-publish episode whose client was warm.
+	warm bool
 }
 
 // carryExpiry re-resolves the latest deferred build when the client's earliest
@@ -498,6 +517,8 @@ func (g *publishGate) offerColdLocked(
 			delete(g.coldEpisodes, proxyKey)
 			if now.Sub(ep.departedAt) < g.budget {
 				st.since = ep.since
+				st.resumedWarm = ep.warm
+				st.resumedAt = now
 			}
 		}
 		g.pending[proxyKey] = st
@@ -510,6 +531,9 @@ func (g *publishGate) offerColdLocked(
 		)
 	}
 	st.wrap = snapWrap
+	if g.warm(proxyKey) {
+		st.markWarm() // the listener request came before the first deferred build
+	}
 	if st.timer != nil {
 		return // already armed; it will publish the latest wrapper
 	}
@@ -546,6 +570,10 @@ func (g *publishGate) firePending(
 	}
 	mode := boundedPublishFirstPublish
 	warm := g.warm(proxyKey)
+	if warm {
+		st.markWarm()
+	}
+	warm = warm || st.resumedWarm
 	// A cold proxy sharing a warm key must get its bounded first publish.
 	// setSnapshot still preserves the warm proxies' underived endpoints.
 	if cold, ok := g.clientState.(coldStreamReader); ok && cold.HasColdStreamSince(proxyKey, g.budget) {
@@ -569,6 +597,11 @@ func (g *publishGate) firePending(
 			next := g.budget
 			if g.warmWithholdBound > 0 {
 				next = min(next, g.warmWithholdBound-withheldFor)
+			}
+			// The resumed budget can expire early in this connection. If a cold
+			// proxy took over the key, check again when its own budget is over.
+			if left := g.budget - now.Sub(st.resumedAt); st.resumedWarm && left > 0 {
+				next = min(next, left)
 			}
 			st.wrap = wrap
 			st.timer = time.AfterFunc(next, func() {
@@ -600,7 +633,33 @@ func (g *publishGate) firePending(
 	}
 	g.unmarkFirstPublishPendingLocked(proxyKey, st)
 	g.unmarkWarmWithheldLocked(proxyKey, st)
+	// The episode is over. Left here, its start would be remembered at the next
+	// departure and use up a later connection's budget.
+	delete(g.pending, proxyKey)
 	recordBoundedPublish(proxyKey, mode)
+}
+
+// markWarm records that a stream proved warm in this episode.
+func (st *pendingFirstPublish) markWarm() {
+	st.warm = true
+	st.resumedWarm = false // the live signal decides from here on
+}
+
+// clientWarmed records that a connected client proved warm. Its departure can
+// come before any build or timer looks, and ends the live signal.
+func (g *publishGate) clientWarmed(proxyKey string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if st := g.pending[proxyKey]; st != nil {
+		st.markWarm()
+	}
+}
+
+// setConnected sets the check clientDeparted makes.
+func (g *publishGate) setConnected(connected func(proxyKey string) bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.connected = connected
 }
 
 // markWarmWithheldLocked records when a warm client's withhold started, for
@@ -856,14 +915,27 @@ func (g *publishGate) cancelFlipReleaseLocked(proxyKey string) {
 }
 
 // clientDeparted cancels the client's pending timers, so none publishes after
-// it left, and forgets what was published on the connection.
-func (g *publishGate) clientDeparted(proxyKey string) {
+// it left, and forgets what was published on the connection. It reports whether
+// it did.
+//
+// Departure events lag stream admission, so the client can already be back. Its
+// new connection then dropped the old one's state (connectionStarted), and this
+// does nothing: it would cancel the new first publish, which nothing re-arms
+// until the row changes, or forget what the client was just sent. The check
+// runs under the gate lock, so a client admitted after it starts its connection
+// after this. reclaimDeparted covers a client that leaves again unreported.
+func (g *publishGate) clientDeparted(proxyKey string) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.connected != nil && g.connected(proxyKey) {
+		logger.Debug("ignoring a departure event for a client that has reconnected", "proxy_key", proxyKey)
+		return false
+	}
 	g.forgetConnectionLocked(proxyKey)
+	return true
 }
 
-// forgetConnectionLocked is clientDeparted for callers that hold g.mu.
+// forgetConnectionLocked ends the client's connection. Callers must hold g.mu.
 func (g *publishGate) forgetConnectionLocked(proxyKey string) {
 	g.withdrawLocked(proxyKey)
 	g.cancelFlipReleaseLocked(proxyKey)
@@ -913,7 +985,7 @@ func (g *publishGate) withdrawLocked(proxyKey string) {
 		if st.timer != nil {
 			st.timer.Stop()
 		}
-		g.rememberColdEpisodeLocked(proxyKey, st.since)
+		g.rememberColdEpisodeLocked(proxyKey, st.since, st.warm || st.resumedWarm)
 		g.rememberWarmEpisodeLocked(proxyKey, st.warmWithheldSince)
 		g.unmarkFirstPublishPendingLocked(proxyKey, st)
 		g.unmarkWarmWithheldLocked(proxyKey, st)
@@ -943,13 +1015,15 @@ type disconnectedRunner interface {
 }
 
 // reclaimDeparted clears a departed client's cache entry and reports whether it
-// did. It holds the gate lock, so no publish interleaves, and clears only under
-// RunIfDisconnected: ClearSnapshot drops open watches and would strand a newly
-// admitted stream.
+// did. It also ends the connection, in case the departure was never reported
+// (clientDeparted). It holds the gate lock, so no publish interleaves, and
+// clears only under RunIfDisconnected: ClearSnapshot drops open watches and
+// would strand a newly admitted stream.
 func (g *publishGate) reclaimDeparted(cache envoycache.SnapshotCache, proxyKey string, clients disconnectedRunner) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return clients.RunIfDisconnected(proxyKey, func() {
+		g.forgetConnectionLocked(proxyKey)
 		cache.ClearSnapshot(proxyKey)
 		// Reconnect allocates a fresh generation; old generations are never reused.
 		g.fence.forget(proxyKey)
@@ -1202,8 +1276,9 @@ func (g *publishGate) fireCarryExpiry(ctx context.Context, cache envoycache.Snap
 }
 
 // rememberColdEpisodeLocked keeps a departing unpublished client's episode
-// start for a reconnect (coldEpisodes). Callers must hold g.mu.
-func (g *publishGate) rememberColdEpisodeLocked(proxyKey string, since time.Time) {
+// start, and whether it was warm, for a reconnect (coldEpisodes). Callers must
+// hold g.mu.
+func (g *publishGate) rememberColdEpisodeLocked(proxyKey string, since time.Time, warm bool) {
 	if since.IsZero() || g.budget <= 0 {
 		return
 	}
@@ -1216,7 +1291,7 @@ func (g *publishGate) rememberColdEpisodeLocked(proxyKey string, since time.Time
 			delete(g.coldEpisodes, key)
 		}
 	}
-	g.coldEpisodes[proxyKey] = warmEpisode{since: since, departedAt: now}
+	g.coldEpisodes[proxyKey] = warmEpisode{since: since, departedAt: now, warm: warm}
 }
 
 // rememberWarmEpisodeLocked keeps a departing warm client's episode start for
