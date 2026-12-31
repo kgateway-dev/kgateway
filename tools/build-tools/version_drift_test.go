@@ -166,6 +166,51 @@ func TestEnvoyVersionTracksIstioVersion(t *testing.T) {
 	}
 }
 
+// `make osv-scan` and the OSV scan workflow must use the same scanner version,
+// so that local results match CI.
+func TestOSVScannerVersionsMatch(t *testing.T) {
+	t.Parallel()
+
+	rootDir := repoRoot(t)
+
+	makefilePath := filepath.Join(rootDir, "Makefile")
+	workflowPath := filepath.Join(rootDir, ".github", "workflows", "osv-scanner.yaml")
+	workflow, err := os.ReadFile(workflowPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", workflowPath, err)
+	}
+
+	makefileImage := makeVarValue(t, makefilePath, "OSV_SCANNER_IMAGE")
+	wantVersion := imageTag(t, makefileImage)
+
+	// The image scan job runs the image set in the workflow's env.
+	envMatch := regexp.MustCompile(`(?m)^\s*OSV_SCANNER_IMAGE:\s*(\S+)\s*$`).FindSubmatch(workflow)
+	if envMatch == nil {
+		t.Fatalf("could not find OSV_SCANNER_IMAGE in %s", workflowPath)
+	}
+	if workflowImage := string(envMatch[1]); workflowImage != makefileImage {
+		t.Errorf("OSV_SCANNER_IMAGE mismatch: Makefile has %q but %s has %q; they must be kept in sync", makefileImage, workflowPath, workflowImage)
+	}
+
+	// The source scan job runs actions pinned by commit SHA, with the version in
+	// a trailing comment.
+	uses := regexp.MustCompile(`(?m)^\s*(?:-\s+)?uses:\s*(google/osv-scanner-action/.*?)\s*$`).FindAllSubmatch(workflow, -1)
+	if len(uses) == 0 {
+		t.Fatalf("no google/osv-scanner-action steps found in %s", workflowPath)
+	}
+	pinnedAction := regexp.MustCompile(`^(\S+)@[0-9a-f]{40}\s+#\s*(v\S+)$`)
+	for _, use := range uses {
+		pin := pinnedAction.FindSubmatch(use[1])
+		if pin == nil {
+			t.Errorf("%q in %s must be pinned by commit SHA with a trailing version comment", use[1], workflowPath)
+			continue
+		}
+		if version := string(pin[2]); version != wantVersion {
+			t.Errorf("%s version mismatch: Makefile OSV_SCANNER_IMAGE has %q but %s has %q; they must be kept in sync", pin[1], wantVersion, workflowPath, version)
+		}
+	}
+}
+
 func repoRoot(t *testing.T) string {
 	t.Helper()
 
