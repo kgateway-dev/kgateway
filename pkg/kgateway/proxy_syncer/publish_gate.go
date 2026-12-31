@@ -147,6 +147,10 @@ type publishGate struct {
 	// published marks clients the gate has published to on their current
 	// connection. clientDeparted clears the mark; snapshotWithdrawn keeps it.
 	published map[string]struct{}
+	// bootstrapHeld marks clients whose first build holdUnvalidatedBootstrapLocked
+	// holds. The mark makes the hold and its release each log once. A publish or the
+	// end of the connection clears the mark. The map is created on first use.
+	bootstrapHeld map[string]struct{}
 	// connGen holds each key's fence generation, adopted in connectionStarted.
 	// setSnapshot installs only while it still matches the fence. Without start
 	// hooks it stays zero.
@@ -250,6 +254,21 @@ func (g *publishGate) warm(proxyKey string) bool {
 	return g.clientState != nil && g.clientState.HasPriorXDSVersion(proxyKey)
 }
 
+// readyPodReader is an optional interface for the gate's clientState. When
+// clientState does not implement it, readyPod returns false.
+type readyPodReader interface {
+	// HasReadyPodStream reports whether the client has an open stream whose pod was
+	// Ready when the stream connected.
+	HasReadyPodStream(resourceName string) bool
+}
+
+// readyPod reports whether a stream of the client was admitted while its pod was
+// Ready. That pod's Envoy serves configuration from an earlier stream.
+func (g *publishGate) readyPod(proxyKey string) bool {
+	r, ok := g.clientState.(readyPodReader)
+	return ok && r.HasReadyPodStream(proxyKey)
+}
+
 // coldStreamReader optionally reports a cold proxy sharing the client key.
 type coldStreamReader interface {
 	HasColdStreamSince(resourceName string, d time.Duration) bool
@@ -321,9 +340,14 @@ func (g *publishGate) setSnapshot(ctx context.Context, cache envoycache.Snapshot
 	}
 	g.publishedEDS[proxyKey] = edsHashes
 	g.published[proxyKey] = struct{}{}
-	// A publish ends the first-publish and warm withhold episodes.
+	// A publish ends the first-publish, warm withhold and bootstrap hold episodes.
 	delete(g.coldEpisodes, proxyKey)
 	delete(g.warmEpisodes, proxyKey)
+	if _, held := g.bootstrapHeld[proxyKey]; held {
+		delete(g.bootstrapHeld, proxyKey)
+		logger.Info("sending configuration to a new proxy: the Gateway's configuration is validated with the proxy pod's bootstrap",
+			"proxy_key", proxyKey)
+	}
 	if g.afterPublish != nil {
 		g.afterPublish(proxyKey)
 	}
@@ -404,13 +428,24 @@ func (g *publishGate) resolveDeferred(
 // disappearance gets a fresh warm withhold bound. boundCarryLocked does this
 // only for deferred builds, and recoveries are usually coherent. Without this,
 // the next brief disappearance would be dropped at once instead of carried.
+//
+// A new client's first build is held if the Gateway's configuration in it was
+// not validated with the client's bootstrap. See holdUnvalidatedBootstrapLocked.
 func (g *publishGate) beginBuildLocked(snapWrap XdsSnapWrapper) bool {
+	// Publish only the client's current row.
 	if g.currentBuild != nil {
 		if current := g.currentBuild(snapWrap.proxyKey); current == nil || !current.Equals(snapWrap) {
 			logger.Debug("not publishing a build the client's snapshot row has moved past", "proxy_key", snapWrap.proxyKey)
 			return false
 		}
 	}
+
+	// Hold a new client's first build until it is validated with its bootstrap.
+	if g.holdUnvalidatedBootstrapLocked(snapWrap) {
+		return false
+	}
+
+	// End the carry episode of each carried cluster that this build has again.
 	since := g.carriedSince[snapWrap.proxyKey]
 	if len(since) == 0 {
 		return true
@@ -423,6 +458,100 @@ func (g *publishGate) beginBuildLocked(snapWrap XdsSnapWrapper) bool {
 	}
 	if len(since) == 0 {
 		delete(g.carriedSince, snapWrap.proxyKey)
+	}
+	return true
+}
+
+// holdUnvalidatedBootstrapLocked reports whether to hold snapWrap instead of
+// publishing it. It holds snapWrap when both are true:
+//   - snapWrap is the client's first snapshot since it connected.
+//   - Its Gateway configuration was not validated with the validation inputs of
+//     the bootstrap that the client's Envoy started with (bootstrapUnvalidated).
+//     The proxy reports them in its node metadata.
+//
+// A bootstrap overlay can make Envoy reject configuration that an earlier
+// bootstrap accepted. Examples are a lowered runtime limit, or a static listener
+// on a Gateway listener's port. A new proxy that rejects its first configuration
+// serves no routes.
+//
+// What the proxy's bootstrap must match depends on the validation mode. See
+// bootstrapCoverage.
+//
+// The hold has no timeout. It ends when a translation is validated with the
+// validation inputs of the proxy's bootstrap:
+//   - A proxy running the Gateway's current bootstrap is released. The
+//     deployer writes that bootstrap's validation inputs to the Gateway's
+//     ConfigMap before it writes the Deployment that starts the pod. When the
+//     controller reads the ConfigMap, the Gateway's IR changes and the Gateway is
+//     translated again. A pod of an earlier rollout whose Envoy restarts reads the
+//     current bootstrap, so it is released the same way.
+//   - A proxy whose Envoy started with an older bootstrap stays held until its
+//     Envoy restarts. This happens only when kubelet gives a starting pod the
+//     ConfigMap's previous content. The default startup probe restarts the
+//     container after 60 failed checks, and the restarted Envoy reads the current
+//     content. A pod without a startup probe stays held until it is deleted.
+//   - A proxy stays held when the deployer reports a mount problem for its Gateway
+//     (see deployer.BootstrapMountProblem) and the proxy starts with the merged
+//     bootstrap anyway. The deployer writes no validation inputs for that Gateway,
+//     so translations are validated with Envoy's defaults and the default reserved
+//     ports. The proxy is held when the inputs it reports differ from those. This
+//     happens when INPUT_CONF is set with valueFrom and names /etc/envoy/envoy.yaml,
+//     or when the mounted ConfigMap is a copy of the generated one. The hold ends
+//     when the mount problem is fixed.
+//
+// A held new client has no listeners, so its pod does not become Ready.
+//
+// A client that already serves configuration is never held, because holding it
+// would stop all its updates. Such a client:
+//   - already has a snapshot published on its current connection,
+//   - reported a listener version accepted on an earlier connection (warm), or
+//   - had a stream admitted while its pod was Ready. Envoy sends its listener
+//     (LDS) request only after CDS. Until then, the pod's readiness is the only
+//     way to tell a reconnecting proxy from a new one.
+//
+// The pod's readiness does not always tell them apart:
+//   - A proxy that reconnects while its pod is not Ready, such as a draining one, can
+//     have its first build held. When it then reports an accepted listener version, the
+//     held build is not checked again. The proxy gets no updates until a change
+//     produces a new build.
+//   - A proxy whose Envoy container just restarted is not held if its pod still shows
+//     Ready. It can get configuration that was not validated with its bootstrap.
+//
+// Holding also drops any snapshot stored while the first publish waits for
+// unready clusters, and stops its timer. The wait's start time is kept, so a
+// later validated snapshot gets only the rest of the publish budget.
+//
+// Callers must hold g.mu.
+func (g *publishGate) holdUnvalidatedBootstrapLocked(snapWrap XdsSnapWrapper) bool {
+	// Only an unvalidated first build of a cold client is held.
+	proxyKey := snapWrap.proxyKey
+	if !snapWrap.bootstrapUnvalidated {
+		return false
+	}
+	if _, published := g.published[proxyKey]; published || g.warm(proxyKey) || g.readyPod(proxyKey) {
+		return false
+	}
+
+	// Drop a stored first-publish build. It was validated with the client's
+	// bootstrap, but it is older than this build. firePending does nothing for an
+	// entry without a build.
+	if st := g.pending[proxyKey]; st != nil {
+		if st.timer != nil {
+			st.timer.Stop()
+			st.timer = nil
+		}
+		st.wrap = XdsSnapWrapper{}
+	}
+
+	// Log the hold once per episode. setSnapshot logs its release.
+	if g.bootstrapHeld == nil {
+		g.bootstrapHeld = make(map[string]struct{})
+	}
+	if _, logged := g.bootstrapHeld[proxyKey]; !logged {
+		g.bootstrapHeld[proxyKey] = struct{}{}
+		logger.Info("not sending configuration to a new proxy until the Gateway's configuration is validated with the proxy pod's bootstrap; "+
+			"it is sent once the controller has processed the Gateway's current bootstrap, or, for a proxy that started with an earlier bootstrap, after its Envoy restarts",
+			"proxy_key", proxyKey)
 	}
 	return true
 }
@@ -868,6 +997,7 @@ func (g *publishGate) forgetConnectionLocked(proxyKey string) {
 	g.withdrawLocked(proxyKey)
 	g.cancelFlipReleaseLocked(proxyKey)
 	delete(g.published, proxyKey)
+	delete(g.bootstrapHeld, proxyKey)
 	delete(g.carriedSince, proxyKey)
 	delete(g.publishedEDS, proxyKey)
 	delete(g.aheadSent, proxyKey)

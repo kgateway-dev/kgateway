@@ -13,6 +13,7 @@ import (
 	"github.com/kgateway-dev/kgateway/v2/test/e2e/features/backendtls"
 	"github.com/kgateway-dev/kgateway/v2/test/e2e/features/basicauth"
 	"github.com/kgateway-dev/kgateway/v2/test/e2e/features/basicrouting"
+	"github.com/kgateway-dev/kgateway/v2/test/e2e/features/bootstrapoverlays"
 	"github.com/kgateway-dev/kgateway/v2/test/e2e/features/compression"
 	"github.com/kgateway-dev/kgateway/v2/test/e2e/features/cors"
 	"github.com/kgateway-dev/kgateway/v2/test/e2e/features/csrf"
@@ -62,6 +63,7 @@ func SuiteRunner() e2e.SuiteRunner {
 	kubeGatewaySuiteRunner := e2e.NewSuiteRunner(false)
 
 	kubeGatewaySuiteRunner.Register("Deployer", deployer.NewTestingSuite)
+	kubeGatewaySuiteRunner.Register("BootstrapOverlays", bootstrapoverlays.NewTestingSuite)
 
 	// Slow tests not yet migrated to use the more modern testing approach
 	kubeGatewaySuiteRunner.Register("ListenerPolicy", listener_policy.NewTestingSuite)

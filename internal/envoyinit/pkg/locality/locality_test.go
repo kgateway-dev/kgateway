@@ -202,6 +202,21 @@ unknown_top_level:
 	assert.Equal(t, "us-east1-b", locality["zone"])
 }
 
+func TestMergeIntoBootstrapKeepsLargeIntegers(t *testing.T) {
+	// Add a zone to a bootstrap with 2^53 + 1, the smallest integer a float64 cannot hold.
+	clearLocalityEnv(t)
+	t.Setenv(envZone, "us-east1-b")
+	input := `
+node:
+  id: static
+large_integer: 9007199254740993
+`
+	output := mergeLocality(t, input, nil)
+
+	// Check that the integer is not rounded through float64.
+	assert.Contains(t, string(output), "large_integer: 9007199254740993\n")
+}
+
 func TestMergeIntoBootstrapFromTopologyLabels(t *testing.T) {
 	// Merge the locality with no env var set, so it comes from the pod's topology labels.
 	clearLocalityEnv(t)

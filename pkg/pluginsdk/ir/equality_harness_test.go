@@ -287,6 +287,13 @@ func TestHarnessGatewayEquals(t *testing.T) {
 				}
 			},
 		},
+		{
+			// Per-field mutations are covered by TestHarnessGatewayValidationInputsEquals.
+			Field: "ValidationInputs",
+			Mutate: func(g *Gateway) {
+				g.ValidationInputs = &GatewayValidationInputs{ReservedPorts: []uint32{8080}}
+			},
+		},
 	}
 
 	// ObjectSource is an embedded struct; the harness flattens its exported
@@ -300,6 +307,100 @@ func TestHarnessGatewayEquals(t *testing.T) {
 		cases,
 		[]string{"Group", "Kind", "Namespace", "Name"}, // embedded ObjectSource fields covered by "ObjectSource" case
 	)
+}
+
+func TestHarnessGatewayValidationInputsEquals(t *testing.T) {
+	// Start from a Gateway whose bootstrap sets runtime layers and listens on its
+	// own ports.
+	base := func() GatewayValidationInputs {
+		return GatewayValidationInputs{
+			RuntimeLayers: RuntimeLayers{Encoded: `{"current":true}`},
+			ReservedPorts: []uint32{8082, 9091, 19000},
+		}
+	}
+	eq := func(a, b GatewayValidationInputs) bool { return a.Equals(&b) }
+
+	// Each field change must be detected.
+	equalstest.Run(t, base, eq, []equalstest.Case[GatewayValidationInputs]{
+		{
+			Field:  "RuntimeLayers",
+			Mutate: func(g *GatewayValidationInputs) { g.RuntimeLayers = RuntimeLayers{Encoded: `{"later":true}`} },
+		},
+		{
+			Field:  "ReservedPorts",
+			Mutate: func(g *GatewayValidationInputs) { g.ReservedPorts = append(g.ReservedPorts, 8443) },
+		},
+	}, nil)
+}
+
+func TestHarnessRuntimeLayersEquals(t *testing.T) {
+	// RuntimeLayers is compared inside GatewayValidationInputs.Equals.
+	eq := func(a, b RuntimeLayers) bool {
+		return (&GatewayValidationInputs{RuntimeLayers: a}).Equals(&GatewayValidationInputs{RuntimeLayers: b})
+	}
+	base := func() RuntimeLayers {
+		return RuntimeLayers{Encoded: `{"current":true}`}
+	}
+
+	// Bootstrap is parsed from Encoded, so only Encoded is compared.
+	equalstest.Run(t, base, eq, []equalstest.Case[RuntimeLayers]{
+		{
+			Field:  "Encoded",
+			Mutate: func(v *RuntimeLayers) { v.Encoded = `{"later":true}` },
+		},
+	}, []string{"Bootstrap"})
+}
+
+func TestHarnessPodValidationInputsEquals(t *testing.T) {
+	// Start from a proxy running merged runtime layers on its own ports.
+	base := func() PodValidationInputs {
+		return PodValidationInputs{RuntimeLayersDigest: "earlier", Ports: []uint32{8082, 9091, 19000}}
+	}
+	eq := func(a, b PodValidationInputs) bool { return a.Equals(&b) }
+
+	// Each field change must be detected.
+	equalstest.Run(t, base, eq, []equalstest.Case[PodValidationInputs]{
+		{
+			Field:  "RuntimeLayersDigest",
+			Mutate: func(b *PodValidationInputs) { b.RuntimeLayersDigest = "later" },
+		},
+		{
+			Field:  "Ports",
+			Mutate: func(b *PodValidationInputs) { b.Ports = append(b.Ports, 8443) },
+		},
+	}, nil)
+
+	// A pod without validation inputs differs from one with them.
+	var none *PodValidationInputs
+	b := base()
+	if none.Equals(&b) || b.Equals(none) {
+		t.Error("a nil PodValidationInputs must not equal a non-nil one")
+	}
+	if !none.Equals(nil) {
+		t.Error("two nil PodValidationInputs must be equal")
+	}
+}
+
+func TestHarnessUniquelyConnectedClientEquals(t *testing.T) {
+	// Start from a client of a pod with a merged bootstrap.
+	base := func() UniquelyConnectedClient {
+		c := NewUniquelyConnectedClient("kgateway-kube-gateway-api~ns~gw", "ns", map[string]string{"pod-template-hash": "a"}, PodLocality{Zone: "z"})
+		c.ValidationInputs = &PodValidationInputs{RuntimeLayersDigest: "earlier", Ports: []uint32{8082}}
+		return c
+	}
+	eq := func(a, b UniquelyConnectedClient) bool { return a.Equals(b) }
+
+	// Each field change must be detected.
+	equalstest.Run(t, base, eq, []equalstest.Case[UniquelyConnectedClient]{
+		{Field: "Role", Mutate: func(c *UniquelyConnectedClient) { c.Role = "other" }},
+		{Field: "Labels", Mutate: func(c *UniquelyConnectedClient) { c.Labels = map[string]string{"pod-template-hash": "b"} }},
+		{Field: "Locality", Mutate: func(c *UniquelyConnectedClient) { c.Locality = PodLocality{Zone: "y"} }},
+		{Field: "Namespace", Mutate: func(c *UniquelyConnectedClient) { c.Namespace = "other" }},
+		{Field: "KnowsLocalCluster", Mutate: func(c *UniquelyConnectedClient) { c.KnowsLocalCluster = true }},
+		{Field: "ValidationInputs", Mutate: func(c *UniquelyConnectedClient) {
+			c.ValidationInputs = &PodValidationInputs{RuntimeLayersDigest: "later", Ports: []uint32{8082}}
+		}},
+	}, nil)
 }
 
 func TestHarnessListenerSetEquals(t *testing.T) {

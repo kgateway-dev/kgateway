@@ -1,6 +1,8 @@
 package reports
 
 import (
+	"slices"
+
 	"istio.io/istio/pkg/kube/krt"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -10,15 +12,31 @@ import (
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/wellknown"
 )
 
-// GatewayParametersReport is the Gateway deployer's verdict on one generation of a Gateway's
-// infrastructure parameters: whether its objects could be built from them. It reaches the
-// Gateway status writer as a status contribution of its own source kind, which keeps that
-// writer the only writer of the Gateway's Accepted condition.
+// GatewayParametersReport is the Gateway deployer's report on one generation of a Gateway:
+//   - Whether its objects could be built from its infrastructure parameters.
+//   - The other conditions the deployer reports on the Gateway, such as
+//     kgateway.dev/BootstrapApplied.
+//
+// It reaches the Gateway status writer as a status contribution of its own source kind. That
+// keeps the status writer the only writer of the Gateway's conditions.
 type GatewayParametersReport struct {
 	// observedGeneration is the Gateway generation the deployer reconciled.
 	observedGeneration int64
 	// err is why the objects could not be built; empty when they could.
 	err string
+	// conditions are the other conditions the deployer reports on the Gateway.
+	conditions DeployerConditions
+}
+
+// DeployerConditions are the conditions, other than Accepted, that the Gateway deployer
+// reports on a Gateway. The zero value sets and owns no condition, so the Gateway keeps the
+// conditions it has.
+type DeployerConditions struct {
+	// Conditions are set on the Gateway's status. Each one has its ObservedGeneration set.
+	Conditions []metav1.Condition
+	// OwnedTypes are the condition types the deployer manages. A type listed here and absent
+	// from Conditions is removed from the Gateway's status.
+	OwnedTypes []string
 }
 
 // ObservedGeneration is the Gateway generation the deployer reconciled.
@@ -31,11 +49,19 @@ func (r *GatewayParametersReport) Err() string {
 	return r.err
 }
 
+// Conditions are the other conditions the deployer reports on the Gateway.
+func (r *GatewayParametersReport) Conditions() DeployerConditions {
+	return r.conditions
+}
+
 func gatewayParametersReportEqual(a, b *GatewayParametersReport) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	return a.observedGeneration == b.observedGeneration && a.err == b.err
+	return a.observedGeneration == b.observedGeneration &&
+		a.err == b.err &&
+		conditionsEqual(a.conditions.Conditions, b.conditions.Conditions) &&
+		slices.Equal(a.conditions.OwnedTypes, b.conditions.OwnedTypes)
 }
 
 func cloneGatewayParametersReport(in *GatewayParametersReport) *GatewayParametersReport {
@@ -43,6 +69,10 @@ func cloneGatewayParametersReport(in *GatewayParametersReport) *GatewayParameter
 		return nil
 	}
 	out := *in
+	out.conditions = DeployerConditions{
+		Conditions: slices.Clone(in.conditions.Conditions),
+		OwnedTypes: slices.Clone(in.conditions.OwnedTypes),
+	}
 	return &out
 }
 
@@ -79,18 +109,54 @@ func (s *GatewayParametersStatus) Contributions() krt.Collection[StatusContribut
 	return s.col.AsCollection()
 }
 
-// Set records the deployer's verdict on generation of gw: err is why its objects could not be
-// built from its parameters, or nil if they could. Setting an unchanged verdict is a no-op, so
-// deployer retries do not reach the status writer.
-func (s *GatewayParametersStatus) Set(gw types.NamespacedName, generation int64, err error) {
+// Set records the deployer's report on generation of gw:
+//   - err is why its objects could not be built from its parameters, or nil if they could.
+//   - conds are the other conditions the deployer reports on gw. When conds is the zero
+//     value, the conditions and owned types already stored for gw are kept. The status
+//     writer may not have written them to the Gateway yet.
+//
+// Setting an unchanged report is a no-op, so deployer retries do not reach the status writer.
+func (s *GatewayParametersStatus) Set(gw types.NamespacedName, generation int64, err error, conds DeployerConditions) {
 	if s == nil {
 		return
 	}
-	report := &GatewayParametersReport{observedGeneration: generation}
+
+	// Keep the stored conditions when none are given.
+	if len(conds.Conditions) == 0 && len(conds.OwnedTypes) == 0 {
+		if stored := s.report(gw); stored != nil {
+			conds = stored.conditions
+		}
+	}
+
+	// Store the report.
+	report := cloneGatewayParametersReport(&GatewayParametersReport{observedGeneration: generation, conditions: conds})
 	if err != nil {
 		report.err = err.Error()
 	}
 	s.col.ConditionalUpdateObject(gatewayParametersContribution(gw, report))
+}
+
+// OwnedCondition returns the condition of type condType in the report last set for gw. It
+// returns nil when that report owns condType but does not set it. The bool is false when
+// there is no report for gw, or the report does not own condType.
+func (s *GatewayParametersStatus) OwnedCondition(gw types.NamespacedName, condType string) (*metav1.Condition, bool) {
+	if s == nil {
+		return nil, false
+	}
+	stored := s.report(gw)
+	if stored == nil || !slices.Contains(stored.conditions.OwnedTypes, condType) {
+		return nil, false
+	}
+	return meta.FindStatusCondition(stored.conditions.Conditions, condType), true
+}
+
+// report returns the report last set for gw, or nil when there is none.
+func (s *GatewayParametersStatus) report(gw types.NamespacedName) *GatewayParametersReport {
+	contribution := s.col.GetKey(gatewayParametersContribution(gw, nil).ResourceName())
+	if contribution == nil {
+		return nil
+	}
+	return contribution.GatewayParameters
 }
 
 // Remove forgets gw, for a Gateway that is gone or no longer ours.
@@ -137,6 +203,28 @@ func gatewayAccepted(
 	}
 	meta.SetStatusCondition(&conditions, *live)
 	return conditions
+}
+
+// deployerConditions sets the conditions in the deployer's report when the report is on
+// reportGeneration or a later one. It also returns the condition types the report owns, so
+// BuildGWStatus does not keep a condition of one of those types from the live Gateway.
+//
+// A report on an older generation, or no report, sets and owns nothing. The Gateway then
+// keeps the deployer's conditions it has until the deployer reconciles the current
+// generation. This covers a new leader before the deployer's first pass, and a spec edit the
+// deployer has not reconciled yet.
+func deployerConditions(
+	conditions []metav1.Condition,
+	reportGeneration int64,
+	params *GatewayParametersReport,
+) ([]metav1.Condition, []string) {
+	if params == nil || params.observedGeneration < reportGeneration {
+		return conditions, nil
+	}
+	for _, c := range params.conditions.Conditions {
+		meta.SetStatusCondition(&conditions, c)
+	}
+	return conditions, params.conditions.OwnedTypes
 }
 
 func isInvalidParameters(cond *metav1.Condition) bool {

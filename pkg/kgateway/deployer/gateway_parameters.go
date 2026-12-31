@@ -4,15 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"helm.sh/helm/v3/pkg/chart"
 	"istio.io/istio/pkg/kube/kclient"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
+	"github.com/kgateway-dev/kgateway/v2/api/conditions"
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
 	"github.com/kgateway-dev/kgateway/v2/pkg/apiclient"
 	"github.com/kgateway-dev/kgateway/v2/pkg/deployer"
@@ -20,6 +24,7 @@ import (
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/helm"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/wellknown"
 	"github.com/kgateway-dev/kgateway/v2/pkg/logging"
+	"github.com/kgateway-dev/kgateway/v2/pkg/version"
 )
 
 var (
@@ -51,7 +56,10 @@ type GatewayParameters struct {
 type kgatewayParameters struct {
 	gwParamClient kclient.Client[*kgateway.GatewayParameters]
 	gwClassClient kclient.Client[*gwv1.GatewayClass]
-	inputs        *deployer.Inputs
+	// configMapClient reads the live generated bootstrap ConfigMap from the informer
+	// cache.
+	configMapClient kclient.Client[*corev1.ConfigMap]
+	inputs          *deployer.Inputs
 }
 
 func (gp *GatewayParameters) WithHelmValuesGeneratorOverride(generator deployer.HelmValuesGenerator) *GatewayParameters {
@@ -79,55 +87,198 @@ func (gp *GatewayParameters) GetValues(ctx context.Context, obj client.Object) (
 }
 
 func (gp *GatewayParameters) GetCacheSyncHandlers() []cache.InformerSynced {
+	// Bootstrap overlays use the ConfigMap client even with an override, so wait for
+	// it too. slices.Concat leaves the override's slice unchanged.
 	if gp.helmValuesGeneratorOverride != nil {
-		return gp.helmValuesGeneratorOverride.GetCacheSyncHandlers()
+		return slices.Concat(gp.helmValuesGeneratorOverride.GetCacheSyncHandlers(),
+			[]cache.InformerSynced{gp.kgwParameters.configMapClient.HasSynced})
 	}
 
 	return gp.kgwParameters.GetCacheSyncHandlers()
 }
 
-// PostProcessObjects implements deployer.ObjectPostProcessor.
-// It applies GatewayParameters overlays to the rendered objects.
-// When both GatewayClass and Gateway have parameters, the overlays
-// are applied in order: GatewayClass first, then Gateway on top.
+// PostProcessObjects implements deployer.ObjectPostProcessor. It calls
+// PostProcessObjectsWithReport and drops the report.
 func (gp *GatewayParameters) PostProcessObjects(ctx context.Context, obj client.Object, rendered []client.Object) ([]client.Object, error) {
-	// Check if override implements ObjectPostProcessor and delegate to it
-	if gp.helmValuesGeneratorOverride != nil {
-		if postProcessor, ok := gp.helmValuesGeneratorOverride.(deployer.ObjectPostProcessor); ok {
-			return postProcessor.PostProcessObjects(ctx, obj, rendered)
+	objs, _, err := gp.PostProcessObjectsWithReport(ctx, obj, rendered)
+	return objs, err
+}
+
+// PostProcessObjectsWithReport implements deployer.ReportingObjectPostProcessor.
+// It merges the GatewayParameters bootstrap overlays into the rendered bootstrap, then
+// applies the GatewayParameters object overlays to the rendered objects. For both, the
+// GatewayClass's GatewayParameters apply first and the Gateway's apply on top. When
+// there are bootstrap overlays, the report includes the kgateway.dev/BootstrapApplied
+// condition.
+//
+// An override HelmValuesGenerator that implements deployer.ObjectPostProcessor
+// replaces the object overlays:
+//   - When it also implements BootstrapOverlayProvider, it chooses the bootstrap
+//     overlays, and its post-processor runs after the merge.
+//   - Otherwise its post-processor replaces both the bootstrap overlays and the object
+//     overlays, and the report has no condition.
+func (gp *GatewayParameters) PostProcessObjectsWithReport(ctx context.Context, obj client.Object, rendered []client.Object) ([]client.Object, *deployer.PostProcessReport, error) {
+	// Find which steps the override takes over.
+	overridePostProcessor, hasOverridePostProcessor := gp.helmValuesGeneratorOverride.(deployer.ObjectPostProcessor)
+	overlayProvider, hasOverlayProvider := gp.helmValuesGeneratorOverride.(BootstrapOverlayProvider)
+
+	// The override's post-processor handles the objects when the override does not
+	// implement BootstrapOverlayProvider, or when the object is not a Gateway. For a
+	// Gateway, no bootstrap overlays are applied. The report lists
+	// kgateway.dev/BootstrapApplied as owned but sets no condition, so an existing
+	// condition of that type is removed.
+	gw, isGateway := obj.(*gwv1.Gateway)
+	if hasOverridePostProcessor && (!hasOverlayProvider || !isGateway) {
+		objs, err := overridePostProcessor.PostProcessObjects(ctx, obj, rendered)
+		if err != nil || !isGateway {
+			return objs, nil, err
+		}
+		return objs, &deployer.PostProcessReport{OwnedConditionTypes: []string{conditions.KgatewayConditionBootstrapApplied}}, nil
+	}
+	if !isGateway {
+		return rendered, nil, nil
+	}
+
+	// Resolve the GatewayParameters of the GatewayClass and the Gateway.
+	resolved := &resolvedKgatewayParameters{}
+	if gp.kgwParameters != nil {
+		resolved = gp.kgwParameters.resolveParametersForOverlays(gw)
+	}
+	report := &deployer.PostProcessReport{
+		OwnedConditionTypes: []string{conditions.KgatewayConditionBootstrapApplied},
+	}
+
+	// Collect the bootstrap overlays. An override that implements
+	// BootstrapOverlayProvider chooses them.
+	gwNN := types.NamespacedName{Namespace: gw.Namespace, Name: gw.Name}
+	overlays := resolved.bootstrapOverlays()
+	if hasOverlayProvider {
+		var err error
+		overlays, err = overlayProvider.BootstrapOverlays(ctx, gw, overlays)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to get the bootstrap overlay for Gateway %s: %w", gwNN, err)
 		}
 	}
 
-	gw, ok := obj.(*gwv1.Gateway)
-	if !ok {
-		return rendered, nil
+	// postProcess runs the override's post-processor when there is one. Otherwise it
+	// applies the object overlays.
+	postProcess := func(objs []client.Object) ([]client.Object, error) {
+		if hasOverridePostProcessor {
+			return overridePostProcessor.PostProcessObjects(ctx, gw, objs)
+		}
+		return resolved.applyObjectOverlays(objs)
 	}
 
-	if gp.kgwParameters == nil {
-		// Envoy not enabled; skip overlays (not an error since overlays are optional).
-		return rendered, nil
-	}
-	resolved := gp.kgwParameters.resolveParametersForOverlays(gw)
+	// Merge the bootstrap overlays before post-processing, so the post-processing can
+	// still change any object.
+	var outcome *BootstrapOverlayOutcome
+	if len(overlays) > 0 {
+		// Read the live ConfigMap from the informer cache, so that validation can be
+		// skipped (see alreadyValidated).
+		var live *corev1.ConfigMap
+		if cm := findBootstrapConfigMap(rendered); cm != nil && gp.kgwParameters != nil {
+			live = gp.kgwParameters.configMapClient.Get(cm.Name, gw.Namespace)
+		}
+		// A build without a version always validates.
+		controllerVersion := version.Version
+		if controllerVersion == version.UndefinedVersion {
+			controllerVersion = ""
+		}
 
-	// Apply overlays in order: GatewayClass first, then Gateway.
-	if resolved.gatewayClassGWP != nil {
-		applier := strategicpatch.NewOverlayApplierFromGatewayParameters(resolved.gatewayClassGWP)
 		var err error
-		rendered, err = applier.ApplyOverlays(rendered)
+		outcome, err = ApplyBootstrapOverlays(ctx, rendered, overlays, BootstrapOverlayConfig{
+			Validator:         gp.inputs.BootstrapValidator,
+			ControllerVersion: controllerVersion,
+			Live:              live,
+		})
+
+		// Update the managed paths metric only when the error lists the paths.
+		// Otherwise the metric keeps its earlier series.
+		if overlayErr, ok := errors.AsType[*BootstrapOverlayError](err); ok && overlayErr.pathsKnown() {
+			recordBootstrapOverlayManagedPaths(gwNN, overlayErr.ManagedPaths)
+		}
+
+		// The overlays failed. Post-process the rendered objects anyway, to fill in
+		// the overlay error:
+		//   - Proxy is the proxy that is not deployed. It comes from the
+		//     post-processed objects when post-processing succeeds.
+		//   - MountProblem says when that proxy does not read the generated bootstrap.
+		//   - ObjectsErr holds a post-processing error.
+		// The overlay error is returned in every case.
+		if err != nil {
+			overlayErr, isOverlayErr := errors.AsType[*BootstrapOverlayError](err)
+			final, ppErr := postProcess(rendered)
+			if ppErr != nil {
+				if isOverlayErr {
+					overlayErr.ObjectsErr = ppErr
+				}
+				return nil, nil, withRenderedProxy(err, rendered)
+			}
+			if isOverlayErr && overlayErr.ConfigMapName != "" {
+				overlayErr.MountProblem = BootstrapMountProblem(final, overlayErr.ConfigMapName)
+			}
+			return nil, nil, withRenderedProxy(err, final)
+		}
+		recordBootstrapOverlayManagedPaths(gwNN, outcome.ManagedPaths)
+	} else {
+		ForgetBootstrapOverlayMetrics(gwNN)
+	}
+
+	// Post-process the objects.
+	rendered, err := postProcess(rendered)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if outcome == nil {
+		return rendered, report, nil
+	}
+
+	// Write the validation inputs, and remove the ports the merged bootstrap listens
+	// on from the Service. Skip both when the proxy does not read the merged
+	// bootstrap. Its configuration is then validated with Envoy's defaults. It listens
+	// only on the default ports, which are never on the Service.
+	mountProblem := BootstrapMountProblem(rendered, outcome.ConfigMapName)
+	if mountProblem == "" {
+		if err := WriteValidationInputs(rendered, outcome); err != nil {
+			return nil, nil, withRenderedProxy(err, rendered)
+		}
+		listenerPorts := deployer.GetGatewayIR(gw, gp.inputs.CommonCollections).Ports.List()
+		if err := ReserveServicePorts(rendered, outcome, listenerPorts); err != nil {
+			return nil, nil, withRenderedProxy(err, rendered)
+		}
+	}
+
+	// Report the result for the final objects.
+	cond := bootstrapAppliedCondition(gw, outcome, mountProblem)
+	report.Conditions = append(report.Conditions, cond)
+	report.Events = append(report.Events, bootstrapOverlayEvents(cond, outcome)...)
+	return rendered, report, nil
+}
+
+// withRenderedProxy sets the Proxy field of a *BootstrapOverlayError in err to the
+// proxy in objs, which is not deployed. It returns err.
+func withRenderedProxy(err error, objs []client.Object) error {
+	if overlayErr, ok := errors.AsType[*BootstrapOverlayError](err); ok {
+		overlayErr.Proxy = renderedProxy(objs)
+	}
+	return err
+}
+
+// applyObjectOverlays applies the resolved GatewayParameters object overlays to objs,
+// GatewayClass first, then Gateway.
+func (r *resolvedKgatewayParameters) applyObjectOverlays(objs []client.Object) ([]client.Object, error) {
+	for _, gwp := range []*kgateway.GatewayParameters{r.gatewayClassGWP, r.gatewayGWP} {
+		if gwp == nil {
+			continue
+		}
+		var err error
+		objs, err = strategicpatch.NewOverlayApplierFromGatewayParameters(gwp).ApplyOverlays(objs)
 		if err != nil {
 			return nil, err
 		}
 	}
-	if resolved.gatewayGWP != nil {
-		applier := strategicpatch.NewOverlayApplierFromGatewayParameters(resolved.gatewayGWP)
-		var err error
-		rendered, err = applier.ApplyOverlays(rendered)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	return rendered, nil
+	return objs, nil
 }
 
 func GatewayReleaseNameAndNamespace(obj client.Object) (string, string) {
@@ -162,9 +313,10 @@ func (gp *GatewayParameters) getHelmValuesGenerator(obj client.Object) (deployer
 
 func newkgatewayParameters(cli apiclient.Client, inputs *deployer.Inputs) *kgatewayParameters {
 	return &kgatewayParameters{
-		gwParamClient: kclient.NewFilteredDelayed[*kgateway.GatewayParameters](cli, wellknown.GatewayParametersGVR, kclient.Filter{ObjectFilter: cli.ObjectFilter()}),
-		gwClassClient: kclient.NewFilteredDelayed[*gwv1.GatewayClass](cli, wellknown.GatewayClassGVR, kclient.Filter{ObjectFilter: cli.ObjectFilter()}),
-		inputs:        inputs,
+		gwParamClient:   kclient.NewFilteredDelayed[*kgateway.GatewayParameters](cli, wellknown.GatewayParametersGVR, kclient.Filter{ObjectFilter: cli.ObjectFilter()}),
+		gwClassClient:   kclient.NewFilteredDelayed[*gwv1.GatewayClass](cli, wellknown.GatewayClassGVR, kclient.Filter{ObjectFilter: cli.ObjectFilter()}),
+		configMapClient: kclient.NewFiltered[*corev1.ConfigMap](cli, kclient.Filter{ObjectFilter: cli.ObjectFilter()}),
+		inputs:          inputs,
 	}
 }
 
@@ -193,7 +345,7 @@ func (h *kgatewayParameters) GetValues(ctx context.Context, obj client.Object) (
 }
 
 func (k *kgatewayParameters) GetCacheSyncHandlers() []cache.InformerSynced {
-	return []cache.InformerSynced{k.gwClassClient.HasSynced, k.gwParamClient.HasSynced}
+	return []cache.InformerSynced{k.gwClassClient.HasSynced, k.gwParamClient.HasSynced, k.configMapClient.HasSynced}
 }
 
 // getGatewayParametersForGateway returns the merged GatewayParameters object resulting from the default GwParams object and

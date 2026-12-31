@@ -48,9 +48,17 @@ type UniquelyConnectedClient struct {
 	// just the local cluster (https://github.com/kgateway-dev/kgateway/issues/14471).
 	KnowsLocalCluster bool
 
+	// ValidationInputs holds the validation inputs of the bootstrap the client's Envoy
+	// started with. They are read from the node metadata of the client's requests.
+	// Every stream of one client reports the same inputs (see
+	// KeyedByValidationInputs). It is nil when the client has no pod, which happens
+	// when pod locality is off.
+	ValidationInputs *PodValidationInputs
+
 	// modified role that includes the namespace and the hash of the labels.
 	// we set the client's role to this value in the node metadata. so the snapshot key in the cache
 	// should also be set to this value.
+	// KeyedByValidationInputs can add a final segment with the hash of ValidationInputs.
 	resourceName string
 }
 
@@ -58,11 +66,24 @@ func (c UniquelyConnectedClient) ResourceName() string {
 	return c.resourceName
 }
 
+// KeyedByValidationInputs returns c with a final segment in its resource name that
+// holds the hash of c.ValidationInputs. Proxies whose Envoys started with different
+// bootstraps then never share a client. It returns c unchanged when
+// c.ValidationInputs is nil.
+func (c UniquelyConnectedClient) KeyedByValidationInputs() UniquelyConnectedClient {
+	if c.ValidationInputs == nil {
+		return c
+	}
+	c.resourceName = fmt.Sprintf("%s%s%d", c.resourceName, KeyDelimiter, c.ValidationInputs.Hash())
+	return c
+}
+
 var _ krt.Equaler[UniquelyConnectedClient] = new(UniquelyConnectedClient)
 
 func (c UniquelyConnectedClient) Equals(k UniquelyConnectedClient) bool {
 	return c.Role == k.Role && c.Namespace == k.Namespace && c.Locality == k.Locality &&
-		c.KnowsLocalCluster == k.KnowsLocalCluster && maps.Equal(c.Labels, k.Labels) && c.resourceName == k.resourceName
+		c.KnowsLocalCluster == k.KnowsLocalCluster && maps.Equal(c.Labels, k.Labels) && c.resourceName == k.resourceName &&
+		c.ValidationInputs.Equals(k.ValidationInputs)
 }
 
 // GatewayNameFromLabels returns the Gateway name recorded on a pod or client,
