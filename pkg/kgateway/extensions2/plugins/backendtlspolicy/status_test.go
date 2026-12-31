@@ -151,6 +151,77 @@ func TestBuildDesiredPolicyStatusEmitsOnlyOwnedAncestors(t *testing.T) {
 	requireCondition(t, ours.Conditions, string(gwv1.BackendTLSPolicyConditionResolvedRefs), metav1.ConditionTrue, string(gwv1.BackendTLSPolicyReasonResolvedRefs))
 }
 
+func TestBuildDesiredPolicyStatusAncestorsDifferingOnlyByPort(t *testing.T) {
+	key := pluginreporter.PolicyKey{
+		Group:     gwv1.GroupVersion.Group,
+		Kind:      "BackendTLSPolicy",
+		Namespace: "default",
+		Name:      "tls-policy",
+	}
+	gatewayRef := func(port gwv1.PortNumber) gwv1.ParentReference {
+		return gwv1.ParentReference{
+			Group:     new(gwv1.Group(gwv1.GroupVersion.Group)),
+			Kind:      new(gwv1.Kind("Gateway")),
+			Namespace: new(gwv1.Namespace("default")),
+			Name:      gwv1.ObjectName("gw"),
+			Port:      new(port),
+		}
+	}
+
+	rm := reports.NewReportMap()
+	policyReporter := reports.NewReporter(&rm).Policy(key, 1)
+	policyReporter.AncestorRef(gatewayRef(80)).SetCondition(pluginreporter.PolicyCondition{
+		Type:   string(gwv1.PolicyConditionAccepted),
+		Status: metav1.ConditionTrue,
+		Reason: string(gwv1.PolicyReasonAccepted),
+	})
+	policyReporter.AncestorRef(gatewayRef(443)).SetCondition(pluginreporter.PolicyCondition{
+		Type:   string(gwv1.PolicyConditionAccepted),
+		Status: metav1.ConditionFalse,
+		Reason: string(gwv1.PolicyReasonConflicted),
+	})
+
+	transitionTime := metav1.NewTime(time.Unix(1, 0))
+	currentAncestor := func(port gwv1.PortNumber, status metav1.ConditionStatus, reason string) gwv1.PolicyAncestorStatus {
+		return gwv1.PolicyAncestorStatus{
+			AncestorRef:    gatewayRef(port),
+			ControllerName: gwv1.GatewayController("kgateway.dev/kgateway"),
+			Conditions: []metav1.Condition{{
+				Type:               string(gwv1.PolicyConditionAccepted),
+				Status:             status,
+				Reason:             reason,
+				LastTransitionTime: transitionTime,
+			}},
+		}
+	}
+
+	status := BuildDesiredPolicyStatus(rm.PolicyReport(key), &gwv1.BackendTLSPolicy{
+		ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name},
+		Status: gwv1.PolicyStatus{Ancestors: []gwv1.PolicyAncestorStatus{
+			currentAncestor(80, metav1.ConditionTrue, string(gwv1.PolicyReasonAccepted)),
+			currentAncestor(443, metav1.ConditionFalse, string(gwv1.PolicyReasonConflicted)),
+		}},
+	}, "kgateway.dev/kgateway")
+	require.NotNil(t, status)
+	require.Len(t, status.Ancestors, 2)
+
+	byPort := make(map[gwv1.PortNumber]gwv1.PolicyAncestorStatus, len(status.Ancestors))
+	for _, ancestor := range status.Ancestors {
+		require.NotNil(t, ancestor.AncestorRef.Port, "published ancestor must keep its port")
+		byPort[*ancestor.AncestorRef.Port] = ancestor
+	}
+	require.Contains(t, byPort, gwv1.PortNumber(80))
+	require.Contains(t, byPort, gwv1.PortNumber(443))
+	requireCondition(t, byPort[80].Conditions, string(gwv1.PolicyConditionAccepted), metav1.ConditionTrue, string(gwv1.PolicyReasonAccepted))
+	requireCondition(t, byPort[443].Conditions, string(gwv1.PolicyConditionAccepted), metav1.ConditionFalse, string(gwv1.PolicyReasonConflicted))
+	for _, ancestor := range status.Ancestors {
+		condition := findCondition(ancestor.Conditions, string(gwv1.PolicyConditionAccepted))
+		require.NotNil(t, condition)
+		require.True(t, condition.LastTransitionTime.Equal(&transitionTime),
+			"unchanged condition on port %d must keep its LastTransitionTime", *ancestor.AncestorRef.Port)
+	}
+}
+
 func TestBuildDesiredPolicyStatusLeavesAncestorCapToWriter(t *testing.T) {
 	key := pluginreporter.PolicyKey{
 		Group:     gwv1.GroupVersion.Group,

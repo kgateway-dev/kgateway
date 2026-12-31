@@ -1189,3 +1189,97 @@ func ls() *gwv1.ListenerSet {
 	}
 	return ls
 }
+
+func TestRouteStatusParentsDifferingOnlyByPort(t *testing.T) {
+	portRef := func(port gwv1.PortNumber) gwv1.ParentReference {
+		return gwv1.ParentReference{
+			Group:     new(gwv1.Group("gateway.networking.k8s.io")),
+			Kind:      new(gwv1.Kind("Gateway")),
+			Namespace: new(gwv1.Namespace("default")),
+			Name:      "kgateway-gtw",
+			Port:      new(port),
+		}
+	}
+	setAccepted := func(rr reporter.RouteReporter, ref gwv1.ParentReference, status metav1.ConditionStatus, reason gwv1.RouteConditionReason) {
+		rr.ParentRef(&ref).SetCondition(reporter.RouteCondition{
+			Type:   gwv1.RouteConditionAccepted,
+			Status: status,
+			Reason: reason,
+		})
+	}
+	acceptedByPort := func(g Gomega, parents []gwv1.RouteParentStatus) map[gwv1.PortNumber]metav1.ConditionStatus {
+		g.Expect(parents).To(HaveLen(2))
+		out := map[gwv1.PortNumber]metav1.ConditionStatus{}
+		for _, p := range parents {
+			g.Expect(p.ParentRef.Port).NotTo(BeNil(), "published parentRef should keep its port")
+			cond := meta.FindStatusCondition(p.Conditions, string(gwv1.RouteConditionAccepted))
+			g.Expect(cond).NotTo(BeNil())
+			out[*p.ParentRef.Port] = cond.Status
+		}
+		return out
+	}
+
+	t.Run("spec parentRefs differing only by port keep separate conditions", func(t *testing.T) {
+		g := NewWithT(t)
+		route := &gwv1.HTTPRoute{
+			ObjectMeta: metav1.ObjectMeta{Name: "route", Namespace: "default"},
+			Spec: gwv1.HTTPRouteSpec{CommonRouteSpec: gwv1.CommonRouteSpec{
+				ParentRefs: []gwv1.ParentReference{portRef(80), portRef(443)},
+			}},
+		}
+		rm := reports.NewReportMap()
+		rr := reports.NewReporter(&rm).Route(route)
+		setAccepted(rr, portRef(80), metav1.ConditionTrue, gwv1.RouteReasonAccepted)
+		setAccepted(rr, portRef(443), metav1.ConditionFalse, gwv1.RouteReasonNoMatchingListenerHostname)
+
+		status := rm.BuildRouteStatus(route, wellknown.DefaultGatewayControllerName)
+		g.Expect(acceptedByPort(g, status.Parents)).To(Equal(map[gwv1.PortNumber]metav1.ConditionStatus{
+			80:  metav1.ConditionTrue,
+			443: metav1.ConditionFalse,
+		}))
+	})
+
+	t.Run("delegatee route without spec parentRefs keeps ports", func(t *testing.T) {
+		g := NewWithT(t)
+		route := &gwv1.HTTPRoute{
+			ObjectMeta: metav1.ObjectMeta{Name: "child-route", Namespace: "default"},
+		}
+		rm := reports.NewReportMap()
+		rr := reports.NewReporter(&rm).Route(route)
+		setAccepted(rr, portRef(80), metav1.ConditionTrue, gwv1.RouteReasonAccepted)
+		setAccepted(rr, portRef(443), metav1.ConditionFalse, gwv1.RouteReasonNoMatchingListenerHostname)
+
+		status := rm.BuildRouteStatus(route, wellknown.DefaultGatewayControllerName)
+		g.Expect(acceptedByPort(g, status.Parents)).To(Equal(map[gwv1.PortNumber]metav1.ConditionStatus{
+			80:  metav1.ConditionTrue,
+			443: metav1.ConditionFalse,
+		}))
+	})
+
+	t.Run("policy ancestors differing only by port keep separate entries", func(t *testing.T) {
+		g := NewWithT(t)
+		rm := reports.NewReportMap()
+		key := reporter.PolicyKey{Group: "example.com", Kind: "Policy", Namespace: "default", Name: "example"}
+		pr := reports.NewReporter(&rm).Policy(key, 1)
+		pr.AncestorRef(portRef(80)).SetCondition(reporter.PolicyCondition{
+			Type: "Accepted", Status: metav1.ConditionTrue, Reason: "Accepted",
+		})
+		pr.AncestorRef(portRef(443)).SetCondition(reporter.PolicyCondition{
+			Type: "Accepted", Status: metav1.ConditionFalse, Reason: "Pending",
+		})
+
+		status := rm.BuildPolicyStatus(key, "example-controller", gwv1.PolicyStatus{})
+		g.Expect(status.Ancestors).To(HaveLen(2))
+		byPort := map[gwv1.PortNumber]metav1.ConditionStatus{}
+		for _, a := range status.Ancestors {
+			g.Expect(a.AncestorRef.Port).NotTo(BeNil(), "published ancestorRef should keep its port")
+			cond := meta.FindStatusCondition(a.Conditions, "Accepted")
+			g.Expect(cond).NotTo(BeNil())
+			byPort[*a.AncestorRef.Port] = cond.Status
+		}
+		g.Expect(byPort).To(Equal(map[gwv1.PortNumber]metav1.ConditionStatus{
+			80:  metav1.ConditionTrue,
+			443: metav1.ConditionFalse,
+		}))
+	})
+}
