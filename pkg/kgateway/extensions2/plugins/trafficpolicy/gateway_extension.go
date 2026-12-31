@@ -28,6 +28,7 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 	"istio.io/istio/pkg/kube/krt"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/utils/ptr"
 
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/utils"
@@ -461,6 +462,7 @@ func buildRateLimitFilter(providerName string, grpcService *envoycorev3.GrpcServ
 			TransportApiVersion: envoycorev3.ApiVersion_V3,
 		},
 		EnableXRatelimitHeaders: convertXRL(rateLimit.XRateLimitHeaders),
+		EnableRetryAfterHeader:  ptr.Deref(rateLimit.RetryAfterHeader, false),
 	}
 
 	// Set timeout (we expect it always to have a valid value or default due to CRD validation)

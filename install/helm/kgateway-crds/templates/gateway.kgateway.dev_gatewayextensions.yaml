@@ -2198,6 +2198,10 @@ spec:
                     maximum: 100
                     minimum: 0
                     type: integer
+                  retryAfterHeader:
+                    description: RetryAfterHeader emits a Retry-After header on rate-limited
+                      responses. Disabled by default.
+                    type: boolean
                   timeout:
                     default: 100ms
                     description: |-

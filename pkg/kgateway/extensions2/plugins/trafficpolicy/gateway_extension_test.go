@@ -176,6 +176,42 @@ func TestBuildRateLimitFilterRuntimeKeysAreScopedByProviderNotDomain(t *testing.
 		"same-domain providers must still get distinct runtime keys so one provider's override can't clobber another's")
 }
 
+func TestBuildRateLimitFilterRetryAfterHeader(t *testing.T) {
+	tests := []struct {
+		name             string
+		retryAfterHeader *bool
+		want             bool
+	}{
+		{
+			name:             "unset defaults to false",
+			retryAfterHeader: nil,
+			want:             false,
+		},
+		{
+			name:             "explicitly enabled",
+			retryAfterHeader: new(true),
+			want:             true,
+		},
+		{
+			name:             "explicitly disabled",
+			retryAfterHeader: new(false),
+			want:             false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			provider := &kgateway.RateLimitProvider{
+				Domain:           "api-gateway",
+				Timeout:          metav1.Duration{Duration: 100 * time.Millisecond},
+				RetryAfterHeader: tt.retryAfterHeader,
+			}
+			got := buildRateLimitFilter("default/full-ratelimit", &envoycorev3.GrpcService{}, provider)
+			assert.Equal(t, tt.want, got.EnableRetryAfterHeader)
+		})
+	}
+}
+
 func TestResolveExtHttpServiceSortsHeadersToAdd(t *testing.T) {
 	mock := krttest.NewMock(t, []any{
 		ir.NewBackendObjectIR(ir.ObjectSource{Kind: "Service", Namespace: "default", Name: "ext-authz"}, 9000, "", ""),
