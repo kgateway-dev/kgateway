@@ -1925,6 +1925,17 @@ func TestBasic(t *testing.T) {
 		})
 	})
 
+	t.Run("DFP Backend with BackendConfigPolicy DNS", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"dfp/dns.yaml"},
+			outputFile: "dfp/dns.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "example-gateway",
+			},
+		})
+	})
+
 	t.Run("Backend TLS Policy", func(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"backendtlspolicy/tls.yaml"},

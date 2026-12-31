@@ -176,8 +176,11 @@ spec:
                   rule: duration(self) >= duration('1ms')
               dns:
                 description: |-
-                  DNS contains DNS configuration. Note that this only applies to backends that resolve to Envoy DNS clusters, i.e.,
-                  Backends of type Static, AWS, or GCP.
+                  DNS contains DNS configuration. Note that this only applies to backends that resolve hostnames through DNS, i.e.,
+                  Backends of type Static, AWS, GCP, or DynamicForwardProxy. For a DynamicForwardProxy Backend, it applies to
+                  every host the proxy resolves. Envoy shares the cluster that resolves a host and port among all
+                  DynamicForwardProxy Backends on a Gateway, so Backends that reach the same destination should use the
+                  same DNS settings; otherwise the Backend that most recently resolved it decides them for all.
                 properties:
                   jitter:
                     description: |-
@@ -193,9 +196,9 @@ spec:
                     description: |-
                       LookupFamily selects the address families used to resolve this backend's
                       hostnames. It applies only to backends resolved through DNS, such as a
-                      Backend with a hostname, and has no effect on Kubernetes Services. When
-                      omitted, KGW_DNS_LOOKUP_FAMILY applies; its default, V4_PREFERRED, is
-                      equivalent to IPv4Preferred.
+                      Backend with a hostname or a DynamicForwardProxy Backend, and has no
+                      effect on Kubernetes Services. When omitted, KGW_DNS_LOOKUP_FAMILY applies;
+                      its default, V4_PREFERRED, is equivalent to IPv4Preferred.
 
                       For backends reached through DNS64/NAT64 without IPv4 egress, use IPv6Only
                       or IPv6Preferred so Envoy can use synthesized AAAA records. IPv4Preferred
