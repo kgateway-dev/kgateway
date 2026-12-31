@@ -406,6 +406,8 @@ func (p *trafficPolicyPluginGwPass) applyPerRouteSettings(spec trafficPolicySpec
 			continue
 		}
 		p.handlePerRoutePolicies(spec, route)
+		// Keep upgrade types already set by a more specific policy.
+		applyHTTPUpgrade(spec.httpUpgrade, route.GetRoute(), false)
 	}
 }
 
@@ -438,6 +440,7 @@ func (p *trafficPolicyPluginGwPass) ApplyForRoute(pCtx *ir.RouteContext, outputR
 	}
 
 	p.handlePerRoutePolicies(policy.spec, outputRoute)
+	applyHTTPUpgrade(policy.spec.httpUpgrade, outputRoute.GetRoute(), true)
 	// Stat prefix is set on the Route itself (not the RouteAction) and needs the
 	// route metadata from pCtx to resolve its template, so it is applied here
 	// rather than in handlePerRoutePolicies.
@@ -846,8 +849,6 @@ func (p *trafficPolicyPluginGwPass) handlePerRoutePolicies(
 
 	// Apply route-level tracing overrides
 	p.handleRouteTracing(spec, out)
-
-	applyHTTPUpgrade(spec.httpUpgrade, action)
 }
 
 func applyRetryPolicy(retry *retryIR, out *envoyroutev3.Route) {
