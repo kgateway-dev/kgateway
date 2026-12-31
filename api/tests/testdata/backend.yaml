@@ -1,5 +1,5 @@
 # Backend: enforce ExactlyOneOf for backend type
-_err: 'exactly one of the fields in [aws static dynamicForwardProxy gcp priorityGroups] must be set'
+_err: 'exactly one of the fields in [aws static dynamicForwardProxy gcp priorityGroups internalListener] must be set'
 apiVersion: gateway.kgateway.dev/v1alpha1
 kind: Backend
 metadata:

@@ -50,7 +50,7 @@ const (
 // +kubebuilder:validation:XValidation:message="dynamicForwardProxy backend must be specified when type is 'DynamicForwardProxy'",rule="!has(self.type) || (self.type == 'DynamicForwardProxy' ? has(self.dynamicForwardProxy) : true)"
 // +kubebuilder:validation:XValidation:message="gcp backend must be specified when type is 'GCP'",rule="!has(self.type) || (self.type == 'GCP' ? has(self.gcp) : true)"
 // +kubebuilder:validation:XValidation:message="priorityGroups backend must be specified when type is 'PriorityGroups'",rule="!has(self.type) || (self.type == 'PriorityGroups' ? has(self.priorityGroups) : true)"
-// +kubebuilder:validation:ExactlyOneOf=aws;static;dynamicForwardProxy;gcp;priorityGroups
+// +kubebuilder:validation:ExactlyOneOf=aws;static;dynamicForwardProxy;gcp;priorityGroups;internalListener
 type BackendSpec struct {
 	// Type indicates the type of the backend to be used.
 	// +kubebuilder:validation:Enum=AWS;Static;DynamicForwardProxy;GCP;PriorityGroups
@@ -81,7 +81,34 @@ type BackendSpec struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
 	PriorityGroups []PriorityGroup `json:"priorityGroups,omitempty"`
+	// InternalListener forwards requests to an internal listener of the Gateway
+	// that the referencing route is attached to. The listener must use the
+	// kgateway.dev/InternalHTTP protocol. Only HTTPRoute and GRPCRoute rules may
+	// reference a Backend of this type.
+	// +optional
+	InternalListener *InternalListenerBackend `json:"internalListener,omitempty"`
 }
+
+// InternalHTTPProtocolType is the protocol that declares an HTTP listener as an
+// Envoy internal listener. It binds no socket and is reachable only through a
+// Backend that references it.
+const InternalHTTPProtocolType gwv1.ProtocolType = "kgateway.dev/InternalHTTP"
+
+// InternalListenerBackend targets an internal listener in the same proxy.
+type InternalListenerBackend struct {
+	// ListenerRef identifies the internal listener by the Gateway or ListenerSet
+	// that declares it and the name of the listener within that resource. A
+	// resource in another namespace requires a ReferenceGrant.
+	// +required
+	ListenerRef InternalListenerReference `json:"listenerRef"`
+}
+
+// InternalListenerReference identifies one listener of a Gateway or ListenerSet.
+//
+// +kubebuilder:validation:XValidation:message="listenerRef must reference a Gateway or a ListenerSet",rule="(self.group == 'gateway.networking.k8s.io' && (self.kind == 'Gateway' || self.kind == 'ListenerSet')) || (self.group == 'gateway.networking.x-k8s.io' && self.kind == 'XListenerSet')"
+// +kubebuilder:validation:XValidation:message="sectionName must be specified for an internal listener reference",rule="has(self.sectionName)"
+// +kubebuilder:validation:XValidation:message="port must not be specified for an internal listener reference",rule="!has(self.port)"
+type InternalListenerReference gwv1.ParentReference
 
 // PriorityGroup defines one failover priority level of a priority groups backend.
 //
