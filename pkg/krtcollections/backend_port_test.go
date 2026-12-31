@@ -114,10 +114,10 @@ func TestGetBackendFromRefPortErrors(t *testing.T) {
 			wantErr: "Service default/nope not found",
 		},
 		{
-			// no port in the ref: must not report "port 0 not defined"
+			// foo exists but the ref has no port: must not report "port 0 not defined"
 			name:    "service no port",
-			ref:     gwv1.BackendObjectReference{Name: "nope"},
-			wantErr: "Service default/nope not found",
+			ref:     gwv1.BackendObjectReference{Name: "foo"},
+			wantErr: "Service default/foo not found",
 		},
 		{
 			// resolved through the alias index, so the error must name ServiceEntry
