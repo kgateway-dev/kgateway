@@ -10,7 +10,6 @@ import (
 
 	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	envoyroutev3 "github.com/envoyproxy/go-control-plane/envoy/config/route/v3"
-	envoytracev3 "github.com/envoyproxy/go-control-plane/envoy/config/trace/v3"
 	grpcstatsv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/grpc_stats/v3"
 	healthcheckv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/health_check/v3"
 	envoy_hcm "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/network/http_connection_manager/v3"
@@ -68,7 +67,8 @@ type HttpListenerPolicyIr struct {
 	// Since the gateway name can only be determined during translation, the tracing config is split into the provider
 	// and the actual config. During translation, the default serviceName is set if not already provided
 	// and the final config is then marshalled.
-	tracingProvider               *envoytracev3.OpenTelemetryConfig
+	// tracingProvider is an *envoytracev3.OpenTelemetryConfig or an *envoytracev3.DatadogConfig.
+	tracingProvider               proto.Message
 	tracingConfig                 *envoy_hcm.HttpConnectionManager_Tracing
 	localReplyConfig              *envoy_hcm.LocalReplyConfig
 	acceptHttp10                  *bool

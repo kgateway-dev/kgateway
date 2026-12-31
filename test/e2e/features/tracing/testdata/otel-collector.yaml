@@ -14,6 +14,9 @@ data:
           grpc:
             include_metadata: true
             endpoint: 0.0.0.0:4317
+      # Datadog trace intake (/v0.4/traces), for Envoy's Datadog tracer.
+      datadog:
+        endpoint: 0.0.0.0:8126
     processors:
     exporters:
       debug:
@@ -26,7 +29,7 @@ data:
           processors: []
           exporters: [debug]
         traces:
-          receivers: [otlp]
+          receivers: [otlp, datadog]
           processors: []
           exporters: [debug]
       telemetry:
@@ -60,6 +63,7 @@ spec:
         memory: 400Mi
     ports: # Comment out ports for platforms as needed.
     - containerPort: 4317 # Default gRPC endpoint for OpenTelemetry receiver.
+    - containerPort: 8126 # Datadog trace intake.
     volumeMounts:
     - name: otel-collector-config-vol
       mountPath: /conf
@@ -86,5 +90,9 @@ spec:
     protocol: TCP
     targetPort: 4317
     appProtocol: grpc
+  - name: datadog # Datadog trace intake; Envoy's Datadog tracer sends HTTP/1.1.
+    port: 8126
+    protocol: TCP
+    targetPort: 8126
   selector:
     app.kubernetes.io/name: otel-collector

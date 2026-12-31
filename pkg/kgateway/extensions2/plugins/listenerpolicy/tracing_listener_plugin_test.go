@@ -3,6 +3,7 @@ package listenerpolicy
 import (
 	"context"
 	"testing"
+	"time"
 
 	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	envoytracev3 "github.com/envoyproxy/go-control-plane/envoy/config/trace/v3"
@@ -530,6 +531,98 @@ func TestTracingConverter(t *testing.T) {
 					SpawnUpstreamSpan: &wrapperspb.BoolValue{Value: true},
 				},
 			},
+			{
+				name: "Datadog minimal config",
+				config: &kgateway.Tracing{
+					Provider: kgateway.TracingProvider{
+						Datadog: &kgateway.DatadogTracingConfig{
+							BackendRef: gwv1.BackendRef{
+								BackendObjectReference: gwv1.BackendObjectReference{
+									Name: "test-service",
+								},
+							},
+						},
+					},
+				},
+				expected: &envoy_hcm.HttpConnectionManager_Tracing{
+					Provider: &envoytracev3.Tracing_Http{
+						Name: "envoy.tracers.datadog",
+						ConfigType: &envoytracev3.Tracing_Http_TypedConfig{
+							TypedConfig: mustMessageToAny(t, &envoytracev3.DatadogConfig{
+								CollectorCluster:  "backend_default_test-service_0",
+								CollectorHostname: "otel-collector.default.svc.cluster.local",
+								ServiceName:       "gw.default",
+							}),
+						},
+					},
+				},
+			},
+			{
+				name: "Datadog full config",
+				config: &kgateway.Tracing{
+					Provider: kgateway.TracingProvider{
+						Datadog: &kgateway.DatadogTracingConfig{
+							BackendRef: gwv1.BackendRef{
+								BackendObjectReference: gwv1.BackendObjectReference{
+									Name: "test-service",
+								},
+							},
+							ServiceName:       new("my-gateway"),
+							CollectorHostname: new("datadog-agent"),
+							RemoteConfig: &kgateway.DatadogRemoteConfig{
+								PollingInterval: &metav1.Duration{Duration: 30 * time.Second},
+							},
+						},
+					},
+					RandomSampling:    new(int32(100)),
+					SpawnUpstreamSpan: new(true),
+				},
+				expected: &envoy_hcm.HttpConnectionManager_Tracing{
+					Provider: &envoytracev3.Tracing_Http{
+						Name: "envoy.tracers.datadog",
+						ConfigType: &envoytracev3.Tracing_Http_TypedConfig{
+							TypedConfig: mustMessageToAny(t, &envoytracev3.DatadogConfig{
+								CollectorCluster:  "backend_default_test-service_0",
+								CollectorHostname: "datadog-agent",
+								ServiceName:       "my-gateway",
+								RemoteConfig: &envoytracev3.DatadogRemoteConfig{
+									PollingInterval: durationpb.New(30 * time.Second),
+								},
+							}),
+						},
+					},
+					RandomSampling:    &typev3.Percent{Value: 100},
+					SpawnUpstreamSpan: &wrapperspb.BoolValue{Value: true},
+				},
+			},
+			{
+				name: "Datadog remote config with default polling interval",
+				config: &kgateway.Tracing{
+					Provider: kgateway.TracingProvider{
+						Datadog: &kgateway.DatadogTracingConfig{
+							BackendRef: gwv1.BackendRef{
+								BackendObjectReference: gwv1.BackendObjectReference{
+									Name: "test-service",
+								},
+							},
+							RemoteConfig: &kgateway.DatadogRemoteConfig{},
+						},
+					},
+				},
+				expected: &envoy_hcm.HttpConnectionManager_Tracing{
+					Provider: &envoytracev3.Tracing_Http{
+						Name: "envoy.tracers.datadog",
+						ConfigType: &envoytracev3.Tracing_Http_TypedConfig{
+							TypedConfig: mustMessageToAny(t, &envoytracev3.DatadogConfig{
+								CollectorCluster:  "backend_default_test-service_0",
+								CollectorHostname: "otel-collector.default.svc.cluster.local",
+								ServiceName:       "gw.default",
+								RemoteConfig:      &envoytracev3.DatadogRemoteConfig{},
+							}),
+						},
+					},
+				},
+			},
 		}
 		for _, tc := range testCases {
 			_, cancel := context.WithCancel(context.Background())
@@ -547,7 +640,7 @@ func TestTracingConverter(t *testing.T) {
 					tc.config,
 					&backend,
 				)
-				updateTracingConfig(&ir.HcmContext{
+				config = updateTracingConfig(&ir.HcmContext{
 					Gateway: ir.GatewayIR{
 						SourceObject: &ir.Gateway{
 							ObjectSource: ir.ObjectSource{
@@ -571,4 +664,41 @@ func TestTracingConverter(t *testing.T) {
 			})
 		}
 	})
+}
+
+// A policy IR is shared by every Gateway it attaches to, so the per-Gateway default
+// service name must not leak from one Gateway's translation into the next.
+func TestUpdateTracingConfigDoesNotMutateIR(t *testing.T) {
+	backend := ir.NewBackendObjectIR(ir.ObjectSource{
+		Kind:      "Backend",
+		Name:      "datadog-agent",
+		Namespace: "default",
+	}, 0, "", "")
+	provider, config, err := translateTracing(&kgateway.Tracing{
+		Provider: kgateway.TracingProvider{
+			Datadog: &kgateway.DatadogTracingConfig{
+				BackendRef: gwv1.BackendRef{BackendObjectReference: gwv1.BackendObjectReference{Name: "datadog-agent"}},
+			},
+		},
+	}, &backend)
+	require.NoError(t, err)
+
+	serviceName := func(gwName string) string {
+		out := updateTracingConfig(&ir.HcmContext{
+			Gateway: ir.GatewayIR{
+				SourceObject: &ir.Gateway{
+					ObjectSource: ir.ObjectSource{Namespace: "default", Name: gwName},
+					Obj:          &gwv1.Gateway{},
+				},
+			},
+		}, provider, config)
+		dd := &envoytracev3.DatadogConfig{}
+		require.NoError(t, out.GetProvider().GetTypedConfig().UnmarshalTo(dd))
+		return dd.GetServiceName()
+	}
+
+	assert.Equal(t, "gw-1.default", serviceName("gw-1"))
+	assert.Equal(t, "gw-2.default", serviceName("gw-2"))
+	assert.Empty(t, provider.(*envoytracev3.DatadogConfig).GetServiceName(), "the IR provider must not be changed")
+	assert.Nil(t, config.GetProvider(), "the IR tracing config must not be changed")
 }

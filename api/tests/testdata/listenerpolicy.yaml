@@ -265,3 +265,73 @@ spec:
                 port: 4317
         spawnUpstreamSpan: true
         operation: "%REQ(:METHOD)% %REQ(:AUTHORITY)%"
+---
+# ListenerPolicy: valid datadog tracing provider
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: listener-policy-tracing-datadog-valid
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: test-gateway
+  default:
+    httpSettings:
+      tracing:
+        provider:
+          datadog:
+            backendRef:
+              name: datadog-agent
+              port: 8126
+            serviceName: my-gateway
+            collectorHostname: datadog-agent
+            remoteConfig:
+              pollingInterval: 30s
+---
+# ListenerPolicy: invalid tracing provider - openTelemetry and datadog both set
+_err: "spec.default.httpSettings.tracing.provider: Too many: 2: must have at most 1 item"
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: listener-policy-tracing-two-providers
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: test-gateway
+  default:
+    httpSettings:
+      tracing:
+        provider:
+          openTelemetry:
+            grpcService:
+              backendRef:
+                name: otel-collector
+                port: 4317
+          datadog:
+            backendRef:
+              name: datadog-agent
+              port: 8126
+---
+# ListenerPolicy: invalid datadog remoteConfig pollingInterval - below 1s
+_err: pollingInterval must be at least 1s
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: listener-policy-tracing-datadog-polling-too-short
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: test-gateway
+  default:
+    httpSettings:
+      tracing:
+        provider:
+          datadog:
+            backendRef:
+              name: datadog-agent
+              port: 8126
+            remoteConfig:
+              pollingInterval: 500ms

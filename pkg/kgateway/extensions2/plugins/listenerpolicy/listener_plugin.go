@@ -399,8 +399,7 @@ func (p *listenerPolicyPluginGwPass) ApplyHCM(
 	out.AccessLog = append(out.GetAccessLog(), accessLogs...)
 
 	// translate tracing configuration
-	updateTracingConfig(pCtx, policy.tracingProvider, policy.tracingConfig)
-	out.Tracing = policy.tracingConfig
+	out.Tracing = updateTracingConfig(pCtx, policy.tracingProvider, policy.tracingConfig)
 
 	if policy.localReplyConfig != nil {
 		out.LocalReplyConfig = policy.localReplyConfig

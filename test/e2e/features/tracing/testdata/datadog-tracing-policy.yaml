@@ -1,0 +1,22 @@
+# Datadog tracer on gw, with the default propagation styles.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: tracing-policy-datadog
+  namespace: default
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: gw
+  default:
+    httpSettings:
+      tracing:
+        provider:
+          datadog:
+            serviceName: dd-service
+            backendRef:
+              name: otel-collector
+              namespace: default
+              port: 8126
+        spawnUpstreamSpan: true

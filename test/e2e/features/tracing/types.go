@@ -20,6 +20,8 @@ var (
 	policySecureManifest        = filepath.Join(fsutils.MustGetThisDir(), "testdata", "tracing-policy-secure.yaml")
 	routeTracingPolicyManifest  = filepath.Join(fsutils.MustGetThisDir(), "testdata", "route-tracing-policy.yaml")
 	routeTracingDisableManifest = filepath.Join(fsutils.MustGetThisDir(), "testdata", "route-tracing-disable-policy.yaml")
+	datadogPolicyManifest       = filepath.Join(fsutils.MustGetThisDir(), "testdata", "datadog-tracing-policy.yaml")
+	datadogB3Manifest           = filepath.Join(fsutils.MustGetThisDir(), "testdata", "datadog-b3.yaml")
 
 	// collector Pods (and the Services in front of them) in the default namespace
 	otelCollectorPod       = "otel-collector"
@@ -53,6 +55,12 @@ var (
 		},
 		"TestRouteTracingDisable": {
 			Manifests: []string{policyManifest, routeTracingDisableManifest},
+		},
+		"TestDatadogTracing": {
+			Manifests: []string{datadogPolicyManifest},
+		},
+		"TestDatadogTracingB3": {
+			Manifests: []string{datadogB3Manifest},
 		},
 	}
 )
