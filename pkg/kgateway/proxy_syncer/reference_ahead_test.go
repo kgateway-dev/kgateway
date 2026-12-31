@@ -2,9 +2,9 @@ package proxy_syncer
 
 import (
 	"context"
-	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	envoylistenerv3 "github.com/envoyproxy/go-control-plane/envoy/config/listener/v3"
@@ -41,25 +41,28 @@ func publishedListenerVersionOf(t *testing.T, pt *ProxyTranslator) string {
 // cluster publishes the cluster at once and holds the routing types until its
 // window closes. It checks cached snapshots, not wire order.
 func TestReferenceAheadDeliversTheClusterBeforeTheRoute(t *testing.T) {
-	pt := newReferenceAheadTranslator(t, 80*time.Millisecond)
-	ctx := context.Background()
+	synctest.Test(t, func(t *testing.T) {
+		const window = 80 * time.Millisecond
+		pt := newReferenceAheadTranslator(t, window)
+		ctx := context.Background()
 
-	pt.syncXds(ctx, routedClusterWrapperV("v1", "old"))
-	require.Equal(t, "v1", publishedListenerVersionOf(t, pt))
+		pt.syncXds(ctx, routedClusterWrapperV("v1", "old"))
+		require.Equal(t, "v1", publishedListenerVersionOf(t, pt))
 
-	// Retarget onto a cluster never sent to this client.
-	pt.syncXds(ctx, routedClusterWrapperV("v2", "old", "new"))
+		// Retarget onto a cluster never sent to this client.
+		pt.syncXds(ctx, routedClusterWrapperV("v2", "old", "new"))
 
-	assert.ElementsMatch(t, []string{"old", "new"}, publishedClusterNames(t, pt),
-		"the new destination must be delivered immediately")
-	assert.Equal(t, "v1", publishedListenerVersionOf(t, pt),
-		"the routing types must stay at the version the client already has until the cluster has landed")
+		assert.ElementsMatch(t, []string{"old", "new"}, publishedClusterNames(t, pt),
+			"the new destination must be delivered immediately")
+		advanceFakeClock(window - time.Nanosecond)
+		assert.Equal(t, "v1", publishedListenerVersionOf(t, pt),
+			"the routing types must stay at the version the client already has until the cluster has landed")
 
-	require.Eventually(t, func() bool {
-		return publishedListenerVersionOf(t, pt) == "v2"
-	}, 2*time.Second, 5*time.Millisecond,
-		"the hold must release on its own window, not wait for the publish budget")
-	assert.ElementsMatch(t, []string{"old", "new"}, publishedClusterNames(t, pt))
+		advanceFakeClock(time.Nanosecond)
+		require.Equal(t, "v2", publishedListenerVersionOf(t, pt),
+			"the hold must release on its own window, not wait for the publish budget")
+		assert.ElementsMatch(t, []string{"old", "new"}, publishedClusterNames(t, pt))
+	})
 }
 
 // TestReferenceAheadIsDisabledByZero: a 0 window publishes cluster and route
@@ -136,36 +139,44 @@ func TestReferenceAheadWindowIsPerCluster(t *testing.T) {
 // TestReferenceAheadHoldIsBoundedByTheBudget: a window longer than the budget
 // still releases at the budget.
 func TestReferenceAheadHoldIsBoundedByTheBudget(t *testing.T) {
-	translator := NewProxyTranslator(newTestSnapshotCache(t), stubPriorXDS{has: true}, 60*time.Millisecond, true, scopedClustersWithReferenceAhead(time.Hour))
-	pt := &translator
-	ctx := context.Background()
+	synctest.Test(t, func(t *testing.T) {
+		const budget = 60 * time.Millisecond
+		translator := NewProxyTranslator(newTestSnapshotCache(t), stubPriorXDS{has: true}, budget, true, scopedClustersWithReferenceAhead(time.Hour))
+		pt := &translator
+		ctx := context.Background()
 
-	pt.syncXds(ctx, routedClusterWrapperV("v1", "old"))
-	pt.syncXds(ctx, routedClusterWrapperV("v2", "old", "new"))
-	require.Equal(t, "v1", publishedListenerVersionOf(t, pt))
+		pt.syncXds(ctx, routedClusterWrapperV("v1", "old"))
+		pt.syncXds(ctx, routedClusterWrapperV("v2", "old", "new"))
+		advanceFakeClock(budget - time.Nanosecond)
+		require.Equal(t, "v1", publishedListenerVersionOf(t, pt))
 
-	require.Eventually(t, func() bool {
-		return publishedListenerVersionOf(t, pt) == "v2"
-	}, 2*time.Second, 5*time.Millisecond,
-		"a reference-ahead window longer than the budget must still release at the budget")
+		advanceFakeClock(time.Nanosecond)
+		require.Equal(t, "v2", publishedListenerVersionOf(t, pt),
+			"a reference-ahead window longer than the budget must still release at the budget")
+	})
 }
 
 // A rebuild inside the window keeps the routes held: being in the published
 // snapshot means installed, not applied.
 func TestReferenceAheadHoldSurvivesARebuildInsideTheWindow(t *testing.T) {
-	pt := newReferenceAheadTranslator(t, 150*time.Millisecond)
-	ctx := context.Background()
+	synctest.Test(t, func(t *testing.T) {
+		const window = 150 * time.Millisecond
+		pt := newReferenceAheadTranslator(t, window)
+		ctx := context.Background()
 
-	pt.syncXds(ctx, routedClusterWrapperV("v1", "old"))
-	pt.syncXds(ctx, routedClusterWrapperV("v2", "old", "new"))
-	require.Equal(t, "v1", publishedListenerVersionOf(t, pt))
+		pt.syncXds(ctx, routedClusterWrapperV("v1", "old"))
+		pt.syncXds(ctx, routedClusterWrapperV("v2", "old", "new"))
+		require.Equal(t, "v1", publishedListenerVersionOf(t, pt))
 
-	rebuilt := routedClusterWrapperV("v3", "old", "new")
-	rebuilt.snap.Resources[envoycachetypes.Endpoint].Version = "v3-endpoints"
-	pt.syncXds(ctx, rebuilt)
-	assert.Equal(t, "v1", publishedListenerVersionOf(t, pt), "the routes stay held for the new cluster's window")
+		rebuilt := routedClusterWrapperV("v3", "old", "new")
+		rebuilt.snap.Resources[envoycachetypes.Endpoint].Version = "v3-endpoints"
+		pt.syncXds(ctx, rebuilt)
+		advanceFakeClock(window - time.Nanosecond)
+		assert.Equal(t, "v1", publishedListenerVersionOf(t, pt), "the routes stay held for the new cluster's window")
 
-	require.Eventually(t, func() bool { return publishedListenerVersionOf(t, pt) == "v3" }, 2*time.Second, 5*time.Millisecond)
+		advanceFakeClock(time.Nanosecond)
+		require.Equal(t, "v3", publishedListenerVersionOf(t, pt))
+	})
 }
 
 // A new cluster only a listener filter names (ext_authz, say) holds the
@@ -228,110 +239,126 @@ func TestReferenceAheadAppliesToDeferredBuilds(t *testing.T) {
 // Each hold reason keeps its own deadline: an unready flip joining a short
 // reference-ahead hold waits for its budget, not the window.
 func TestHoldDeadlinePerReason_UnreadyFlipOutlastsTheAheadWindow(t *testing.T) {
-	translator := NewProxyTranslator(newTestSnapshotCache(t), stubPriorXDS{has: true}, 600*time.Millisecond, true,
-		scopedClustersWithReferenceAhead(50*time.Millisecond))
-	pt := &translator
-	t.Cleanup(func() { pt.gate.clientDeparted(publishGateTestClient) })
-	ctx := context.Background()
+	synctest.Test(t, func(t *testing.T) {
+		const budget = 600 * time.Millisecond
+		translator := NewProxyTranslator(newTestSnapshotCache(t), stubPriorXDS{has: true}, budget, true,
+			scopedClustersWithReferenceAhead(50*time.Millisecond))
+		pt := &translator
+		t.Cleanup(func() { pt.gate.clientDeparted(publishGateTestClient) })
+		ctx := context.Background()
 
-	pt.syncXds(ctx, routedBuild(t, "v1", "old", "old"))
-	pt.syncXds(ctx, routedBuild(t, "v2", "new", "old", "new")) // reference-ahead hold
-	require.Equal(t, "v1", publishedListenerVersionOf(t, pt))
+		pt.syncXds(ctx, routedBuild(t, "v1", "old", "old"))
+		pt.syncXds(ctx, routedBuild(t, "v2", "new", "old", "new")) // reference-ahead hold
+		require.Equal(t, "v1", publishedListenerVersionOf(t, pt))
 
-	unready := routedBuild(t, "v3", "unready", "old", "new", "unready")
-	unready.missingEndpointsReferenced = []string{"unready"}
-	unready.synthesizedEndpoints = []string{"unready"}
-	pt.syncXds(ctx, unready)
+		unready := routedBuild(t, "v3", "unready", "old", "new", "unready")
+		unready.missingEndpointsReferenced = []string{"unready"}
+		unready.synthesizedEndpoints = []string{"unready"}
+		pt.syncXds(ctx, unready)
 
-	time.Sleep(250 * time.Millisecond) // well past the 50ms window
-	assert.Equal(t, "v1", publishedListenerVersionOf(t, pt), "the unready flip is held for its budget, not the window")
-	require.Eventually(t, func() bool { return publishedListenerVersionOf(t, pt) == "v3" }, 2*time.Second, 10*time.Millisecond,
-		"the budget still releases it")
+		advanceFakeClock(budget - time.Nanosecond) // well past the 50ms window
+		assert.Equal(t, "v1", publishedListenerVersionOf(t, pt), "the unready flip is held for its budget, not the window")
+		advanceFakeClock(time.Nanosecond)
+		require.Equal(t, "v3", publishedListenerVersionOf(t, pt),
+			"the budget still releases it")
+	})
 }
 
 // Conversely, once the unready cluster becomes ready, the hold releases at the
 // open window, not the unready budget.
 func TestHoldDeadlinePerReason_ReadyFlipReleasesAtTheAheadWindow(t *testing.T) {
-	translator := NewProxyTranslator(newTestSnapshotCache(t), stubPriorXDS{has: true}, time.Hour, true,
-		scopedClustersWithReferenceAhead(100*time.Millisecond))
-	pt := &translator
-	t.Cleanup(func() { pt.gate.clientDeparted(publishGateTestClient) })
-	ctx := context.Background()
+	synctest.Test(t, func(t *testing.T) {
+		const window = 100 * time.Millisecond
+		translator := NewProxyTranslator(newTestSnapshotCache(t), stubPriorXDS{has: true}, time.Hour, true,
+			scopedClustersWithReferenceAhead(window))
+		pt := &translator
+		t.Cleanup(func() { pt.gate.clientDeparted(publishGateTestClient) })
+		ctx := context.Background()
 
-	pt.syncXds(ctx, routedBuild(t, "v1", "old", "old"))
-	unready := routedBuild(t, "v2", "new", "old", "new")
-	unready.missingEndpointsReferenced = []string{"new"}
-	unready.synthesizedEndpoints = []string{"new"}
-	pt.syncXds(ctx, unready)
-	require.Equal(t, "v1", publishedListenerVersionOf(t, pt))
+		pt.syncXds(ctx, routedBuild(t, "v1", "old", "old"))
+		unready := routedBuild(t, "v2", "new", "old", "new")
+		unready.missingEndpointsReferenced = []string{"new"}
+		unready.synthesizedEndpoints = []string{"new"}
+		pt.syncXds(ctx, unready)
+		require.Equal(t, "v1", publishedListenerVersionOf(t, pt))
 
-	pt.syncXds(ctx, routedBuild(t, "v3", "new", "old", "new")) // endpoints derived
-	require.Eventually(t, func() bool { return publishedListenerVersionOf(t, pt) == "v3" }, 2*time.Second, 10*time.Millisecond,
-		"once only the reference-ahead window holds, it releases at the window, not the 1h budget")
+		pt.syncXds(ctx, routedBuild(t, "v3", "new", "old", "new")) // endpoints derived
+		advanceFakeClock(window)
+		require.Equal(t, "v3", publishedListenerVersionOf(t, pt),
+			"once only the reference-ahead window holds, it releases at the window, not the 1h budget")
+	})
 }
 
 // Windows closing on their own are not a bounded publish. A budget-capped one
 // counts as reference_ahead, not flip_release, which means a cluster never
 // became ready.
 func TestReferenceAheadReleaseIsNotABudgetExpiry(t *testing.T) {
-	const metricName = "kgateway_xds_snapshot_perclient_bounded_publishes_total"
-	ctx := context.Background()
-	reset := func() {
-		ResetMetrics()
-		for _, mode := range []string{boundedPublishFlipRelease, boundedPublishReferenceAhead} {
-			snapshotPerClientBoundedPublishesTotal.Add(0, labelsWith("mode", mode)...)
+	synctest.Test(t, func(t *testing.T) {
+		const metricName = "kgateway_xds_snapshot_perclient_bounded_publishes_total"
+		ctx := context.Background()
+		reset := func() {
+			ResetMetrics()
+			for _, mode := range []string{boundedPublishFlipRelease, boundedPublishReferenceAhead} {
+				snapshotPerClientBoundedPublishesTotal.Add(0, labelsWith("mode", mode)...)
+			}
 		}
-	}
-	bounded := func(mode string) float64 {
-		t.Helper()
-		return metricstest.MustGatherMetrics(t).MustGetMetricValueByLabels(metricName, labelsWith("mode", mode))
-	}
+		bounded := func(mode string) float64 {
+			t.Helper()
+			return metricstest.MustGatherMetrics(t).MustGetMetricValueByLabels(metricName, labelsWith("mode", mode))
+		}
 
-	reset()
-	pt := newReferenceAheadTranslator(t, 30*time.Millisecond)
-	pt.syncXds(ctx, routedClusterWrapperV("v1", "old"))
-	pt.syncXds(ctx, routedClusterWrapperV("v2", "old", "new"))
-	require.Eventually(t, func() bool { return publishedListenerVersionOf(t, pt) == "v2" }, 2*time.Second, 5*time.Millisecond)
-	assert.Zero(t, bounded(boundedPublishFlipRelease), "a window closing is not a cluster that never became ready")
-	assert.Zero(t, bounded(boundedPublishReferenceAhead), "nor a budget expiry")
+		reset()
+		const window = 30 * time.Millisecond
+		pt := newReferenceAheadTranslator(t, window)
+		pt.syncXds(ctx, routedClusterWrapperV("v1", "old"))
+		pt.syncXds(ctx, routedClusterWrapperV("v2", "old", "new"))
+		advanceFakeClock(window)
+		require.Equal(t, "v2", publishedListenerVersionOf(t, pt))
+		assert.Zero(t, bounded(boundedPublishFlipRelease), "a window closing is not a cluster that never became ready")
+		assert.Zero(t, bounded(boundedPublishReferenceAhead), "nor a budget expiry")
 
-	reset()
-	translator := NewProxyTranslator(newTestSnapshotCache(t), stubPriorXDS{has: true}, 30*time.Millisecond, true, scopedClustersWithReferenceAhead(time.Hour))
-	capped := &translator
-	capped.syncXds(ctx, routedClusterWrapperV("v1", "old"))
-	capped.syncXds(ctx, routedClusterWrapperV("v2", "old", "new"))
-	require.Eventually(t, func() bool { return publishedListenerVersionOf(t, capped) == "v2" }, 2*time.Second, 5*time.Millisecond)
-	assert.Equal(t, float64(1), bounded(boundedPublishReferenceAhead), "the budget cutting a window short is counted, under its own mode")
-	assert.Zero(t, bounded(boundedPublishFlipRelease))
+		reset()
+		const budget = 30 * time.Millisecond
+		translator := NewProxyTranslator(newTestSnapshotCache(t), stubPriorXDS{has: true}, budget, true, scopedClustersWithReferenceAhead(time.Hour))
+		capped := &translator
+		capped.syncXds(ctx, routedClusterWrapperV("v1", "old"))
+		capped.syncXds(ctx, routedClusterWrapperV("v2", "old", "new"))
+		advanceFakeClock(budget)
+		require.Equal(t, "v2", publishedListenerVersionOf(t, capped))
+		assert.Equal(t, float64(1), bounded(boundedPublishReferenceAhead), "the budget cutting a window short is counted, under its own mode")
+		assert.Zero(t, bounded(boundedPublishFlipRelease))
+	})
 }
 
 // A de-reference grace (20ms) closing during a reference-ahead hold (1h) must
 // not release the retarget: the prune repeats the full hold decision.
 func TestDereferencePruneKeepsAReferenceAheadHold(t *testing.T) {
-	scoping := scopedClustersWithReferenceAhead(time.Hour)
-	scoping.dereferenceGrace = 20 * time.Millisecond
-	translator := NewProxyTranslator(newTestSnapshotCache(t), stubPriorXDS{has: true}, time.Hour, true, scoping)
-	pt := &translator
-	t.Cleanup(func() { pt.gate.clientDeparted(publishGateTestClient) })
-	ctx := context.Background()
+	synctest.Test(t, func(t *testing.T) {
+		scoping := scopedClustersWithReferenceAhead(time.Hour)
+		scoping.dereferenceGrace = 20 * time.Millisecond
+		translator := NewProxyTranslator(newTestSnapshotCache(t), stubPriorXDS{has: true}, time.Hour, true, scoping)
+		pt := &translator
+		t.Cleanup(func() { pt.gate.clientDeparted(publishGateTestClient) })
+		ctx := context.Background()
 
-	pt.syncXds(ctx, routedBuild(t, "v1", "old", "old"))
-	heldRoutes := servedSnapshot(t, pt).GetVersion(resourcev3.RouteType)
-	// old is de-referenced and new is new to the client; the retarget is held.
-	pt.syncXds(ctx, routedBuild(t, "v2", "new", "new"))
-	require.Equal(t, "v1", publishedListenerVersionOf(t, pt), "the retarget is held")
+		pt.syncXds(ctx, routedBuild(t, "v1", "old", "old"))
+		heldRoutes := servedSnapshot(t, pt).GetVersion(resourcev3.RouteType)
+		// old is de-referenced and new is new to the client; the retarget is held.
+		pt.syncXds(ctx, routedBuild(t, "v2", "new", "new"))
+		require.Equal(t, "v1", publishedListenerVersionOf(t, pt), "the retarget is held")
 
-	time.Sleep(150 * time.Millisecond) // well past old's de-reference grace
-	served := servedSnapshot(t, pt)
-	assert.Equal(t, "v1", served.GetVersion(resourcev3.ListenerType), "the grace closing must not release the held listeners")
-	assert.Equal(t, heldRoutes, served.GetVersion(resourcev3.RouteType), "nor the held routes")
-	assert.ElementsMatch(t, []string{"old", "new"}, publishedClusterNames(t, pt),
-		"the held routes' destination stays published with the new cluster")
-	pt.gate.mu.Lock()
-	held := pt.gate.pendingFlips[publishGateTestClient] != nil
-	pt.gate.mu.Unlock()
-	assert.True(t, held, "the hold is still pending its own release")
-	assertSnapshotCoherent(t, served)
+		advanceFakeClock(150 * time.Millisecond) // well past old's de-reference grace
+		served := servedSnapshot(t, pt)
+		assert.Equal(t, "v1", served.GetVersion(resourcev3.ListenerType), "the grace closing must not release the held listeners")
+		assert.Equal(t, heldRoutes, served.GetVersion(resourcev3.RouteType), "nor the held routes")
+		assert.ElementsMatch(t, []string{"old", "new"}, publishedClusterNames(t, pt),
+			"the held routes' destination stays published with the new cluster")
+		pt.gate.mu.Lock()
+		held := pt.gate.pendingFlips[publishGateTestClient] != nil
+		pt.gate.mu.Unlock()
+		assert.True(t, held, "the hold is still pending its own release")
+		assertSnapshotCoherent(t, served)
+	})
 }
 
 // The de-reference grace runs from the publish that ships the routes no longer
@@ -339,55 +366,58 @@ func TestDereferencePruneKeepsAReferenceAheadHold(t *testing.T) {
 // from the held build, the grace (400ms) would leave old only 100ms after the
 // route update.
 func TestDereferenceGraceStartsWhenAReferenceAheadHoldReleases(t *testing.T) {
-	scoping := scopedClustersWithReferenceAhead(300 * time.Millisecond)
-	scoping.dereferenceGrace = 400 * time.Millisecond
-	translator := NewProxyTranslator(newTestSnapshotCache(t), stubPriorXDS{has: true}, time.Hour, true, scoping)
-	pt := &translator
-	t.Cleanup(func() { pt.gate.clientDeparted(publishGateTestClient) })
-	ctx := context.Background()
+	synctest.Test(t, func(t *testing.T) {
+		const window, grace = 300 * time.Millisecond, 400 * time.Millisecond
+		scoping := scopedClustersWithReferenceAhead(window)
+		scoping.dereferenceGrace = grace
+		translator := NewProxyTranslator(newTestSnapshotCache(t), stubPriorXDS{has: true}, time.Hour, true, scoping)
+		pt := &translator
+		t.Cleanup(func() { pt.gate.clientDeparted(publishGateTestClient) })
+		ctx := context.Background()
 
-	pt.syncXds(ctx, routedBuild(t, "v1", "old", "old"))
-	pt.syncXds(ctx, routedBuild(t, "v2", "new", "new")) // retarget: held for new's window
-	require.Equal(t, "v1", publishedListenerVersionOf(t, pt), "the retarget is held")
+		pt.syncXds(ctx, routedBuild(t, "v1", "old", "old"))
+		pt.syncXds(ctx, routedBuild(t, "v2", "new", "new")) // retarget: held for new's window
+		require.Equal(t, "v1", publishedListenerVersionOf(t, pt), "the retarget is held")
 
-	require.Eventually(t, func() bool { return publishedListenerVersionOf(t, pt) == "v2" }, 2*time.Second, 5*time.Millisecond)
-	shipped := time.Now()
-	time.Sleep(200 * time.Millisecond)
-	if time.Since(shipped) < 400*time.Millisecond {
+		advanceFakeClock(window)
+		require.Equal(t, "v2", publishedListenerVersionOf(t, pt))
+		advanceFakeClock(grace - time.Nanosecond)
 		assert.Contains(t, publishedClusterNames(t, pt), "old",
 			"old must stay for its whole grace after the routes that stop naming it ship")
-	}
-	require.Eventually(t, func() bool { return !slices.Contains(publishedClusterNames(t, pt), "old") }, 2*time.Second, 5*time.Millisecond,
-		"old still leaves once its grace closes")
+		advanceFakeClock(time.Nanosecond)
+		require.NotContains(t, publishedClusterNames(t, pt), "old",
+			"old still leaves once its grace closes")
+	})
 }
 
 // The same for a flip held on an unready cluster: the grace (400ms) opens when
 // the flip publishes, not when the held build dropped the cluster.
 func TestDereferenceGraceStartsWhenAHeldFlipPublishes(t *testing.T) {
-	translator := NewProxyTranslator(newTestSnapshotCache(t), stubPriorXDS{has: true}, time.Hour, true,
-		scopedClustersWithGrace(400*time.Millisecond))
-	pt := &translator
-	t.Cleanup(func() { pt.gate.clientDeparted(publishGateTestClient) })
-	ctx := context.Background()
+	synctest.Test(t, func(t *testing.T) {
+		const grace = 400 * time.Millisecond
+		translator := NewProxyTranslator(newTestSnapshotCache(t), stubPriorXDS{has: true}, time.Hour, true,
+			scopedClustersWithGrace(grace))
+		pt := &translator
+		t.Cleanup(func() { pt.gate.clientDeparted(publishGateTestClient) })
+		ctx := context.Background()
 
-	pt.syncXds(ctx, routedBuild(t, "v1", "old", "old"))
-	unready := routedBuild(t, "v2", "new", "new")
-	unready.missingEndpointsReferenced = []string{"new"}
-	unready.synthesizedEndpoints = []string{"new"}
-	pt.syncXds(ctx, unready)
-	require.Equal(t, "v1", publishedListenerVersionOf(t, pt), "the flip onto an unready cluster is held")
+		pt.syncXds(ctx, routedBuild(t, "v1", "old", "old"))
+		unready := routedBuild(t, "v2", "new", "new")
+		unready.missingEndpointsReferenced = []string{"new"}
+		unready.synthesizedEndpoints = []string{"new"}
+		pt.syncXds(ctx, unready)
+		require.Equal(t, "v1", publishedListenerVersionOf(t, pt), "the flip onto an unready cluster is held")
 
-	time.Sleep(300 * time.Millisecond)
-	pt.syncXds(ctx, routedBuild(t, "v3", "new", "new")) // new is ready: the flip publishes
-	shipped := time.Now()
-	require.Equal(t, "v3", publishedListenerVersionOf(t, pt))
-	time.Sleep(200 * time.Millisecond)
-	if time.Since(shipped) < 400*time.Millisecond {
+		advanceFakeClock(300 * time.Millisecond)
+		pt.syncXds(ctx, routedBuild(t, "v3", "new", "new")) // new is ready: the flip publishes
+		require.Equal(t, "v3", publishedListenerVersionOf(t, pt))
+		advanceFakeClock(grace - time.Nanosecond)
 		assert.Contains(t, publishedClusterNames(t, pt), "old",
 			"old must stay for its whole grace after the routes that stop naming it ship")
-	}
-	require.Eventually(t, func() bool { return !slices.Contains(publishedClusterNames(t, pt), "old") }, 2*time.Second, 5*time.Millisecond,
-		"old still leaves once its grace closes")
+		advanceFakeClock(time.Nanosecond)
+		require.NotContains(t, publishedClusterNames(t, pt), "old",
+			"old still leaves once its grace closes")
+	})
 }
 
 // Enabling a CONNECT tunnel on a routed backend adds the proxy's cluster, so
@@ -419,22 +449,28 @@ func TestReferenceAheadHoldPublishesTheListenersItsClustersNeed(t *testing.T) {
 // window: retarget onto b, revert, and retarget onto b again inside b's
 // window, and the second retarget waits for the rest of the window.
 func TestReferenceAheadWindowSurvivesARevertWhileTheClusterIsPublished(t *testing.T) {
-	scoping := scopedClustersWithReferenceAhead(500 * time.Millisecond)
-	scoping.dereferenceGrace = time.Hour
-	translator := NewProxyTranslator(newTestSnapshotCache(t), stubPriorXDS{has: true}, time.Hour, true, scoping)
-	pt := &translator
-	t.Cleanup(func() { pt.gate.clientDeparted(publishGateTestClient) })
-	ctx := context.Background()
+	synctest.Test(t, func(t *testing.T) {
+		const window = 500 * time.Millisecond
+		scoping := scopedClustersWithReferenceAhead(window)
+		scoping.dereferenceGrace = time.Hour
+		translator := NewProxyTranslator(newTestSnapshotCache(t), stubPriorXDS{has: true}, time.Hour, true, scoping)
+		pt := &translator
+		t.Cleanup(func() { pt.gate.clientDeparted(publishGateTestClient) })
+		ctx := context.Background()
 
-	pt.syncXds(ctx, routedBuild(t, "v1", "a", "a"))
-	pt.syncXds(ctx, routedBuild(t, "v2", "b", "b")) // b's window opens; the retarget is held
-	require.Equal(t, "v1", publishedListenerVersionOf(t, pt))
-	pt.syncXds(ctx, routedBuild(t, "v3", "a", "a")) // revert: b stays published through its grace
-	require.Equal(t, "v3", publishedListenerVersionOf(t, pt))
-	require.Contains(t, publishedClusterNames(t, pt), "b")
+		pt.syncXds(ctx, routedBuild(t, "v1", "a", "a"))
+		pt.syncXds(ctx, routedBuild(t, "v2", "b", "b")) // b's window opens; the retarget is held
+		require.Equal(t, "v1", publishedListenerVersionOf(t, pt))
+		pt.syncXds(ctx, routedBuild(t, "v3", "a", "a")) // revert: b stays published through its grace
+		require.Equal(t, "v3", publishedListenerVersionOf(t, pt))
+		require.Contains(t, publishedClusterNames(t, pt), "b")
 
-	pt.syncXds(ctx, routedBuild(t, "v4", "b", "b"))
-	assert.Equal(t, "v3", publishedListenerVersionOf(t, pt), "the second retarget waits for the rest of b's window")
-	require.Eventually(t, func() bool { return publishedListenerVersionOf(t, pt) == "v4" }, 3*time.Second, 5*time.Millisecond,
-		"and publishes when it closes")
+		advanceFakeClock(window / 2)
+		pt.syncXds(ctx, routedBuild(t, "v4", "b", "b"))
+		advanceFakeClock(window/2 - time.Nanosecond)
+		assert.Equal(t, "v3", publishedListenerVersionOf(t, pt), "the second retarget waits for the rest of b's window")
+		advanceFakeClock(time.Nanosecond)
+		require.Equal(t, "v4", publishedListenerVersionOf(t, pt),
+			"and publishes when it closes")
+	})
 }

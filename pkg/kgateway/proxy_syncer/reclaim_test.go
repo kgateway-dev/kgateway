@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
@@ -59,84 +60,87 @@ func (f *fakeReclaim) reclaimedNodes() []string {
 }
 
 func TestReclaim_DepartedEntryClearedAfterGrace(t *testing.T) {
-	const reclaimedMetric = "kgateway_xds_snapshot_perclient_reclaimed_total"
-	ResetMetrics()
-	shortenReclaimGrace(t, 30*time.Millisecond)
-	f := newFakeReclaim()
-	r := newSnapshotReclaimer(f.reclaim)
+	synctest.Test(t, func(t *testing.T) {
+		const reclaimedMetric = "kgateway_xds_snapshot_perclient_reclaimed_total"
+		ResetMetrics()
+		const grace = 30 * time.Millisecond
+		shortenReclaimGrace(t, grace)
+		f := newFakeReclaim()
+		r := newSnapshotReclaimer(f.reclaim)
 
-	r.clientDeparted("c1")
-	assert.Empty(t, f.reclaimedNodes(), "must not reclaim before the grace period")
+		r.clientDeparted("c1")
+		advanceFakeClock(grace - time.Nanosecond)
+		assert.Empty(t, f.reclaimedNodes(), "must not reclaim before the grace period")
 
-	require.Eventually(t, func() bool {
-		return len(f.reclaimedNodes()) == 1
-	}, 2*time.Second, 5*time.Millisecond, "departed client's entry must be reclaimed after the grace period")
-	assert.Equal(t, []string{"c1"}, f.reclaimedNodes())
+		advanceFakeClock(time.Nanosecond)
+		require.Equal(t, []string{"c1"}, f.reclaimedNodes(), "departed client's entry must be reclaimed after the grace period")
 
-	// ResetMetrics creates the series at 0, and the fake records the reclaim
-	// before it is counted, so wait for the value rather than the series.
-	assert.EventuallyWithT(t, func(c *assert.CollectT) {
-		metricstest.MustGatherMetrics(c).AssertMetric(reclaimedMetric, &metricstest.ExpectedMetricValueTest{
+		// The reclaim is counted.
+		metricstest.MustGatherMetrics(t).AssertMetric(reclaimedMetric, &metricstest.ExpectedMetricValueTest{
 			Test: metricstest.Equal(1),
 		})
-	}, 2*time.Second, 5*time.Millisecond, "the reclaim is counted")
+	})
 }
 
 func TestReclaim_ReconnectWithinGraceCancels(t *testing.T) {
-	shortenReclaimGrace(t, 40*time.Millisecond)
-	f := newFakeReclaim()
-	r := newSnapshotReclaimer(f.reclaim)
+	synctest.Test(t, func(t *testing.T) {
+		shortenReclaimGrace(t, 40*time.Millisecond)
+		f := newFakeReclaim()
+		r := newSnapshotReclaimer(f.reclaim)
 
-	r.clientDeparted("c1")
-	r.clientConnected("c1")
+		r.clientDeparted("c1")
+		r.clientConnected("c1")
 
-	time.Sleep(120 * time.Millisecond)
-	assert.Empty(t, f.reclaimedNodes(), "a client that reconnected within the grace period must not be reclaimed")
+		advanceFakeClock(120 * time.Millisecond)
+		assert.Empty(t, f.reclaimedNodes(), "a client that reconnected within the grace period must not be reclaimed")
+	})
 }
 
 func TestReclaim_FireTimeDecisionWins(t *testing.T) {
-	// A reconnect event may lag admission; synchronous state at expiry must win.
-	shortenReclaimGrace(t, 30*time.Millisecond)
-	f := newFakeReclaim()
-	r := newSnapshotReclaimer(f.reclaim)
+	synctest.Test(t, func(t *testing.T) {
+		// A reconnect event may lag admission; synchronous state at expiry must win.
+		shortenReclaimGrace(t, 30*time.Millisecond)
+		f := newFakeReclaim()
+		r := newSnapshotReclaimer(f.reclaim)
 
-	r.clientDeparted("c1")
-	f.setConnected("c1", true) // reconnected, but clientConnected never called
+		r.clientDeparted("c1")
+		f.setConnected("c1", true) // reconnected, but clientConnected never called
 
-	time.Sleep(120 * time.Millisecond)
-	assert.Empty(t, f.reclaimedNodes(), "a client connected at fire time must not be reclaimed")
+		advanceFakeClock(120 * time.Millisecond)
+		assert.Empty(t, f.reclaimedNodes(), "a client connected at fire time must not be reclaimed")
+	})
 }
 
 func TestReclaim_DuplicateDepartsArmOneTimer(t *testing.T) {
-	shortenReclaimGrace(t, 30*time.Millisecond)
-	f := newFakeReclaim()
-	r := newSnapshotReclaimer(f.reclaim)
+	synctest.Test(t, func(t *testing.T) {
+		shortenReclaimGrace(t, 30*time.Millisecond)
+		f := newFakeReclaim()
+		r := newSnapshotReclaimer(f.reclaim)
 
-	r.clientDeparted("c1")
-	r.clientDeparted("c1")
-	r.clientDeparted("c1")
+		r.clientDeparted("c1")
+		r.clientDeparted("c1")
+		r.clientDeparted("c1")
 
-	require.Eventually(t, func() bool {
-		return len(f.reclaimedNodes()) >= 1
-	}, 2*time.Second, 5*time.Millisecond)
-	time.Sleep(80 * time.Millisecond)
-	assert.Len(t, f.reclaimedNodes(), 1, "duplicate departure events must not produce duplicate reclaims")
+		advanceFakeClock(110 * time.Millisecond) // well past the grace
+		assert.Len(t, f.reclaimedNodes(), 1, "duplicate departure events must not produce duplicate reclaims")
+	})
 }
 
 func TestReclaim_IndependentClients(t *testing.T) {
-	shortenReclaimGrace(t, 30*time.Millisecond)
-	f := newFakeReclaim()
-	r := newSnapshotReclaimer(f.reclaim)
+	synctest.Test(t, func(t *testing.T) {
+		const grace = 30 * time.Millisecond
+		shortenReclaimGrace(t, grace)
+		f := newFakeReclaim()
+		r := newSnapshotReclaimer(f.reclaim)
 
-	r.clientDeparted("gone")
-	r.clientDeparted("back")
-	r.clientConnected("back")
+		r.clientDeparted("gone")
+		r.clientDeparted("back")
+		r.clientConnected("back")
 
-	require.Eventually(t, func() bool {
-		return len(f.reclaimedNodes()) == 1
-	}, 2*time.Second, 5*time.Millisecond)
-	assert.Equal(t, []string{"gone"}, f.reclaimedNodes(),
-		"only the still-departed client is reclaimed")
+		advanceFakeClock(2 * grace)
+		assert.Equal(t, []string{"gone"}, f.reclaimedNodes(),
+			"only the still-departed client is reclaimed")
+	})
 }
 
 // stubConnections supplies synchronous state for reclaimDeparted tests.
@@ -177,21 +181,24 @@ func TestReclaimDeparted(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Run("connected client keeps its entry and its watches", func(t *testing.T) {
-		cache := envoycache.NewSnapshotCache(true, envoycache.IDHash{}, nil)
-		responses := openClusterWatch(t, cache, node)
+		synctest.Test(t, func(t *testing.T) {
+			cache := envoycache.NewSnapshotCache(true, envoycache.IDHash{}, nil)
+			responses := openClusterWatch(t, cache, node)
 
-		gate := newPublishGateTestTranslator(t, false, 0).gate
-		assert.False(t, gate.reclaimDeparted(cache, node, stubConnections{connected: true}))
-		_, err := cache.GetSnapshot(node)
-		require.NoError(t, err, "a connected client's snapshot must survive")
+			gate := newPublishGateTestTranslator(t, false, 0).gate
+			assert.False(t, gate.reclaimDeparted(cache, node, stubConnections{connected: true}))
+			_, err := cache.GetSnapshot(node)
+			require.NoError(t, err, "a connected client's snapshot must survive")
 
-		require.NoError(t, gate.publish(context.Background(), cache, XdsSnapWrapper{proxyKey: node, snap: v2}))
-		select {
-		case resp := <-responses:
-			assert.Equal(t, "v2", resp.GetResponseVersion())
-		case <-time.After(time.Second):
-			t.Fatal("the connected client's watch must still be answered")
-		}
+			require.NoError(t, gate.publish(context.Background(), cache, XdsSnapWrapper{proxyKey: node, snap: v2}))
+			synctest.Wait()
+			select {
+			case resp := <-responses:
+				assert.Equal(t, "v2", resp.GetResponseVersion())
+			default:
+				t.Fatal("the connected client's watch must still be answered")
+			}
+		})
 	})
 
 	t.Run("departed client's entry is cleared", func(t *testing.T) {
@@ -209,35 +216,40 @@ func TestReclaimDeparted(t *testing.T) {
 	// ClearSnapshot drops open watches, so reclaim must exclude admission or it
 	// can strand a connected stream.
 	t.Run("clearing under a connected stream strands its watch", func(t *testing.T) {
-		cache := envoycache.NewSnapshotCache(true, envoycache.IDHash{}, nil)
-		responses := openClusterWatch(t, cache, node)
+		synctest.Test(t, func(t *testing.T) {
+			cache := envoycache.NewSnapshotCache(true, envoycache.IDHash{}, nil)
+			responses := openClusterWatch(t, cache, node)
 
-		cache.ClearSnapshot(node)
-		require.NoError(t, cache.SetSnapshot(context.Background(), node, v2))
-		select {
-		case resp := <-responses:
-			t.Fatalf("unexpected response %q: ClearSnapshot no longer drops open watches; revisit reclaimDeparted", resp.GetResponseVersion())
-		case <-time.After(100 * time.Millisecond):
-		}
+			cache.ClearSnapshot(node)
+			require.NoError(t, cache.SetSnapshot(context.Background(), node, v2))
+			advanceFakeClock(100 * time.Millisecond)
+			select {
+			case resp := <-responses:
+				t.Fatalf("unexpected response %q: ClearSnapshot no longer drops open watches; revisit reclaimDeparted", resp.GetResponseVersion())
+			default:
+			}
+		})
 	})
 }
 
 // Publication after departure can recreate a reclaimed entry. The gate
 // must re-arm reclamation for that entry too.
 func TestReclaim_PublishAfterDepartureRearms(t *testing.T) {
-	shortenReclaimGrace(t, 20*time.Millisecond)
-	const node = "c1"
-	pt := newPublishGateTestTranslator(t, false, 0)
-	reclaimer := newSnapshotReclaimer(func(name string) bool {
-		return pt.gate.reclaimDeparted(pt.xdsCache, name, stubConnections{})
-	})
-	pt.gate.afterPublish = reclaimer.clientDeparted // the client is no longer in the connected set
+	synctest.Test(t, func(t *testing.T) {
+		const grace = 20 * time.Millisecond
+		shortenReclaimGrace(t, grace)
+		const node = "c1"
+		pt := newPublishGateTestTranslator(t, false, 0)
+		reclaimer := newSnapshotReclaimer(func(name string) bool {
+			return pt.gate.reclaimDeparted(pt.xdsCache, name, stubConnections{})
+		})
+		pt.gate.afterPublish = reclaimer.clientDeparted // the client is no longer in the connected set
 
-	snap, err := envoycache.NewSnapshot("v1", map[envoyresourcev3.Type][]envoycachetypes.Resource{envoyresourcev3.ClusterType: {}})
-	require.NoError(t, err)
-	require.NoError(t, pt.gate.publish(context.Background(), pt.xdsCache, XdsSnapWrapper{proxyKey: node, snap: snap}))
-	require.Eventually(t, func() bool {
-		_, err := pt.xdsCache.GetSnapshot(node)
-		return err != nil
-	}, 2*time.Second, 5*time.Millisecond, "the entry the late publish re-created must be reclaimed")
+		snap, err := envoycache.NewSnapshot("v1", map[envoyresourcev3.Type][]envoycachetypes.Resource{envoyresourcev3.ClusterType: {}})
+		require.NoError(t, err)
+		require.NoError(t, pt.gate.publish(context.Background(), pt.xdsCache, XdsSnapWrapper{proxyKey: node, snap: snap}))
+		advanceFakeClock(grace)
+		_, err = pt.xdsCache.GetSnapshot(node)
+		require.Error(t, err, "the entry the late publish re-created must be reclaimed")
+	})
 }

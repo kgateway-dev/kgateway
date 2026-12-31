@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	envoyclusterv3 "github.com/envoyproxy/go-control-plane/envoy/config/cluster/v3"
@@ -214,33 +215,35 @@ func TestCarryDoesNotReviveAnErroredDependency(t *testing.T) {
 // tunneled cluster is no longer carried, and neither is anything carried for
 // it. A recovered build publishes its own resources, with the build's versions.
 func TestCarryDependenciesEndWithTheCarry(t *testing.T) {
-	ResetMetrics()
-	pt := newPublishGateTestTranslator(t, false, time.Hour)
-	pt.gate.warmWithholdBound = 100 * time.Millisecond
-	t.Cleanup(func() { pt.gate.clientDeparted(publishGateTestClient) })
-	ctx := context.Background()
+	synctest.Test(t, func(t *testing.T) {
+		ResetMetrics()
+		pt := newPublishGateTestTranslator(t, false, time.Hour)
+		pt.gate.warmWithholdBound = 100 * time.Millisecond
+		t.Cleanup(func() { pt.gate.clientDeparted(publishGateTestClient) })
+		ctx := context.Background()
 
-	pt.syncXds(ctx, tunnelBuild{version: "v1", withTunnel: true, withProxy: true, secretValue: "s1"}.wrapper(t))
-	pt.syncXds(ctx, tunnelBuild{version: "v2"}.wrapper(t, "x"))
-	require.True(t, hasResource(servedSnapshot(t, pt).Resources[envoycachetypes.Listener].Items, "tunnel_x"))
+		pt.syncXds(ctx, tunnelBuild{version: "v1", withTunnel: true, withProxy: true, secretValue: "s1"}.wrapper(t))
+		pt.syncXds(ctx, tunnelBuild{version: "v2"}.wrapper(t, "x"))
+		require.True(t, hasResource(servedSnapshot(t, pt).Resources[envoycachetypes.Listener].Items, "tunnel_x"))
 
-	time.Sleep(150 * time.Millisecond)
-	pt.syncXds(ctx, tunnelBuild{version: "v3"}.wrapper(t, "x"))
-	served := servedSnapshot(t, pt)
-	for rt, name := range map[envoycachetypes.ResponseType]string{
-		envoycachetypes.Cluster:  "x",
-		envoycachetypes.Listener: "tunnel_x",
-		envoycachetypes.Secret:   "tunnel_x/h",
-	} {
-		assert.False(t, hasResource(served.Resources[rt].Items, name), "%s is not carried past the bound", name)
-	}
-	assert.False(t, hasResource(served.Resources[envoycachetypes.Cluster].Items, "proxy"), "nor the proxy it pulled in")
+		advanceFakeClock(150 * time.Millisecond)
+		pt.syncXds(ctx, tunnelBuild{version: "v3"}.wrapper(t, "x"))
+		served := servedSnapshot(t, pt)
+		for rt, name := range map[envoycachetypes.ResponseType]string{
+			envoycachetypes.Cluster:  "x",
+			envoycachetypes.Listener: "tunnel_x",
+			envoycachetypes.Secret:   "tunnel_x/h",
+		} {
+			assert.False(t, hasResource(served.Resources[rt].Items, name), "%s is not carried past the bound", name)
+		}
+		assert.False(t, hasResource(served.Resources[envoycachetypes.Cluster].Items, "proxy"), "nor the proxy it pulled in")
 
-	recovered := tunnelBuild{version: "v4", withTunnel: true, withProxy: true, secretValue: "s2"}
-	pt.syncXds(ctx, recovered.wrapper(t))
-	served = servedSnapshot(t, pt)
-	assert.Equal(t, "v4", served.GetVersion(envoyresourcev3.ListenerType))
-	assert.Equal(t, "v4", served.GetVersion(envoyresourcev3.SecretType))
+		recovered := tunnelBuild{version: "v4", withTunnel: true, withProxy: true, secretValue: "s2"}
+		pt.syncXds(ctx, recovered.wrapper(t))
+		served = servedSnapshot(t, pt)
+		assert.Equal(t, "v4", served.GetVersion(envoyresourcev3.ListenerType))
+		assert.Equal(t, "v4", served.GetVersion(envoyresourcev3.SecretType))
+	})
 }
 
 // TestCarryDependencyCyclesEnd: listeners that route between carried clusters
