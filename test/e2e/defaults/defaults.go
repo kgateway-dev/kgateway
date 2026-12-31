@@ -61,6 +61,19 @@ var (
 		},
 	}
 
+	// H2cFramesManifest deploys h2c-frames, a backend whose response body arrives in
+	// the DATA frames the request asks for. See the manifest for its parameters.
+	H2cFramesManifest = filepath.Join(fsutils.MustGetThisDir(), "testdata", "h2c_frames.yaml")
+
+	H2cFramesLabelSelector = fmt.Sprintf("%s=%s", WellKnownAppLabel, "h2c-frames")
+
+	H2cFramesService = &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "h2c-frames",
+			Namespace: "default",
+		},
+	}
+
 	TcpEchoPod = &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "tcp-echo",

@@ -1,31 +1,52 @@
 package stringutils_test
 
 import (
-	. "github.com/onsi/ginkgo/v2"
+	"testing"
+
 	. "github.com/onsi/gomega"
 
 	. "github.com/kgateway-dev/kgateway/v2/pkg/utils/stringutils"
 )
 
-var _ = Describe("StringUtils", func() {
-	DescribeTable("DeleteOneByValue", func(array []string, value string, expected []string) {
-		Expect(DeleteOneByValue(array, value)).To(Equal(expected))
-	},
-		Entry("Empty", []string{}, "", []string{}),
-		Entry("Empty Array", []string{}, "one", []string{}),
-		Entry("Empty Value", []string{"one", "two", "three"}, "", []string{"one", "two", "three"}),
-		Entry("basic one", []string{"one", "two", "three"}, "one", []string{"two", "three"}),
-		Entry("basic two", []string{"one", "two", "three"}, "two", []string{"one", "three"}),
-		Entry("basic three", []string{"one", "two", "three"}, "three", []string{"one", "two"}),
-		Entry("Only once", []string{"one", "two", "one", "three"}, "one", []string{"two", "one", "three"}),
-		Entry("Not Found", []string{"one", "two", "three"}, "four", []string{"one", "two", "three"}),
-	)
+func TestDeleteOneByValue(t *testing.T) {
+	tests := []struct {
+		name     string
+		array    []string
+		value    string
+		expected []string
+	}{
+		{"Empty", []string{}, "", []string{}},
+		{"Empty Array", []string{}, "one", []string{}},
+		{"Empty Value", []string{"one", "two", "three"}, "", []string{"one", "two", "three"}},
+		{"basic one", []string{"one", "two", "three"}, "one", []string{"two", "three"}},
+		{"basic two", []string{"one", "two", "three"}, "two", []string{"one", "three"}},
+		{"basic three", []string{"one", "two", "three"}, "three", []string{"one", "two"}},
+		{"Only once", []string{"one", "two", "one", "three"}, "one", []string{"two", "one", "three"}},
+		{"Not Found", []string{"one", "two", "three"}, "four", []string{"one", "two", "three"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewWithT(t)
+			g.Expect(DeleteOneByValue(tt.array, tt.value)).To(Equal(tt.expected))
+		})
+	}
+}
 
-	DescribeTable("TruncateMaxLength", func(val string, maxLen int, want string) {
-		Expect(TruncateMaxLength(val, maxLen)).To(Equal(want))
-	},
-		Entry("Smaller", "abc", 10, "abc"),
-		Entry("Same", "abc", 3, "abc"),
-		Entry("Longer", "abcdefgh", 3, "abc"),
-	)
-})
+func TestTruncateMaxLength(t *testing.T) {
+	tests := []struct {
+		name   string
+		val    string
+		maxLen int
+		want   string
+	}{
+		{"Smaller", "abc", 10, "abc"},
+		{"Same", "abc", 3, "abc"},
+		{"Longer", "abcdefgh", 3, "abc"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewWithT(t)
+			g.Expect(TruncateMaxLength(tt.val, tt.maxLen)).To(Equal(tt.want))
+		})
+	}
+}

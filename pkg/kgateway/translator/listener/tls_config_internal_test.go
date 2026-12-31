@@ -2,22 +2,27 @@ package listener
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 	"istio.io/istio/pkg/kube/krt"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	k8scert "k8s.io/client-go/util/cert"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/kgateway-dev/kgateway/v2/api/annotations"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/query"
+	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/query/mocks"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/translator/sslutils"
+	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/wellknown"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
 	"github.com/kgateway-dev/kgateway/v2/pkg/reports"
 )
@@ -94,7 +99,7 @@ func TestTranslateTLSConfigVerifySubjectAltNamesRequiresCA(t *testing.T) {
 			}
 			l := ir.Listener{
 				Listener: gwv1.Listener{Name: "https", Protocol: gwv1.HTTPSProtocolType, Port: 443, TLS: tls},
-				Parent:   gw,
+				Parent:   gw, ParentGVK: wellknown.GatewayGVK,
 			}
 
 			tlsConfig, err := translateTLSConfig(krt.TestingDummyContext{}, context.Background(), l, tls, queries, &ir.Gateway{
@@ -126,6 +131,43 @@ func TestTranslateTLSConfigVerifySubjectAltNamesRequiresCA(t *testing.T) {
 			assert.Equal(t, []string{"alt.example.com"}, tlsConfig.VerifySubjectAltNames)
 			require.NotNil(t, tlsConfig.ClientCertificateValidation, "the CA should be in the IR")
 			assert.Len(t, tlsConfig.ClientCertificateValidation.CACertificates, 1)
+		})
+	}
+}
+
+// TestTranslateTLSConfigLooksUpSecretsAsParentKind checks that a listener's certificate refs are
+// resolved from the kind in the IR. The kind decides which ReferenceGrants allow a cross-namespace
+// ref, and the parent objects here carry no TypeMeta, as when they come from a typed informer.
+func TestTranslateTLSConfigLooksUpSecretsAsParentKind(t *testing.T) {
+	meta := metav1.ObjectMeta{Name: "parent", Namespace: "default"}
+	ls := &gwv1.ListenerSet{ObjectMeta: meta}
+	tests := []struct {
+		gvk    schema.GroupVersionKind
+		parent client.Object
+	}{
+		{gvk: wellknown.GatewayGVK, parent: &gwv1.Gateway{ObjectMeta: meta}},
+		{gvk: wellknown.ListenerSetGVK, parent: ls},
+		{gvk: wellknown.XListenerSetGVK, parent: ls},
+	}
+	for _, tt := range tests {
+		t.Run(tt.gvk.Kind, func(t *testing.T) {
+			tls := &gwv1.ListenerTLSConfig{
+				Mode:            new(gwv1.TLSModeTerminate),
+				CertificateRefs: []gwv1.SecretObjectReference{{Name: "server-cert"}},
+			}
+			l := ir.Listener{
+				Listener:  gwv1.Listener{Name: "https", Protocol: gwv1.HTTPSProtocolType, Port: 443, TLS: tls},
+				Parent:    tt.parent,
+				ParentGVK: tt.gvk,
+			}
+			lookupErr := errors.New("stop after the lookup")
+			queries := mocks.NewMockGatewayQueries(gomock.NewController(t))
+			queries.EXPECT().
+				GetSecretForRef(gomock.Any(), gomock.Any(), tt.gvk.GroupKind(), "default", tls.CertificateRefs[0]).
+				Return(nil, lookupErr)
+
+			_, err := translateTLSConfig(krt.TestingDummyContext{}, context.Background(), l, tls, queries, &ir.Gateway{})
+			require.ErrorIs(t, err, lookupErr)
 		})
 	}
 }

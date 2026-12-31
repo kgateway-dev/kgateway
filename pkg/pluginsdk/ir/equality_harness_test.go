@@ -333,6 +333,13 @@ func TestHarnessListenerSetEquals(t *testing.T) {
 			},
 		},
 		{
+			// The same group and kind read under another API version is another GVK.
+			Field: "Version",
+			Mutate: func(ls *ListenerSet) {
+				ls.Version = "v1alpha1"
+			},
+		},
+		{
 			Field: "Err",
 			Mutate: func(ls *ListenerSet) {
 				ls.Err = errors.New("construction failed")
@@ -551,6 +558,13 @@ func TestHarnessListenerEquals(t *testing.T) {
 						ResourceVersion: "2",
 					},
 				}
+			},
+		},
+		{
+			// The same object read as another kind → unequal.
+			Field: "ParentGVK",
+			Mutate: func(l *Listener) {
+				l.ParentGVK = schema.GroupVersionKind{Group: "gateway.networking.x-k8s.io", Version: "v1alpha1", Kind: "XListenerSet"}
 			},
 		},
 		{

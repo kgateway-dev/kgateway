@@ -63,14 +63,14 @@ Run your specific test to generate the golden file:
 
 ```bash
 # Run specific test with make
-REFRESH_GOLDEN=true GINKGO_USER_FLAGS="--focus='TLS and SAN' --fail-on-pending=false" make test TEST_PKG=./pkg/kgateway/translator/gateway
+REFRESH_GOLDEN=true GO_TEST_USER_ARGS="-run 'TestBasic/.*TLS_and_SAN'" make test TEST_PKG=./pkg/kgateway/translator/gateway
 ```
 
 #### Using Go Test Directly
 
 ```bash
 # Run specific test with go test directly
-REFRESH_GOLDEN=true go test ./pkg/kgateway/translator/gateway -v -ginkgo.focus="TLS and SAN"
+REFRESH_GOLDEN=true go test ./pkg/kgateway/translator/gateway -v -run 'TestBasic/.*TLS_and_SAN'
 ```
 
 **Note**: The `REFRESH_GOLDEN=true` environment variable is required to generate golden files. Without it, the test will fail if no expected output file exists.
@@ -104,18 +104,20 @@ REFRESH_GOLDEN=true make test TEST_PKG=./pkg/kgateway/translator/gateway
 REFRESH_GOLDEN=true go test ./pkg/kgateway/translator/gateway -v
 
 # Regenerate specific test using make
-REFRESH_GOLDEN=true GINKGO_USER_FLAGS="--focus='TLS and SAN' --fail-on-pending=false" make test TEST_PKG=./pkg/kgateway/translator/gateway
+REFRESH_GOLDEN=true GO_TEST_USER_ARGS="-run 'TestBasic/.*TLS_and_SAN'" make test TEST_PKG=./pkg/kgateway/translator/gateway
 
 # Regenerate specific test using go test
-REFRESH_GOLDEN=true go test ./pkg/kgateway/translator/gateway -v -ginkgo.focus="TLS and SAN"
+REFRESH_GOLDEN=true go test ./pkg/kgateway/translator/gateway -v -run 'TestBasic/.*TLS_and_SAN'
 ```
 
-### Common Ginkgo Focus Patterns
+### Common Test Selection Patterns
 
-- Focus on specific test: `--focus="exact test name"`
-- Focus on test category: `--focus="Backend Config Policy"`
-- Focus with regex: `--focus="TLS.*SAN"`
-- Skip tests: `--skip="azure"`
+`-run` takes a regex per subtest level, separated by `/`. Spaces in `t.Run` names become `_`.
+
+- Run a specific subtest: `-run 'TestBasic/^exact_test_name$'`
+- Run a test category: `-run 'TestBasic/Backend_Config_Policy'`
+- Match with regex: `-run 'TestBasic/TLS.*SAN'`
+- Skip tests: `-skip 'TestBasic/.*azure'`
 
 ## Examples
 

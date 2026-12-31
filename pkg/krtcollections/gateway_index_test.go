@@ -446,6 +446,60 @@ func TestListenerSetIRSkipsOtherControllers(t *testing.T) {
 	}).Should(Equal([]string{"foreign"}), "moving the Gateway to an Envoy class builds its ListenerSet")
 }
 
+// TestListenerSetIRLeavesInformerObjectUntouched checks that building a ListenerSet's IR only
+// reads the ListenerSet it was given, and that the IR carries the kind. That object is shared
+// with every other reader of the informer cache, such as the status reports collection, which
+// reads its GVK concurrently: a write there is a data race that once crashed the controller on a
+// torn string.
+func TestListenerSetIRLeavesInformerObjectUntouched(t *testing.T) {
+	for _, want := range wellknown.AllListenerSetGVKs() {
+		t.Run(want.Kind, func(t *testing.T) {
+			g := NewWithT(t)
+			ls := testListenerSet("ls", "gw")
+			if want == wellknown.XListenerSetGVK {
+				// A legacy XListenerSet is normalized into the same Go type, with its kind
+				// recorded on the object when it is built.
+				ls.SetGroupVersionKind(want)
+			}
+			before := ls.TypeMeta
+
+			// Read the GVK concurrently with the IR build, as the status reports collection
+			// does, so that a write to the shared object is caught under -race.
+			done := make(chan struct{})
+			readerDone := make(chan struct{})
+			go func() {
+				defer close(readerDone)
+				for {
+					select {
+					case <-done:
+						return
+					default:
+						_ = ls.GetObjectKind().GroupVersionKind()
+					}
+				}
+			}()
+			h := newGatewayIndexHarness(t, testGateway("gw"), []*gwv1.ListenerSet{ls})
+			out := h.gatewayIR("gw")
+			close(done)
+			<-readerDone
+
+			g.Expect(ls.TypeMeta).To(Equal(before), "the informer's ListenerSet must not be written to")
+
+			g.Expect(out).NotTo(BeNil())
+			for _, l := range out.Listeners[:len(out.Obj.Spec.Listeners)] {
+				g.Expect(l.ParentGVK).To(Equal(wellknown.GatewayGVK), "a Gateway's own listener carries the Gateway kind")
+			}
+			sets := out.AllowedListenerSets[want]
+			g.Expect(sets).To(HaveLen(1), "the ListenerSet is keyed by the kind it was read as")
+			g.Expect(sets[0].Obj).To(BeIdenticalTo(ls), "the IR holds the informer's object, not a copy")
+			g.Expect(sets[0].GVK()).To(Equal(want), "the IR carries the kind")
+			g.Expect(sets[0].Listeners).To(HaveLen(1))
+			g.Expect(sets[0].Listeners[0].ParentGVK).To(Equal(want), "the listener carries its parent's kind")
+			g.Expect(*sets[0].Listeners[0].PolicyAncestorRef.Kind).To(Equal(gwv1.Kind(want.Kind)))
+		})
+	}
+}
+
 // gatewayIndexHarness runs the Envoy Gateway transformation over static collections holding
 // one Gateway under test, its ListenerSets and policies, and a barrier Gateway with one
 // ListenerSet and one policy of its own. Writes to the barrier objects re-run only the barrier

@@ -36,7 +36,11 @@ func (m *MockSecretGetter) AddSecret(name, namespace string, secret *ir.Secret) 
 	m.secrets[key] = secret
 }
 
-func (m *MockSecretGetter) GetSecret(name, namespace string) (*ir.Secret, error) {
+func (m *MockSecretGetter) GetSecret(secretRef gwv1.SecretObjectReference, policyNamespace string) (*ir.Secret, error) {
+	name, namespace := string(secretRef.Name), policyNamespace
+	if secretRef.Namespace != nil {
+		namespace = string(*secretRef.Namespace)
+	}
 	key := namespace + "/" + name
 	if secret, ok := m.secrets[key]; ok {
 		return secret, nil
@@ -116,7 +120,7 @@ func TestTranslateTLSConfig(t *testing.T) {
 		{
 			name: "secret-based TLS config",
 			tlsConfig: &kgateway.TLS{
-				SecretRef: &corev1.LocalObjectReference{
+				SecretRef: &gwv1.SecretObjectReference{
 					Name: "test-secret",
 				},
 				Sni:                new("test.example.com"),
@@ -256,7 +260,7 @@ func TestTranslateTLSConfig(t *testing.T) {
 		{
 			name: "invalid TLS config - missing secret",
 			tlsConfig: &kgateway.TLS{
-				SecretRef: &corev1.LocalObjectReference{
+				SecretRef: &gwv1.SecretObjectReference{
 					Name: "non-existent-secret",
 				},
 				AllowRenegotiation: new(true),
@@ -360,7 +364,7 @@ func TestTranslateTLSConfig(t *testing.T) {
 		{
 			name: "should not have validation context if no rootca",
 			tlsConfig: &kgateway.TLS{
-				SecretRef: &corev1.LocalObjectReference{
+				SecretRef: &gwv1.SecretObjectReference{
 					Name: "test-secret",
 				},
 			},
@@ -465,18 +469,19 @@ func TestTranslateTLSConfig(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name: "TLS config with system ca pins SAN to SNI",
+			name: "TLS config with system ca validates SAN against the sent SNI",
 			tlsConfig: &kgateway.TLS{
 				WellKnownCACertificates: new(gwv1.WellKnownCACertificatesSystem),
 				Sni:                     new("test.example.com"),
 			},
 			expected: &envoytlsv3.UpstreamTlsContext{
-				CommonTlsContext: systemCAContext("test.example.com"),
-				Sni:              "test.example.com",
+				CommonTlsContext:     systemCAContext(),
+				Sni:                  "test.example.com",
+				AutoSniSanValidation: true,
 			},
 		},
 		{
-			name: "TLS config with system ca prefers explicit SANs over SNI",
+			name: "TLS config with system ca prefers explicit SANs over the sent SNI",
 			tlsConfig: &kgateway.TLS{
 				WellKnownCACertificates: new(gwv1.WellKnownCACertificatesSystem),
 				Sni:                     new("test.example.com"),
@@ -495,14 +500,15 @@ func TestTranslateTLSConfig(t *testing.T) {
 			},
 		},
 		{
-			name: "stored TLS config with only SNI defaults to system ca pinned to SNI",
+			name: "stored TLS config with only SNI defaults to system ca validated against the sent SNI",
 			tlsConfig: &kgateway.TLS{
 				Sni:       new("test.example.com"),
 				SimpleTLS: new(true),
 			},
 			expected: &envoytlsv3.UpstreamTlsContext{
-				CommonTlsContext: systemCAContext("test.example.com"),
-				Sni:              "test.example.com",
+				CommonTlsContext:     systemCAContext(),
+				Sni:                  "test.example.com",
+				AutoSniSanValidation: true,
 			},
 		},
 		{
@@ -512,8 +518,122 @@ func TestTranslateTLSConfig(t *testing.T) {
 				Sni:                new("test.example.com"),
 			},
 			expected: &envoytlsv3.UpstreamTlsContext{
-				CommonTlsContext: systemCAContext("test.example.com"),
-				Sni:              "test.example.com",
+				CommonTlsContext:     systemCAContext(),
+				Sni:                  "test.example.com",
+				AutoSniSanValidation: true,
+			},
+		},
+		{
+			name: "TLS config with system ca and autoHostSni validates SAN against each host's SNI",
+			tlsConfig: &kgateway.TLS{
+				WellKnownCACertificates: new(gwv1.WellKnownCACertificatesSystem),
+				AutoHostSni:             new(true),
+			},
+			expected: &envoytlsv3.UpstreamTlsContext{
+				CommonTlsContext:     systemCAContext(),
+				AutoHostSni:          true,
+				AutoSniSanValidation: true,
+			},
+		},
+		{
+			name: "TLS config with system ca, autoHostSni and a fallback sni",
+			tlsConfig: &kgateway.TLS{
+				WellKnownCACertificates: new(gwv1.WellKnownCACertificatesSystem),
+				AutoHostSni:             new(true),
+				Sni:                     new("fallback.example.com"),
+			},
+			expected: &envoytlsv3.UpstreamTlsContext{
+				CommonTlsContext:     systemCAContext(),
+				Sni:                  "fallback.example.com",
+				AutoHostSni:          true,
+				AutoSniSanValidation: true,
+			},
+		},
+		{
+			name: "TLS config with system ca and autoSni validates SAN against the request's SNI",
+			tlsConfig: &kgateway.TLS{
+				WellKnownCACertificates: new(gwv1.WellKnownCACertificatesSystem),
+				AutoSni:                 &kgateway.AutoSni{},
+			},
+			expected: &envoytlsv3.UpstreamTlsContext{
+				CommonTlsContext:     systemCAContext(),
+				AutoSniSanValidation: true,
+			},
+		},
+		{
+			name: "TLS config with system ca, autoHostSni and explicit SANs keeps the SANs",
+			tlsConfig: &kgateway.TLS{
+				WellKnownCACertificates: new(gwv1.WellKnownCACertificatesSystem),
+				AutoHostSni:             new(true),
+				VerifySubjectAltNames:   []string{"api.example.com"},
+			},
+			expected: &envoytlsv3.UpstreamTlsContext{
+				CommonTlsContext: systemCAContext("api.example.com"),
+				AutoHostSni:      true,
+			},
+		},
+		{
+			name: "TLS config with a root CA and autoSniSanValidation",
+			tlsConfig: &kgateway.TLS{
+				Files: &kgateway.TLSFiles{
+					RootCA: new(caPath),
+				},
+				AutoHostSni:          new(true),
+				AutoSniSanValidation: new(true),
+			},
+			expected: &envoytlsv3.UpstreamTlsContext{
+				CommonTlsContext: &envoytlsv3.CommonTlsContext{
+					ValidationContextType: &envoytlsv3.CommonTlsContext_ValidationContext{
+						ValidationContext: &envoytlsv3.CertificateValidationContext{
+							TrustedCa: &envoycorev3.DataSource{Specifier: &envoycorev3.DataSource_Filename{Filename: caPath}},
+						},
+					},
+				},
+				AutoHostSni:          true,
+				AutoSniSanValidation: true,
+			},
+		},
+		{
+			name: "TLS config with a root CA and autoHostSni does not validate SAN unless asked",
+			tlsConfig: &kgateway.TLS{
+				Files: &kgateway.TLSFiles{
+					RootCA: new(caPath),
+				},
+				AutoHostSni: new(true),
+			},
+			expected: &envoytlsv3.UpstreamTlsContext{
+				CommonTlsContext: &envoytlsv3.CommonTlsContext{
+					ValidationContextType: &envoytlsv3.CommonTlsContext_ValidationContext{
+						ValidationContext: &envoytlsv3.CertificateValidationContext{
+							TrustedCa: &envoycorev3.DataSource{Specifier: &envoycorev3.DataSource_Filename{Filename: caPath}},
+						},
+					},
+				},
+				AutoHostSni: true,
+			},
+		},
+		{
+			name: "should error with autoSniSanValidation and no rootca",
+			tlsConfig: &kgateway.TLS{
+				Files: &kgateway.TLSFiles{
+					TLSCertificate: new(certPath),
+					TLSKey:         new(keyPath),
+				},
+				AutoSniSanValidation: new(true),
+			},
+			wantErr: true,
+		},
+		{
+			name: "TLS config with insecure skip verify and autoHostSni sends the host's SNI without checking it",
+			tlsConfig: &kgateway.TLS{
+				InsecureSkipVerify: new(true),
+				AutoHostSni:        new(true),
+			},
+			expected: &envoytlsv3.UpstreamTlsContext{
+				CommonTlsContext: &envoytlsv3.CommonTlsContext{
+					ValidationContextType: &envoytlsv3.CommonTlsContext_ValidationContext{},
+				},
+				AutoHostSni: true,
 			},
 		},
 		{
@@ -568,5 +688,33 @@ func systemCAContext(sans ...string) *envoytlsv3.CommonTlsContext {
 				ValidationContextSdsSecretConfig: &envoytlsv3.SdsSecretConfig{Name: eiutils.SystemCaSecretName},
 			},
 		},
+	}
+}
+
+func TestTranslateAutoSni(t *testing.T) {
+	tests := []struct {
+		name     string
+		tls      *kgateway.TLS
+		expected *envoycorev3.UpstreamHttpProtocolOptions
+	}{
+		{
+			name: "unset",
+			tls:  &kgateway.TLS{AutoHostSni: new(true)},
+		},
+		{
+			name:     "request host",
+			tls:      &kgateway.TLS{AutoSni: &kgateway.AutoSni{}},
+			expected: &envoycorev3.UpstreamHttpProtocolOptions{AutoSni: true},
+		},
+		{
+			name:     "override header",
+			tls:      &kgateway.TLS{AutoSni: &kgateway.AutoSni{Header: new(gwv1.HeaderName("x-upstream-sni"))}},
+			expected: &envoycorev3.UpstreamHttpProtocolOptions{AutoSni: true, OverrideAutoSniHeader: "x-upstream-sni"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Empty(t, cmp.Diff(tt.expected, translateAutoSni(tt.tls), protocmp.Transform()))
+		})
 	}
 }

@@ -172,6 +172,14 @@ func (d *Deployer) RenderManifest(ns, name string, vals map[string]any) ([]byte,
 	if err != nil {
 		return nil, fmt.Errorf("failed to render helm chart for %s.%s: %w", ns, name, err)
 	}
+	// The chart has none of these characters, so one in the manifest comes from a helm value.
+	// YAML ends a line there, but Helm's indent and nindent only indent after "\n" and toYaml
+	// leaves LS and PS as they are in the block scalar it writes for a multi-line string. The text
+	// that follows would drop out of its scalar and be parsed as part of the manifest, e.g. as
+	// metadata.namespace or a second pod template.
+	if strings.ContainsAny(release.Manifest, yamlOnlyLineBreaks) {
+		return nil, fmt.Errorf("failed to render helm chart for %s.%s: helm values must not contain the line breaks U+0085, U+2028 or U+2029", ns, name)
+	}
 	return []byte(release.Manifest), nil
 }
 
@@ -186,6 +194,10 @@ func (d *Deployer) objectGVK(obj client.Object) schema.GroupVersionKind {
 	}
 	return obj.GetObjectKind().GroupVersionKind()
 }
+
+// yamlOnlyLineBreaks are the characters YAML treats as line breaks in addition to CR and LF:
+// NEL (U+0085), LS (U+2028) and PS (U+2029).
+const yamlOnlyLineBreaks = "\u0085\u2028\u2029"
 
 // GetObjsToDeploy does the following:
 //
@@ -220,6 +232,9 @@ func (d *Deployer) GetObjsToDeploy(ctx context.Context, obj client.Object) ([]cl
 	if err != nil {
 		return nil, fmt.Errorf("failed to get objects to deploy %s.%s: %w", obj.GetNamespace(), obj.GetName(), err)
 	}
+	if err := checkRenderedNamespaces(objs, rns); err != nil {
+		return nil, fmt.Errorf("failed to get objects to deploy %s.%s: %w", obj.GetNamespace(), obj.GetName(), err)
+	}
 
 	// Apply post-processing if the HelmValuesGenerator implements ObjectPostProcessor
 	if postProcessor, ok := d.helmValues.(ObjectPostProcessor); ok {
@@ -231,6 +246,21 @@ func (d *Deployer) GetObjsToDeploy(ctx context.Context, obj client.Object) ([]cl
 	}
 
 	return objs, nil
+}
+
+// checkRenderedNamespaces returns an error if a rendered object names a namespace other
+// than the release namespace. Charts either leave metadata.namespace empty or set it to
+// the release namespace, so any other value means the rendered manifest is not what the
+// chart is meant to produce, and applying it would write outside the owner's namespace.
+func checkRenderedNamespaces(objs []client.Object, releaseNamespace string) error {
+	var errs []error
+	for _, obj := range objs {
+		if ns := obj.GetNamespace(); ns != "" && ns != releaseNamespace {
+			errs = append(errs, fmt.Errorf("rendered %s %s/%s is outside the release namespace %q",
+				obj.GetObjectKind().GroupVersionKind().Kind, ns, obj.GetName(), releaseNamespace))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Deprecated: use SetNamespaceAndOwnerWithGVK

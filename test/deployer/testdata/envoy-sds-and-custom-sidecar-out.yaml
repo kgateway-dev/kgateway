@@ -478,7 +478,7 @@ spec:
           value: Kubernetes
         - name: PROXY_CONFIG
           value: |
-            {"discoveryAddress": istiod.istio-system.svc:15012 }
+            {"discoveryAddress": "istiod.istio-system.svc:15012" }
         - name: POD_NAME
           valueFrom:
             fieldRef:

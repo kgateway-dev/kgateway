@@ -164,6 +164,9 @@ func (h *httpRouteConfigurationTranslator) computeVirtualHost(
 
 	var envoyRoutes []*envoyroutev3.Route
 	var computedRoutes []computedHTTPRoute
+	if virtualHost.MisdirectedRequest {
+		envoyRoutes = append(envoyRoutes, misdirectedRequestRoute(virtualHost.Name))
+	}
 	for i, route := range virtualHost.Rules {
 		var routeReport reportssdk.ParentRefReporter = &reports.ParentRefReport{}
 		if route.Parent != nil {
@@ -245,6 +248,27 @@ func setFallBackConfig(name, domain string) *envoyroutev3.VirtualHost {
 				},
 			},
 		}},
+	}
+}
+
+// misdirectedRequestRoute returns a route that answers every request with 421 Misdirected
+// Request (RFC 9110, section 15.5.20), so a client that reused a connection for a hostname
+// served by another filter chain retries on a new connection.
+// Like setFallBackConfig, the route carries no dev.kgateway.route_source metadata: no xRoute
+// rule produced it.
+func misdirectedRequestRoute(vhostName string) *envoyroutev3.Route {
+	return &envoyroutev3.Route{
+		Name: vhostName + "-misdirected-request",
+		Match: &envoyroutev3.RouteMatch{
+			PathSpecifier: &envoyroutev3.RouteMatch_Prefix{
+				Prefix: "/",
+			},
+		},
+		Action: &envoyroutev3.Route_DirectResponse{
+			DirectResponse: &envoyroutev3.DirectResponseAction{
+				Status: http.StatusMisdirectedRequest,
+			},
+		},
 	}
 }
 

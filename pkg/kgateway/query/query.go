@@ -16,7 +16,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/wellknown"
 	"github.com/kgateway-dev/kgateway/v2/pkg/krtcollections"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/collections"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
@@ -184,11 +183,11 @@ func parentRefMatchListener(ref *gwv1.ParentReference, l *gwv1.Listener) bool {
 //   - TCPRoute
 //   - TLSRoute
 //   - GRPCRoute
-func getParentRefsForResource(resource client.Object, obj ir.Route) []gwv1.ParentReference {
+func getParentRefsForResource(gvk schema.GroupVersionKind, resource client.Object, obj ir.Route) []gwv1.ParentReference {
 	var ret []gwv1.ParentReference
 
 	for _, pRef := range obj.GetParentRefs() {
-		if isParentRefForResource(&pRef, resource, obj.GetNamespace()) {
+		if isParentRefForResource(&pRef, gvk, resource, obj.GetNamespace()) {
 			ret = append(ret, pRef)
 		}
 	}
@@ -197,20 +196,10 @@ func getParentRefsForResource(resource client.Object, obj ir.Route) []gwv1.Paren
 }
 
 // isParentRefForResource checks if a ParentReference is associated with the provided resource.
-// The resource must either be a Gateway or a ListenerSet
-func isParentRefForResource(pRef *gwv1.ParentReference, resource client.Object, defaultNs string) bool {
+// The resource must either be a Gateway or a ListenerSet, and gvk the kind it was read as.
+func isParentRefForResource(pRef *gwv1.ParentReference, gvk schema.GroupVersionKind, resource client.Object, defaultNs string) bool {
 	if resource == nil || pRef == nil {
 		return false
-	}
-
-	gvk := resource.GetObjectKind().GroupVersionKind()
-	if gvk.Empty() {
-		switch resource.(type) {
-		case *gwv1.Gateway:
-			gvk = wellknown.GatewayGVK
-		case *gwv1.ListenerSet:
-			gvk = wellknown.ListenerSetGVK
-		}
 	}
 
 	if pRef.Group != nil && *pRef.Group != gwv1.Group(gvk.Group) {

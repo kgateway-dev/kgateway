@@ -1,0 +1,27 @@
+# Opens connections to the gateway from inside the cluster while a test removes
+# a Secret. It gets more CPU than the shared curl pod: each probe is a TLS
+# handshake, and the probes must be dense enough to cover the transition.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: listener-isolation-probe
+  namespace: default
+  labels:
+    app.kubernetes.io/name: listener-isolation-probe
+spec:
+  terminationGracePeriodSeconds: 0
+  containers:
+    - name: curl
+      image: ghcr.io/kgateway-dev/curl:8.20.0
+      imagePullPolicy: IfNotPresent
+      command:
+        - tail
+        - -f
+        - /dev/null
+      resources:
+        requests:
+          cpu: 100m
+          memory: 64Mi
+        limits:
+          cpu: "2"
+          memory: 128Mi

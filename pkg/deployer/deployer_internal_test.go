@@ -58,6 +58,43 @@ func TestGetObjsToDeployDoesNotLogValues(t *testing.T) {
 	assert.NotContains(t, logs.String(), secret)
 }
 
+// TestGetObjsToDeployRejectsOtherNamespaces checks that a rendered object naming a
+// namespace other than the release namespace fails the render instead of being deployed.
+func TestGetObjsToDeployRejectsOtherNamespaces(t *testing.T) {
+	const template = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: test\n" +
+		"{{- with .Values.namespace }}\n  namespace: {{ . }}\n{{- end }}\n"
+	testChart := &chart.Chart{
+		Metadata:  &chart.Metadata{APIVersion: chart.APIVersionV2, Name: "test", Version: "0.1.0"},
+		Templates: []*chart.File{{Name: "templates/configmap.yaml", Data: []byte(template)}},
+	}
+	gw := &gwv1.Gateway{ObjectMeta: metav1.ObjectMeta{Name: "gw", Namespace: "default"}}
+
+	tests := []struct {
+		name      string
+		namespace string
+		wantErr   string
+	}{
+		{name: "namespace left empty"},
+		{name: "release namespace", namespace: "default"},
+		{name: "other namespace", namespace: "other", wantErr: `rendered ConfigMap other/test is outside the release namespace "default"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := NewDeployer("test", runtime.NewScheme(), nil, testChart, staticValues{"namespace": tt.namespace},
+				func(client.Object) (string, string) { return "test", "default" })
+
+			objs, err := d.GetObjsToDeploy(t.Context(), gw)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				assert.Nil(t, objs, "no objects should be returned for a rejected render")
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, objs, 1, "the chart should render the ConfigMap")
+		})
+	}
+}
+
 // failingValues is a HelmValuesGenerator whose GetValues always fails.
 type failingValues struct{}
 
@@ -87,4 +124,50 @@ func TestGetObjsToDeployErrorNamesKindStably(t *testing.T) {
 	require.EqualError(t, errWithout,
 		"failed to get helm values for object gateway.networking.k8s.io/v1, Kind=Gateway default/gw: invalid parameters")
 	require.EqualError(t, errWith, errWithout.Error(), "the message must not depend on TypeMeta")
+}
+
+// TestGetObjsToDeployRejectsYAMLOnlyLineBreaks guards against helm values that break out of the
+// scalar they are rendered into: YAML ends a line at NEL, LS and PS, but indent and nindent do not
+// indent the text that follows them.
+func TestGetObjsToDeployRejectsYAMLOnlyLineBreaks(t *testing.T) {
+	annotatedChart := &chart.Chart{
+		Metadata: &chart.Metadata{APIVersion: chart.APIVersionV2, Name: "test", Version: "0.1.0"},
+		Templates: []*chart.File{{
+			Name: "templates/configmap.yaml",
+			Data: []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  annotations:\n    {{- toYaml .Values.annotations | nindent 4 }}\n  name: test\n" +
+				"data:\n  text: |\n{{ .Values.text | indent 4 }}\n"),
+		}},
+	}
+	gw := &gwv1.Gateway{ObjectMeta: metav1.ObjectMeta{Name: "gw", Namespace: "default"}}
+	render := func(annotations any, text string) ([]client.Object, error) {
+		d := NewDeployer("test", runtime.NewScheme(), nil, annotatedChart, staticValues{"annotations": annotations, "text": text},
+			func(client.Object) (string, string) { return "test", "default" })
+		return d.GetObjsToDeploy(t.Context(), gw)
+	}
+
+	objs, err := render(map[string]any{"note": "first\nsecond\nnamespace: other"}, "first\nsecond\nimmutable: true")
+	require.NoError(t, err)
+	require.Len(t, objs, 1)
+	assert.Empty(t, objs[0].GetNamespace(), "a multi-line value stays inside its annotation")
+
+	const rejected = "helm values must not contain the line breaks"
+	for name, lineBreak := range map[string]string{"LS": "\u2028", "PS": "\u2029"} {
+		t.Run(name, func(t *testing.T) {
+			value := "first\nsecond" + lineBreak + "namespace: other"
+			_, err := render(map[string]any{"note": value}, "")
+			require.ErrorContains(t, err, rejected)
+			assert.NotContains(t, err.Error(), "namespace: other", "the value should not be echoed")
+
+			// values that did not go through JSON are rendered the same way
+			_, err = render(map[string]string{"note": value}, "")
+			require.ErrorContains(t, err, rejected)
+		})
+	}
+	// toYaml does not leave NEL as it is, but a value can also be printed without it
+	for name, lineBreak := range map[string]string{"NEL": "\u0085", "LS": "\u2028", "PS": "\u2029"} {
+		t.Run(name+" without toYaml", func(t *testing.T) {
+			_, err := render(map[string]any{}, "first"+lineBreak+"immutable: true")
+			require.ErrorContains(t, err, rejected)
+		})
+	}
 }

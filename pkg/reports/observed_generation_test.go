@@ -10,6 +10,7 @@ import (
 
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/shared"
+	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/wellknown"
 	pluginreporter "github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/reporter"
 	"github.com/kgateway-dev/kgateway/v2/pkg/reports"
 )
@@ -425,10 +426,10 @@ func TestListenerSetStatusStampsObservedGenerationFromReport(t *testing.T) {
 		statusReporter := reports.NewReporter(&rm)
 
 		ls := newListenerSet(2)
-		statusReporter.ListenerSet(ls)
+		statusReporter.ListenerSet(wellknown.ListenerSetGVK, ls)
 
 		ls.Generation = 1
-		status := rm.BuildListenerSetStatus(*ls)
+		status := rm.BuildListenerSetStatus(wellknown.ListenerSetGVK, *ls)
 		requireAllObservedGenerations(t, status, 2)
 	})
 
@@ -439,10 +440,10 @@ func TestListenerSetStatusStampsObservedGenerationFromReport(t *testing.T) {
 		statusReporter := reports.NewReporter(&rm)
 
 		ls := newListenerSet(1)
-		statusReporter.ListenerSet(ls)
+		statusReporter.ListenerSet(wellknown.ListenerSetGVK, ls)
 
 		ls.Generation = 2
-		status := rm.BuildListenerSetStatus(*ls)
+		status := rm.BuildListenerSetStatus(wellknown.ListenerSetGVK, *ls)
 		requireAllObservedGenerations(t, status, 1)
 	})
 }

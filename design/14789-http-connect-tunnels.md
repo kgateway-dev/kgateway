@@ -132,8 +132,10 @@ BackendConfigPolicy's hook:
    active health checks.
 4. Rewrites the destination cluster to `STATIC` with one pipe endpoint,
    `@tunnel_<hash>`, whose `hostname` is the destination host, for
-   `autoHostRewrite`. The hash is FNV-64a of the cluster name, which keeps the
-   socket path within its 108-byte limit.
+   `autoHostRewrite`. The hash is SHA-256 of the cluster name, which keeps the
+   socket path within its 108-byte limit. It is collision resistant because
+   every namespace's tunnels share a proxy's sockets and users choose Backend
+   names.
 5. Returns a listener on that socket, named `tunnel_<cluster name>` so
    its stats and secrets identify the backend, whose TCP proxy has a
    `tunneling_config` with the destination `host:port` and points at the proxy
@@ -157,12 +159,12 @@ load_assignment:
   - lb_endpoints:
     - endpoint:
         hostname: api.example.com
-        address: {pipe: {path: "@tunnel_4f73a2c1d09e8b65"}}
+        address: {pipe: {path: "@tunnel_ad054a114f011a05c5fd6f40e2b5358aee0d81a146b68fa70b987590f2a96edb"}}
 ---
 # Generated listener
 name: tunnel_backend_default_api_0
 stat_prefix: tunnel_backend_default_api_0
-address: {pipe: {path: "@tunnel_4f73a2c1d09e8b65"}}
+address: {pipe: {path: "@tunnel_ad054a114f011a05c5fd6f40e2b5358aee0d81a146b68fa70b987590f2a96edb"}}
 filter_chains:
 - filters:
   - name: envoy.filters.network.tcp_proxy

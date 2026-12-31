@@ -9,6 +9,7 @@ import (
 	"istio.io/istio/pkg/slices"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 	gwv1a2 "sigs.k8s.io/gateway-api/apis/v1alpha2"
@@ -305,8 +306,8 @@ func appendForeignListenerConditions(finalConditions, oldConditions []metav1.Con
 	return finalConditions
 }
 
-func (r *ReportMap) BuildListenerSetStatus(ls gwv1.ListenerSet) *gwv1.ListenerSetStatus {
-	return BuildListenerSetStatus(r.ListenerSet(&ls), ls)
+func (r *ReportMap) BuildListenerSetStatus(gvk schema.GroupVersionKind, ls gwv1.ListenerSet) *gwv1.ListenerSetStatus {
+	return BuildListenerSetStatus(r.ListenerSet(gvk, &ls), ls)
 }
 
 // BuildListenerSetStatus builds a ListenerSet status directly from its typed report fragment.

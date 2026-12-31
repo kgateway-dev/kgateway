@@ -1,0 +1,172 @@
+# Per-host and per-request SNI, applied on top of system-ca-sni.yaml, which
+# provides the system-ca-gw Gateway (trusting the test CA) and the nginx Pod
+# serving the tls-a and tls-b certificates behind the tls-a and tls-b
+# Services. Each name below is checked against the certificate served.
+#
+# The priority-groups Backends merge the hosts of the Static Backends they
+# reference into one cluster, which has one TLS config. With autoHostSni each
+# host is sent its own hostname as the SNI, in requests and in health checks.
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: Backend
+metadata:
+  name: auto-sni-tls-a
+  namespace: kgateway-base
+spec:
+  static:
+    hosts:
+    - host: tls-a.kgateway-base.svc.cluster.local
+      port: 443
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: Backend
+metadata:
+  name: auto-sni-tls-b
+  namespace: kgateway-base
+spec:
+  static:
+    hosts:
+    - host: tls-b.kgateway-base.svc.cluster.local
+      port: 443
+---
+# Serves the tls-a certificate (and body) under the tls-d name, so its
+# certificate is not valid for its name.
+apiVersion: v1
+kind: Service
+metadata:
+  name: tls-d
+  namespace: kgateway-base
+spec:
+  selector:
+    app.kubernetes.io/name: system-ca-sni-nginx
+  ports:
+  - name: https
+    port: 443
+    targetPort: https-a
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: Backend
+metadata:
+  name: auto-sni-tls-d
+  namespace: kgateway-base
+spec:
+  static:
+    hosts:
+    - host: tls-d.kgateway-base.svc.cluster.local
+      port: 443
+---
+# Both groups are healthy, so group 0 (tls-a) serves. A single sni of tls-b
+# would make group 0 fail and group 1 serve instead.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: Backend
+metadata:
+  name: auto-sni-primary
+  namespace: kgateway-base
+spec:
+  priorityGroups:
+  - backendRefs:
+    - name: auto-sni-tls-a
+  - backendRefs:
+    - name: auto-sni-tls-b
+---
+# Group 0 (tls-d) fails its health checks on the SAN check, so group 1 (tls-b)
+# serves. That needs group 1's health checks to send tls-b's own name. Without
+# any SNI, nothing checks the name and group 0 would serve; a single sni of
+# tls-a would fail both groups.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: Backend
+metadata:
+  name: auto-sni-failover
+  namespace: kgateway-base
+spec:
+  priorityGroups:
+  - backendRefs:
+    - name: auto-sni-tls-d
+  - backendRefs:
+    - name: auto-sni-tls-b
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: auto-host-sni
+  namespace: kgateway-base
+spec:
+  targetRefs:
+  - name: auto-sni-primary
+    group: gateway.kgateway.dev
+    kind: Backend
+  - name: auto-sni-failover
+    group: gateway.kgateway.dev
+    kind: Backend
+  tls:
+    wellKnownCACertificates: System
+    autoHostSni: true
+  healthCheck:
+    timeout: 1s
+    interval: 1s
+    unhealthyThreshold: 1
+    healthyThreshold: 1
+    http:
+      path: /
+---
+# Serves the tls-b certificate; the SNI comes from the x-upstream-sni header.
+apiVersion: v1
+kind: Service
+metadata:
+  name: tls-b-auto-sni
+  namespace: kgateway-base
+spec:
+  selector:
+    app.kubernetes.io/name: system-ca-sni-nginx
+  ports:
+  - name: https
+    port: 443
+    targetPort: https-b
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: auto-sni-header
+  namespace: kgateway-base
+spec:
+  targetRefs:
+  - name: tls-b-auto-sni
+    group: ""
+    kind: Service
+  tls:
+    wellKnownCACertificates: System
+    autoSni:
+      header: x-upstream-sni
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: system-ca-auto-sni
+  namespace: kgateway-base
+spec:
+  parentRefs:
+  - name: system-ca-gw
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /pg-primary
+    backendRefs:
+    - name: auto-sni-primary
+      group: gateway.kgateway.dev
+      kind: Backend
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /pg-failover
+    backendRefs:
+    - name: auto-sni-failover
+      group: gateway.kgateway.dev
+      kind: Backend
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /auto-sni
+    backendRefs:
+    - name: tls-b-auto-sni
+      port: 443
