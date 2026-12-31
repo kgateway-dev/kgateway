@@ -41,7 +41,8 @@ BUILDX_BUILD ?= docker buildx build
 BUILD_TOOLS_DIR ?= tools/build-tools
 BUILD_TOOLS_IMAGE ?= kgateway-build-tools:dev
 BUILD_TOOLS_VERSION ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo dev)
-OSV_SCANNER_IMAGE ?= ghcr.io/google/osv-scanner-action:v2.3.5
+# Keep in sync with the scanner version in .github/workflows/osv-scanner.yaml.
+OSV_SCANNER_IMAGE ?= ghcr.io/google/osv-scanner-action:v2.6.0
 OSV_SCAN_IMAGES ?=
 OSV_SCAN_IMAGE_PLATFORM ?= linux/$(GOARCH)
 # Set to any value to read images from the local Docker daemon (docker save) instead of pulling from a registry.
