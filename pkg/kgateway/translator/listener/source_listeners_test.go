@@ -91,7 +91,7 @@ func TestTranslateListenersLeavesSourceObjectsUnmodified(t *testing.T) {
 	wantGw, wantLs := gw.DeepCopy(), ls.DeepCopy()
 
 	rm := reports.NewReportMap()
-	translated := TranslateListeners(krt.TestingDummyContext{}, context.Background(), queries, gwIR,
+	translated, _ := TranslateListeners(krt.TestingDummyContext{}, context.Background(), queries, gwIR,
 		query.NewRoutesForGwResult(), reports.NewReporter(&rm), ListenerTranslatorConfig{})
 	g.Expect(translated).To(HaveLen(2), "the HTTPS listeners should share port 443 and the HTTP listener get port 80")
 
@@ -133,7 +133,7 @@ func TestHTTPSFilterChainsRecordTheirListener(t *testing.T) {
 	}
 
 	rm := reports.NewReportMap()
-	translated := TranslateListeners(krt.TestingDummyContext{}, context.Background(), queries, gwToIr(gw, ls, nil),
+	translated, _ := TranslateListeners(krt.TestingDummyContext{}, context.Background(), queries, gwToIr(gw, ls, nil),
 		query.NewRoutesForGwResult(), reports.NewReporter(&rm), ListenerTranslatorConfig{})
 
 	type owner struct {

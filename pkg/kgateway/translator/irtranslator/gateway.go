@@ -66,6 +66,11 @@ func (t *Translator) Translate(ctx context.Context, gw ir.GatewayIR, reporter sd
 		}
 	}
 
+	// Each filter chain only knows its own attachments. Finalize diagnostics
+	// covering multiple listeners after all of their ordinary status writes.
+	for _, condition := range gw.SectionPolicyConditions {
+		condition.Report(reporter)
+	}
 	return res
 }
 

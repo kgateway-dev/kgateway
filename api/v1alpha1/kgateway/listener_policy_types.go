@@ -44,6 +44,13 @@ type ListenerPolicyList struct {
 type ListenerPolicySpec struct {
 	// TargetRefs specifies the target resources by reference to attach the policy to.
 	// Only supports `Gateway` resources
+	//
+	// A sectionName attaches the policy to one listener of the Gateway. The policy then only
+	// configures the Envoy filter chain of that listener, so two things are not applied from it.
+	// proxyProtocol, tcpKeepalive and perConnectionBufferLimitBytes configure a whole port. The HTTP
+	// (not HTTPS) listeners on a port share one filter chain, so a policy cannot configure one of
+	// them. Set these in a policy that targets the Gateway without a sectionName, under default or
+	// perPort. The policy's status names the settings and listeners it is not applied to.
 	// +optional
 	//
 	// +kubebuilder:validation:MinItems=1
@@ -52,6 +59,7 @@ type ListenerPolicySpec struct {
 	TargetRefs []shared.LocalPolicyTargetReferenceWithSectionName `json:"targetRefs,omitempty"`
 
 	// TargetSelectors specifies the target selectors to select `Gateway` resources to attach the policy to.
+	// A sectionName works as in targetRefs.
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="self.all(r, r.kind == 'Gateway' && (!has(r.group) || r.group == 'gateway.networking.k8s.io'))",message="targetSelectors may only reference Gateway resource"
 	TargetSelectors []shared.LocalPolicyTargetSelectorWithSectionName `json:"targetSelectors,omitempty"`
@@ -97,11 +105,15 @@ type ListenerConfig struct {
 	// allowRequestsWithoutProxyProtocol to true, which allows the listener to
 	// also accept connections without the PROXY protocol header.
 	// This is commonly used when kgateway is behind a load balancer that preserves client IP information.
+	// It configures a whole port, so it is not applied from a policy that targets a listener by
+	// sectionName. Set it in a policy that targets the Gateway.
 	// See here for more information: https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/filters/listener/proxy_protocol/v3/proxy_protocol.proto
 	// +optional
 	ProxyProtocol *ProxyProtocolConfig `json:"proxyProtocol,omitempty"`
 
 	// TCPKeepalive configures OS-level TCP keepalive checks for downstream client connections accepted by this listener.
+	// It configures a whole port, so it is not applied from a policy that targets a listener by
+	// sectionName. Set it in a policy that targets the Gateway.
 	// +optional
 	TCPKeepalive *TCPKeepalive `json:"tcpKeepalive,omitempty"`
 
@@ -110,6 +122,8 @@ type ListenerConfig struct {
 	// When using Envoy as an edge proxy, configuring the listener buffer limit is important to guard against
 	// potential attacks or misconfigured downstreams that could hog the proxy's resources.
 	// If unspecified, an implementation-defined default is applied (1MiB).
+	// It configures a whole port, so it is not applied from a policy that targets a listener by
+	// sectionName. Set it in a policy that targets the Gateway.
 	// See here for more information: https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/listener/v3/listener.proto#envoy-v3-api-field-config-listener-v3-listener-per-connection-buffer-limit-bytes
 	// +optional
 	// +kubebuilder:validation:Minimum=0
@@ -117,6 +131,8 @@ type ListenerConfig struct {
 
 	// HTTPSettings is intended to be used for configuring the Envoy `HttpConnectionManager` and any other config or policy
 	// that should map 1-to-1 with a given HTTP listener, such as the Envoy health check HTTP filter.
+	// The HTTP (not HTTPS) listeners on a port share one `HttpConnectionManager`, so for them these settings are
+	// not applied from a policy that targets one listener by sectionName. Set them in a policy that targets the Gateway.
 	// +optional
 	HTTPSettings *HTTPSettings `json:"httpSettings,omitempty"`
 

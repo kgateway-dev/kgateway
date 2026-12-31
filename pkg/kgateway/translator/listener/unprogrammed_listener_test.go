@@ -129,7 +129,7 @@ func TestUnprogrammedListenerKeepsItsHostname(t *testing.T) {
 				Spec:       gwv1.GatewaySpec{Listeners: tt.listeners},
 			}
 			rm := reports.NewReportMap()
-			translated := TranslateListeners(krt.TestingDummyContext{}, context.Background(), queries, gwToIr(gw, nil, nil),
+			translated, _ := TranslateListeners(krt.TestingDummyContext{}, context.Background(), queries, gwToIr(gw, nil, nil),
 				query.NewRoutesForGwResult(), reports.NewReporter(&rm), ListenerTranslatorConfig{})
 			require.Len(t, translated, 1, "listeners on one port should merge")
 
