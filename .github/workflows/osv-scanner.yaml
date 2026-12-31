@@ -23,6 +23,8 @@ permissions:
 
 env:
   IMAGE_REGISTRY: ghcr.io/${{ github.repository_owner }}
+  # Keep in sync with the osv-scanner-action and osv-reporter-action versions
+  # below, and with OSV_SCANNER_IMAGE in the Makefile.
   OSV_SCANNER_IMAGE: ghcr.io/google/osv-scanner-action:v2.6.0
   # Severity used to report a scan target that this repository does not have.
   # Forks routinely track a subset of the release branches and do not publish
