@@ -184,7 +184,7 @@ Status reporting:
 ### Test Plan
 
 - Unit: add setup test case to exercise different route replacement modes
-- Gateway Translator: N/A unless it supports configuring global settings (TODO: confirm)
+- Gateway Translator: supported via `translatortest.SettingsOpts` (`apisettings.Settings.ValidationMode`), covered by `TestValidation` in `pkg/kgateway/translator/gateway/gateway_translator_test.go`
 - E2E: simulate misroutes, insecure paths, transformation failures
 - Performance: no available suite for the 2.x codebase. Needs to be done to measure impact of xDS validation on performance at scale
 
