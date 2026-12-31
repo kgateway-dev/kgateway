@@ -124,6 +124,7 @@ func validateEnvoyRoute(r *envoyroutev3.Route) error {
 	validatePath(match.GetPrefix(), &errs)
 	validatePath(match.GetPathSeparatedPrefix(), &errs)
 	validateRedirectPath(re.GetPathRedirect(), &errs)
+	validateRedirectPath(re.GetPathRewrite(), &errs)
 	validatePath(re.GetHostRedirect(), &errs)
 	validatePath(re.GetSchemeRedirect(), &errs)
 	validatePrefixRewrite(route.GetPrefixRewrite(), &errs)
