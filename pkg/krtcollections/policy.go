@@ -456,11 +456,24 @@ func (i *BackendIndex) getBackendFromRef(kctx krt.HandlerContext, localns string
 	return i.getBackend(kctx, resolved.GetGroupKind(), types.NamespacedName{Namespace: resolved.Namespace, Name: resolved.Name}, ref.Port)
 }
 
+// isKnownBackendKind reports whether any backend collection serves gk, directly or through an alias.
+func (i *BackendIndex) isKnownBackendKind(gk schema.GroupKind) bool {
+	// Check whether any backend collection serves a gk, directly or through an alias.
+	if _, ok := i.availableBackendsWithPolicyByGK[gk]; ok {
+		return true
+	}
+	return len(i.gkAliases[gk]) != 0
+}
+
 func (i *BackendIndex) GetBackendFromRef(kctx krt.HandlerContext, src ir.ObjectSource, ref gwv1.BackendObjectReference) (*ir.BackendObjectIR, error) {
-	// Check if a ReferenceGrant allows the cross-namespace ref
 	fromNs := src.Namespace
 	fromGK := schema.GroupKind{Group: src.Group, Kind: src.Kind}
 	to := toFromBackendRef(fromNs, ref)
+	// Validate gk here before checking if a reference is allowed. We don't want to misleadingly report a missing grant.
+	if !i.isKnownBackendKind(to.GetGroupKind()) {
+		return nil, fmt.Errorf("%w: %s", ErrUnknownBackendKind, to.GetGroupKind())
+	}
+	// Check if a ReferenceGrant allows the cross-namespace ref
 	if !i.refgrants.ReferenceAllowed(kctx, fromGK, fromNs, to) {
 		return nil, ErrMissingReferenceGrant
 	}

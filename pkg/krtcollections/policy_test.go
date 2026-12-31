@@ -203,6 +203,19 @@ func TestFailWitWithRefGrantAndWrongFrom(t *testing.T) {
 	}
 }
 
+func TestFailWithUnknownKindDifNs(t *testing.T) {
+	route := httpRouteWithBackendRef("child-routes", "default2", nil)
+
+	ref := &route.Spec.Rules[0].BackendRefs[0]
+	ref.Group = new(gwv1.Group("delegation.gateway.solo.io"))
+	ref.Kind = new(gwv1.Kind("label"))
+
+	backends := getBackends(translateRoute(t, []any{route}))
+	require.Len(t, backends, 1)
+	require.ErrorIs(t, backends[0].Err, ErrUnknownBackendKind)
+	require.ErrorContains(t, backends[0].Err, "label.delegation.gateway.solo.io")
+}
+
 func TestFailWithNoRefGrant(t *testing.T) {
 	inputs := []any{
 		svc("default2"),
