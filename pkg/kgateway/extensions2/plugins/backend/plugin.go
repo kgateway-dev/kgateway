@@ -15,6 +15,7 @@ import (
 	"istio.io/istio/pkg/kube/krt"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
+	apiannotations "github.com/kgateway-dev/kgateway/v2/api/annotations"
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/utils"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/wellknown"
@@ -108,23 +109,7 @@ func NewPlugin(ctx context.Context, commoncol *collections.CommonCollections) sd
 		if len(backendIR.errors) > 0 {
 			logger.Error("failed to translate backend", "backend", i.GetName(), "error", errors.Join(backendIR.errors...))
 		}
-		objSrc := ir.ObjectSource{
-			Kind:      gk.Kind,
-			Group:     gk.Group,
-			Namespace: i.GetNamespace(),
-			Name:      i.GetName(),
-		}
-		backend := ir.NewBackendObjectIR(objSrc, 0, "", ExtensionName)
-		backend.CanonicalHostname = hostname(i)
-		backend.AppProtocol = parseAppProtocol(i)
-		backend.Obj = i
-		backend.ObjIr = backendIR
-		backend.Errors = backendIR.errors
-		backend.SupportedRouteKinds = supportedRouteKinds(i)
-
-		// Parse common annotations
-		ir.ParseObjectAnnotations(&backend, i)
-		return &backend
+		return buildBackendObjectIR(i, backendIR)
 	})
 	ec2Endpoints := newEc2EndpointsCollection(ctx, commoncol, bcol)
 	return sdk.Plugin{
@@ -147,6 +132,48 @@ func NewPlugin(ctx context.Context, commoncol *collections.CommonCollections) sd
 		},
 		ExtraHasSynced: ec2Endpoints.HasSynced,
 	}
+}
+
+// buildBackendObjectIR wraps a translated Backend in the IR shared with other plugins.
+func buildBackendObjectIR(i *kgateway.Backend, backendIR *backendIr) *ir.BackendObjectIR {
+	gk := wellknown.BackendGVK.GroupKind()
+	objSrc := ir.ObjectSource{
+		Kind:      gk.Kind,
+		Group:     gk.Group,
+		Namespace: i.GetNamespace(),
+		Name:      i.GetName(),
+	}
+	backend := ir.NewBackendObjectIR(objSrc, 0, "", ExtensionName)
+	backend.CanonicalHostname = hostname(i)
+	backend.AppProtocol = parseAppProtocol(i)
+	backend.Obj = i
+	backend.ObjIr = backendIR
+	backend.Errors = backendIR.errors
+	backend.SupportedRouteKinds = supportedRouteKinds(i)
+
+	// Parse common annotations
+	ir.ParseObjectAnnotations(&backend, i)
+
+	// Istio's transport socket matches take precedence over Cluster.TransportSocket, so a
+	// backend that originates TLS itself opts out of auto-mTLS by default. An explicit
+	// annotation, including "false", is honoured.
+	if _, set := i.GetAnnotations()[apiannotations.DisableIstioAutoMTLS]; !set && backendIR.originatesTLS() {
+		backend.DisableIstioAutoMTLS = true
+	}
+	return &backend
+}
+
+// originatesTLS reports whether the backend sets its own TLS transport socket on the cluster.
+func (u *backendIr) originatesTLS() bool {
+	switch {
+	case u.gcpIr != nil && u.gcpIr.transportSocket != nil:
+		return true
+	case u.dfpIr != nil && u.dfpIr.transportSocket != nil:
+		return true
+	case u.awsIr != nil && u.awsIr.lambdaIr != nil && u.awsIr.lambdaIr.lambdaTransportSocket != nil:
+		return true
+	}
+	return false
 }
 
 // supportedRouteKinds reports which route kinds may reference the Backend.
