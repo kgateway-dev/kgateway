@@ -1,0 +1,84 @@
+# kgateway-dev/kgateway#15263: with GlobalPolicyNamespace=kgateway-system, an empty targetSelector
+# in that namespace selects every Service in every namespace, with or without labels.
+# A match-all policy in another ordinary namespace (other) does not reach gwtest.
+# Every gwtest cluster gets connectTimeout: 3s and the tcpKeepalive; none gets perConnectionBufferLimitBytes.
+kind: Namespace
+apiVersion: v1
+metadata:
+  name: kgateway-system
+---
+kind: Namespace
+apiVersion: v1
+metadata:
+  name: other
+---
+kind: Gateway
+apiVersion: gateway.networking.k8s.io/v1
+metadata:
+  name: http-gw-for-test
+  namespace: gwtest
+spec:
+  gatewayClassName: kgateway
+  listeners:
+  - protocol: HTTP
+    port: 8080
+    name: http
+    allowedRoutes:
+      namespaces:
+        from: All
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: labeled
+  namespace: gwtest
+  labels:
+    team: a
+spec:
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+  selector:
+    app: labeled
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bare
+  namespace: gwtest
+spec:
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+  selector:
+    app: bare
+---
+kind: BackendConfigPolicy
+apiVersion: gateway.kgateway.dev/v1alpha1
+metadata:
+  name: default-backends
+  namespace: kgateway-system
+spec:
+  targetSelectors:
+    - group: ""
+      kind: Service
+      matchLabels: {}
+  connectTimeout: 3s
+  tcpKeepalive:
+    keepAliveProbes: 3
+    keepAliveTime: 30s
+    keepAliveInterval: 5s
+---
+kind: BackendConfigPolicy
+apiVersion: gateway.kgateway.dev/v1alpha1
+metadata:
+  name: other-ns-match-all
+  namespace: other
+spec:
+  targetSelectors:
+    - group: ""
+      kind: Service
+      matchLabels: {}
+  perConnectionBufferLimitBytes: 1024

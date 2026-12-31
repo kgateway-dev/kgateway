@@ -1,0 +1,65 @@
+# kgateway-dev/kgateway#15263: an empty targetSelector on networking.istio.io/Hostname selects
+# the Hostname alias of every ServiceEntry in the namespace, including one without labels.
+# Both ServiceEntry clusters get connectTimeout: 3s.
+kind: Gateway
+apiVersion: gateway.networking.k8s.io/v1
+metadata:
+  name: http-gw-for-test
+  namespace: gwtest
+spec:
+  gatewayClassName: kgateway
+  listeners:
+  - protocol: HTTP
+    port: 8080
+    name: http
+    allowedRoutes:
+      namespaces:
+        from: All
+---
+apiVersion: networking.istio.io/v1
+kind: ServiceEntry
+metadata:
+  name: labeled-se
+  namespace: gwtest
+  labels:
+    team: a
+spec:
+  hosts:
+  - labeled.example.com
+  ports:
+  - number: 80
+    name: http
+    protocol: TCP
+  resolution: STATIC
+  location: MESH_INTERNAL
+  endpoints:
+  - address: 1.1.1.1
+---
+apiVersion: networking.istio.io/v1
+kind: ServiceEntry
+metadata:
+  name: bare-se
+  namespace: gwtest
+spec:
+  hosts:
+  - bare.example.com
+  ports:
+  - number: 80
+    name: http
+    protocol: TCP
+  resolution: STATIC
+  location: MESH_INTERNAL
+  endpoints:
+  - address: 2.2.2.2
+---
+kind: BackendConfigPolicy
+apiVersion: gateway.kgateway.dev/v1alpha1
+metadata:
+  name: hostname-match-all
+  namespace: gwtest
+spec:
+  targetSelectors:
+    - group: networking.istio.io
+      kind: Hostname
+      matchLabels: {}
+  connectTimeout: 3s
