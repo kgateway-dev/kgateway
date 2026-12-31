@@ -200,6 +200,7 @@ Listeners:
                 path:
                   exact: /callback
               redirectUri: https://test.com/callback
+              sendScopesOnRefresh: true
               signoutPath:
                 path:
                   exact: /log-out

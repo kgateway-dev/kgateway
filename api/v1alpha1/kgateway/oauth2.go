@@ -81,6 +81,18 @@ type OAuth2Provider struct {
 	// +optional
 	Scopes []string `json:"scopes,omitempty"`
 
+	// SendScopesOnRefresh specifies whether Envoy includes the configured scopes
+	// in refresh token requests. Enable this for providers that require an explicit
+	// scope on refresh, such as Microsoft Entra ID when the client is also the API.
+	// Stock Envoy v1.40.2 does not support this option. Envoy v1.41.0 is the
+	// first release expected to support it. Builds with envoyproxy/envoy#49068
+	// also support it.
+	// Older proxies normally ignore this unknown xDS field and omit scope on
+	// refresh. With --reject-unknown-dynamic-fields, they can reject the update.
+	// Defaults to false.
+	// +optional
+	SendScopesOnRefresh *bool `json:"sendScopesOnRefresh,omitempty"`
+
 	// Credentials specifies the Oauth2 client credentials to use for authentication.
 	// +required
 	Credentials OAuth2Credentials `json:"credentials"`

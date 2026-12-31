@@ -185,6 +185,7 @@ spec:
     logoutPath: /log-out
     forwardAccessToken: true
     scopes: ["openid", "email"]
+    sendScopesOnRefresh: true
     cookies:
       domain: provider-2.com
       names:
@@ -209,6 +210,7 @@ metadata:
   name: oauth-route-2
 spec:
   oauth2:
+    sendScopesOnRefresh: false
     backendRef:
       kind: Backend
       group: gateway.kgateway.dev
