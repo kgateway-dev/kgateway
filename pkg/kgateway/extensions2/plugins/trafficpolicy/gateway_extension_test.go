@@ -12,7 +12,6 @@ import (
 	"istio.io/istio/pkg/kube/krt/krttest"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/utils/ptr"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 	gwv1b1 "sigs.k8s.io/gateway-api/apis/v1beta1"
 
@@ -190,12 +189,12 @@ func TestBuildRateLimitFilterRetryAfterHeader(t *testing.T) {
 		},
 		{
 			name:             "explicitly enabled",
-			retryAfterHeader: ptr.To(true),
+			retryAfterHeader: new(true),
 			want:             true,
 		},
 		{
 			name:             "explicitly disabled",
-			retryAfterHeader: ptr.To(false),
+			retryAfterHeader: new(false),
 			want:             false,
 		},
 	}
