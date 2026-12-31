@@ -72,7 +72,7 @@ Given common workflows the following exceptions seem reasonable.
 ### Design Considerations
 
 The API is designed with the following key considerations:
-1. **Top down enforcement**: Authentication details shouldnt have to vary wildly between routes in most kgateway deployments. In general if there are seperate concerns then those concerns should be split into seperate Listeners which provides better isolation and performance. This means that the in this design we want to keep the scope of route level options to a slim profile.
+1. **Top down enforcement**: Authentication details shouldn't have to vary wildly between routes in most kgateway deployments. In general if there are separate concerns then those concerns should be split into separate Listeners which provides better isolation and performance. This means that the in this design we want to keep the scope of route level options to a slim profile.
 2. **Extensiblity**: While kgateway should not be perscriptive around how the external server should derive its information we should consider that for ease of delivery future api may want to allow for extension hooks or recognize that projects may want to register new CRs that will may want to reference the authconfig. Additionally we should be ready for a future extension to allow for multiple exclusive extauth servers on a single gateway.
 3. **Security by default**: While security can be an opt in if authorization is desired in an environment it likely is better to have all routes have to opt out explicitly. This mirrors the current thought in the upstream [gep](https://github.com/kubernetes-sigs/gateway-api/blob/2b0b9ceff08f1ac7899efa25657480d3196b1185/geps/gep-1494/index.md?plain=1#L24).
 

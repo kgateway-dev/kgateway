@@ -4,7 +4,7 @@
 * Issue: [#10574](https://github.com/kgateway-dev/kgateway/issues/10574)
 
 ## Background 
-The previous project (gloo) had a pretty widely used staged transformation concept which could be slotted into both request and response paths. This Transformation filter most critically was used to perform simple modification with inja templates and to extract data for usage in access logging. Because some applications of transformation can be rather heavy (rewrite whole responses perform regex lookups) this was built as a custom filter and packaged with a seperate repository called envoy-gloo to make sure that it is secure and performant. 
+The previous project (gloo) had a pretty widely used staged transformation concept which could be slotted into both request and response paths. This Transformation filter most critically was used to perform simple modification with inja templates and to extract data for usage in access logging. Because some applications of transformation can be rather heavy (rewrite whole responses perform regex lookups) this was built as a custom filter and packaged with a separate repository called envoy-gloo to make sure that it is secure and performant. 
 
 
 
