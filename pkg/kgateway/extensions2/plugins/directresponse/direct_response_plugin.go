@@ -76,6 +76,9 @@ func NewPlugin(ctx context.Context, commoncol *collections.CommonCollections) sd
 			Policy:   i,
 			PolicyIR: &directResponse{ct: i.CreationTimestamp.Time, spec: i.Spec},
 			// no target refs for direct response
+			// No PrecedenceWeight: a DirectResponse attaches only through a route filter's
+			// extensionRef and is never merged, so the kgateway.dev/policy-weight annotation
+			// has nothing to order and is not read.
 		}
 		return pol
 	})

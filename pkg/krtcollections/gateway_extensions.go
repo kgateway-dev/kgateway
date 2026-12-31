@@ -7,7 +7,6 @@ import (
 	"istio.io/istio/pkg/kube/krt"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
-	apiannotations "github.com/kgateway-dev/kgateway/v2/api/annotations"
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
 	"github.com/kgateway-dev/kgateway/v2/pkg/apiclient"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/wellknown"
@@ -27,7 +26,7 @@ func NewGatewayExtensionsCollection(
 		kclient.Filter{ObjectFilter: client.ObjectFilter()},
 	), krtOpts.ToOptions("GatewayExtension")...)
 	gwExtCol := krt.NewCollection(rawGwExts, func(krtctx krt.HandlerContext, cr *kgateway.GatewayExtension) *ir.GatewayExtension {
-		weight, err := pluginsdkutils.ParsePrecedenceWeightAnnotation(cr.Annotations, apiannotations.PolicyPrecedenceWeight)
+		weight, err := pluginsdkutils.PolicyPrecedenceWeight(cr)
 		if err != nil {
 			logger.Error("error parsing precedence weight annotation; will default to 0", "resource_ref", ctrlclient.ObjectKeyFromObject(cr), "error", err)
 		}

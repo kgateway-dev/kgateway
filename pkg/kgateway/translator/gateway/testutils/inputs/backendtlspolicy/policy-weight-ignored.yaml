@@ -1,0 +1,110 @@
+# BackendTLSPolicy follows the Gateway API conflict rule (oldest first, then
+# {namespace}/{name}) and ignores the kgateway.dev/policy-weight annotation. older-low-weight
+# is older, so its hostname (other.example.com) applies even though newer-high-weight has
+# the higher weight, and newer-high-weight is reported Conflicted.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: example-gateway
+spec:
+  gatewayClassName: example-gateway-class
+  listeners:
+  - name: http
+    protocol: HTTP
+    port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: example-route
+spec:
+  parentRefs:
+  - name: example-gateway
+  hostnames:
+  - abc.example.com
+  rules:
+  - backendRefs:
+    - group: ""
+      kind: Service
+      name: backendtlspolicy-weighted-test
+      port: 443
+    matches:
+    - path:
+        type: Exact
+        value: /backendtlspolicy-weighted
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backendtlspolicy-weighted-test
+spec:
+  selector:
+    app: tls-backend
+  ports:
+  - name: https
+    protocol: TCP
+    port: 443
+    targetPort: 8443
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: BackendTLSPolicy
+metadata:
+  name: older-low-weight
+  creationTimestamp: "2020-01-01T00:00:00Z"
+  annotations:
+    kgateway.dev/policy-weight: "-10"
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: backendtlspolicy-weighted-test
+  validation:
+    caCertificateRefs:
+    - group: ""
+      kind: ConfigMap
+      name: public-ca
+    hostname: other.example.com
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: BackendTLSPolicy
+metadata:
+  name: newer-high-weight
+  creationTimestamp: "2020-06-01T00:00:00Z"
+  annotations:
+    kgateway.dev/policy-weight: "10"
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: backendtlspolicy-weighted-test
+  validation:
+    caCertificateRefs:
+    - group: ""
+      kind: ConfigMap
+      name: public-ca
+    hostname: abc.example.com
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: public-ca
+data:
+  ca.crt: |
+    -----BEGIN CERTIFICATE-----
+    MIIC1jCCAb4CCQCJczLyBBZ1GTANBgkqhkiG9w0BAQsFADAtMRUwEwYDVQQKDAxl
+    eGFtcGxlIEluYy4xFDASBgNVBAMMC2V4YW1wbGUuY29tMB4XDTI1MDMwNzE0Mjkx
+    NloXDTI2MDMwNzE0MjkxNlowLTEVMBMGA1UECgwMZXhhbXBsZSBJbmMuMRQwEgYD
+    VQQDDAtleGFtcGxlLmNvbTCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEB
+    AN0U6TVYECkwqnxh1Kt3dS+LialrXBOXKagj9tE582T6dwmqThD75VZPrNKkRoYO
+    aUzCctfDkUBXRemOTMut7ES5xoAtSAhr2GAnqgM3+yBCLOxooSjEFdlpFT7dhi1w
+    jOPa5iMh6ve/pHuRHvEuaF/J6P8tr83wGutx/xFZVuGA9V1AmBmYhePM+JhdcwaB
+    1+IbJp30gGyPfY4vdRQ9VQWbThE8psEzah+3SgTKJSIT7NAdwiIu3O3rXORbaYYU
+    oycgXUHdOKRbJnbvy3pTnFZJ50sg1HIA4yBdX7c0diy8Zz3Suoondg3DforWr0pB
+    Hs6tySAQoz2RiAqDqcE2rbMCAwEAATANBgkqhkiG9w0BAQsFAAOCAQEAWPkz3dJW
+    b+LFtnv7MlOVM79Y4PqeiHnazP1G9FwnWBHARkjISsax3b0zX8/RHnU83c3tLP5D
+    VwenYb9B9mzXbLiWI8aaX0UXP//D593ti15y0Od7yC2hQszlqIbxYnkFVwXoT9fQ
+    bdQ9OtpCt8EZnKEyCxck+hlKEyYTcH2PqZ7Ndp0M8I2znz3Kut/uYHLUddfoPF/m
+    O0V6fbyB/Mx/G1uLiv/BVpx3AdP+3ygJyKtelXkD+IdlY3y110fzmVr6NgxAbz/h
+    n9KpuK4SEloIycZUaKVXAaX7T42SFYw7msmB+Uu7z5oLOijsjX6TjeofdFBZ/Byl
+    SxODgqhtaPnOxQ==
+    -----END CERTIFICATE-----

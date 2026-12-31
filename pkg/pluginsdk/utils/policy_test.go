@@ -3,7 +3,9 @@ package utils
 import (
 	"testing"
 
+	"github.com/onsi/gomega"
 	"github.com/stretchr/testify/assert"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	apiannotations "github.com/kgateway-dev/kgateway/v2/api/annotations"
 )
@@ -100,6 +102,57 @@ func TestParsePrecedenceWeightAnnotation(t *testing.T) {
 			}
 			a.NoError(err)
 			a.Equal(tt.expected, weight)
+		})
+	}
+}
+
+func TestPolicyPrecedenceWeight(t *testing.T) {
+	tests := []struct {
+		name        string
+		annotations map[string]string
+		expected    int32
+		expectedErr string
+	}{
+		{
+			name:     "no annotations",
+			expected: 0,
+		},
+		{
+			name:        "other annotations only",
+			annotations: map[string]string{apiannotations.RoutePrecedenceWeight: "5"},
+			expected:    0,
+		},
+		{
+			name:        "positive weight",
+			annotations: map[string]string{apiannotations.PolicyPrecedenceWeight: "10"},
+			expected:    10,
+		},
+		{
+			name:        "negative weight",
+			annotations: map[string]string{apiannotations.PolicyPrecedenceWeight: "-10"},
+			expected:    -10,
+		},
+		{
+			name:        "invalid weight",
+			annotations: map[string]string{apiannotations.PolicyPrecedenceWeight: "high"},
+			expected:    0,
+			expectedErr: "invalid value for annotation kgateway.dev/policy-weight: high; must be a valid integer",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := gomega.NewWithT(t)
+			obj := &metav1.ObjectMeta{Name: "pol", Namespace: "default", Annotations: tt.annotations}
+
+			weight, err := PolicyPrecedenceWeight(obj)
+
+			if tt.expectedErr != "" {
+				g.Expect(err).To(gomega.MatchError(tt.expectedErr))
+			} else {
+				g.Expect(err).NotTo(gomega.HaveOccurred())
+			}
+			g.Expect(weight).To(gomega.Equal(tt.expected))
 		})
 	}
 }

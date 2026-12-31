@@ -1,0 +1,78 @@
+# kgateway#15262: the kgateway.dev/policy-weight annotation orders BackendConfigPolicies.
+# aaa-default selects the Service by label with weight -10; zzz-override targets it by name
+# with weight 10. Both share a creation timestamp, so without the weights aaa-default would
+# sort first by name and win connectTimeout. With them, zzz-override's 9s wins, and
+# aaa-default still supplies the fields zzz-override leaves unset (perConnectionBufferLimitBytes).
+kind: Gateway
+apiVersion: gateway.networking.k8s.io/v1
+metadata:
+  name: example-gateway
+spec:
+  gatewayClassName: kgateway
+  listeners:
+  - protocol: HTTP
+    port: 8080
+    name: http
+    allowedRoutes:
+      namespaces:
+        from: All
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: labeled-route
+spec:
+  parentRefs:
+  - name: example-gateway
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /
+    backendRefs:
+    - name: labeled
+      port: 8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: labeled
+  labels:
+    team: a
+spec:
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+  selector:
+    app: labeled
+---
+kind: BackendConfigPolicy
+apiVersion: gateway.kgateway.dev/v1alpha1
+metadata:
+  name: aaa-default
+  creationTimestamp: "2020-01-01T00:00:00Z"
+  annotations:
+    kgateway.dev/policy-weight: "-10"
+spec:
+  targetSelectors:
+    - group: ""
+      kind: Service
+      matchLabels:
+        team: a
+  connectTimeout: 3s
+  perConnectionBufferLimitBytes: 4096
+---
+kind: BackendConfigPolicy
+apiVersion: gateway.kgateway.dev/v1alpha1
+metadata:
+  name: zzz-override
+  creationTimestamp: "2020-01-01T00:00:00Z"
+  annotations:
+    kgateway.dev/policy-weight: "10"
+spec:
+  targetRefs:
+    - name: labeled
+      group: ""
+      kind: Service
+  connectTimeout: 9s

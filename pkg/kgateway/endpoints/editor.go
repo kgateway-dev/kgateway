@@ -175,6 +175,15 @@ func (p PolicyView) Generation() int64 {
 	return p.attachment.Generation
 }
 
+// ComparePolicyViews orders two policy views with cmp, a comparator over the underlying
+// attachments, such as the one a policy kind's merge sorts with. PoliciesFor does not
+// return views in merge order (service, port and alias attachments are concatenated), so a
+// plugin that needs the policy whose field wins its merge picks it with its own merge
+// comparator. cmp must only read the attachments it is given.
+func ComparePolicyViews(a, b PolicyView, cmp func(a, b ir.PolicyAtt) int) int {
+	return cmp(a.attachment, b.attachment)
+}
+
 // EndpointView is an immutable view of one endpoint from shared input state.
 // Clone must be called before changing any endpoint proto or metadata label.
 type EndpointView struct {
