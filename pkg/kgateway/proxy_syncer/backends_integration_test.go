@@ -390,11 +390,11 @@ func TestNewPerClientEnvoyClusters_ClientIndependentInlineCLASharesBase(t *testi
 					}
 					eps.Add(ir.PodLocality{Region: "r1", Zone: "z1"}, ir.EndpointWithMd{
 						LbEndpoint: lbEndpointPipe("z1"),
-						EndpointMd: ir.EndpointMetadata{Labels: map[string]string{corev1.LabelTopologyZone: "z1", corev1.LabelZoneRegion: "r1"}},
+						EndpointMd: ir.EndpointMetadata{Labels: map[string]string{corev1.LabelTopologyZone: "z1", corev1.LabelTopologyRegion: "r1"}},
 					})
 					eps.Add(ir.PodLocality{Region: "r1", Zone: "z2"}, ir.EndpointWithMd{
 						LbEndpoint: lbEndpointPipe("z2"),
-						EndpointMd: ir.EndpointMetadata{Labels: map[string]string{corev1.LabelTopologyZone: "z2", corev1.LabelZoneRegion: "r1"}},
+						EndpointMd: ir.EndpointMetadata{Labels: map[string]string{corev1.LabelTopologyZone: "z2", corev1.LabelTopologyRegion: "r1"}},
 					})
 					return eps
 				},
@@ -409,8 +409,8 @@ func TestNewPerClientEnvoyClusters_ClientIndependentInlineCLASharesBase(t *testi
 	zonal.AttachedPolicies = ir.AttachedPolicies{Policies: map[schema.GroupKind][]ir.PolicyAtt{}}
 	finalBackends := krt.NewStaticCollection(nil, []*ir.BackendObjectIR{&shared, &zonal}, krtopts.ToOptions("FinalBackends")...)
 
-	z1 := ir.NewUniquelyConnectedClient("a", "ns", map[string]string{corev1.LabelTopologyZone: "z1", corev1.LabelZoneRegion: "r1"}, ir.PodLocality{Region: "r1", Zone: "z1"})
-	z2 := ir.NewUniquelyConnectedClient("b", "ns", map[string]string{corev1.LabelTopologyZone: "z2", corev1.LabelZoneRegion: "r1"}, ir.PodLocality{Region: "r1", Zone: "z2"})
+	z1 := ir.NewUniquelyConnectedClient("a", "ns", map[string]string{corev1.LabelTopologyZone: "z1", corev1.LabelTopologyRegion: "r1"}, ir.PodLocality{Region: "r1", Zone: "z1"})
+	z2 := ir.NewUniquelyConnectedClient("b", "ns", map[string]string{corev1.LabelTopologyZone: "z2", corev1.LabelTopologyRegion: "r1"}, ir.PodLocality{Region: "r1", Zone: "z2"})
 	uccs := krt.NewStaticCollection(nil, []ir.UniquelyConnectedClient{z1, z2}, krtopts.ToOptions("UCCs")...)
 
 	pcc := NewPerClientEnvoyClusters(ctx, krtopts, translator, finalBackends, uccs)
