@@ -984,16 +984,41 @@ func TestDiscoveryTargetEquals(t *testing.T) {
 	require.True(t, base.Equals(withTLS), "trust material is compared through the key's digest")
 
 	for name, change := range map[string]func(*discoveryTarget){
-		"ext":          func(t *discoveryTarget) { t.ext = "other" },
-		"namespace":    func(t *discoveryTarget) { t.namespace = "other" },
-		"issuer":       func(t *discoveryTarget) { t.key.issuerURI = "https://other.example.com" },
-		"trust":        func(t *discoveryTarget) { t.key.tlsDigest = "digest" },
-		"discoveryURL": func(t *discoveryTarget) { t.discoveryURL = "https://other.example.com" },
+		"ext":                        func(t *discoveryTarget) { t.ext = "other" },
+		"namespace":                  func(t *discoveryTarget) { t.namespace = "other" },
+		"issuer":                     func(t *discoveryTarget) { t.key.issuerURI = "https://other.example.com" },
+		"trust":                      func(t *discoveryTarget) { t.key.tlsDigest = "digest" },
+		"discoveryURL":               func(t *discoveryTarget) { t.discoveryURL = "https://other.example.com" },
+		"needsTokenEndpoint":         func(t *discoveryTarget) { t.needsTokenEndpoint = true },
+		"needsAuthorizationEndpoint": func(t *discoveryTarget) { t.needsAuthorizationEndpoint = true },
+		"needsJWKSURI":               func(t *discoveryTarget) { t.needsJWKSURI = true },
 	} {
 		other := base
 		change(&other)
 		require.False(t, base.Equals(other), "a different %s should not be equal", name)
 	}
+}
+
+func TestOIDCRefreshDoesNotWaitForIncompleteTarget(t *testing.T) {
+	o := newTestDiscoverer(t)
+	target := testTarget(testExtensionSource, "https://idp.example.com", nil)
+	target.needsTokenEndpoint = true
+	e := &discoveryEntry{
+		oidcDiscoveryResult: oidcDiscoveryResult{
+			cfg: &oidcProviderConfig{AuthorizationEndpoint: "https://idp.example.com/auth"},
+		},
+		discoveryURL: target.discoveryURL,
+		exts:         map[string]discoveryTarget{target.ext: target},
+	}
+	updated := &oidcProviderConfig{AuthorizationEndpoint: "https://idp.example.com/new-auth"}
+
+	o.mu.Lock()
+	o.recordLocked(target.key, e, updated, nil)
+	o.mu.Unlock()
+
+	require.Equal(t, updated, e.cfg, "a target that was already missing an endpoint must not prevent updates")
+	require.NoError(t, e.err)
+	require.Zero(t, e.failures)
 }
 
 func TestOIDCDiscoveryStateEquals(t *testing.T) {
