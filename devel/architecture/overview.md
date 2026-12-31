@@ -104,7 +104,7 @@ Translation to xDS phase, so we will expand on it later.
 
 HTTPRoutes and Gateways are handled by kgateway. Kgateway builds an IR for
 HTTPRoutes and Gateways, that looks very similar to the original object, but in
-additional has an `AttachedPolicies` struct that contains all the policies that
+addition has an `AttachedPolicies` struct that contains all the policies that
 are attached to the object.
 
 Kgateway uses the `TargetRefs` field in the PolicyWrapper (and `extensionRefs`

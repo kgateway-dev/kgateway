@@ -14,7 +14,7 @@ In general debugging / robustness is helped by having strict ordering of extensi
 
 In kgateway's case this is especially true for the envoy filters like [extproc](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/ext_proc_filter), [extauth](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/ext_authz_filter) and [lua](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/lua_filter.html) filters.
 
-While trying to add extauth and extproc alot of discussion occured which made breaking this out for posterity make some amount of sense.
+While trying to add extauth and extproc a lot of discussion occurred which made breaking this out for posterity make some amount of sense.
 Please see the[ ExtAuth PR for more context](https://github.com/kgateway-dev/kgateway/pull/10819)
 
 
