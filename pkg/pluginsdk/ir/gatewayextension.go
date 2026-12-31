@@ -49,19 +49,19 @@ func (e GatewayExtension) Equals(other GatewayExtension) bool {
 	if e.ObjectSource != other.ObjectSource {
 		return false
 	}
-	if !reflect.DeepEqual(e.ExtAuth, other.ExtAuth) {
+	if !reflect.DeepEqual(e.ExtAuth, other.ExtAuth) { //nolint:krtequals // deep API type with no protos: DeepEqual can only err toward a needless recompute, a hand-written comparison would miss new fields
 		return false
 	}
-	if !reflect.DeepEqual(e.ExtProc, other.ExtProc) {
+	if !reflect.DeepEqual(e.ExtProc, other.ExtProc) { //nolint:krtequals // deep API type with no protos: DeepEqual can only err toward a needless recompute, a hand-written comparison would miss new fields
 		return false
 	}
-	if !reflect.DeepEqual(e.RateLimit, other.RateLimit) {
+	if !reflect.DeepEqual(e.RateLimit, other.RateLimit) { //nolint:krtequals // deep API type with no protos: DeepEqual can only err toward a needless recompute, a hand-written comparison would miss new fields
 		return false
 	}
-	if !reflect.DeepEqual(e.JWT, other.JWT) {
+	if !reflect.DeepEqual(e.JWT, other.JWT) { //nolint:krtequals // deep API type with no protos: DeepEqual can only err toward a needless recompute, a hand-written comparison would miss new fields
 		return false
 	}
-	if !reflect.DeepEqual(e.OAuth2, other.OAuth2) {
+	if !reflect.DeepEqual(e.OAuth2, other.OAuth2) { //nolint:krtequals // deep API type with no protos: DeepEqual can only err toward a needless recompute, a hand-written comparison would miss new fields
 		return false
 	}
 	if e.PrecedenceWeight != other.PrecedenceWeight {

@@ -23,8 +23,8 @@ If you intend to include all source code, run `go` commands that accept `-tags` 
 ### IR Equals() Methods (STRICTLY ENFORCED)
 IRs output by KRT collections **must** implement `Equals(other T) bool`:
 - **Compare ALL fields** or mark with `// +noKrtEquals` (last line of comment)
-- `+krtEqualsTODO` exists only to track legacy gaps — never use it in new code
-- **Never use `reflect.DeepEqual`** — flagged by the custom `krtequals` analyzer (external module wired up in `.custom-gcl.yml`, configured in `.golangci.yaml`)
+- Never use `+krtEqualsTodo`: `make analyze` rejects it. A new `+noKrtEquals` should say what covers the field (not enforced; some older markers have no reason)
+- **Never use `reflect.DeepEqual`** — flagged by the custom `krtequals` analyzer (external module wired up in `.custom-gcl.yml`, configured in `.golangci.yaml`). The one exception is a large upstream or API type with no protos inside, where a hand-written comparison would miss fields added later: there, `//nolint:krtequals` with that reason on the line
 - Use proto equality helpers: `proto.Equal()`, not `==`
 - Unit test the `Equals` method
 

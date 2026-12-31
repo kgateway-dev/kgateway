@@ -1,6 +1,8 @@
 package ir
 
 import (
+	"slices"
+
 	"istio.io/istio/pkg/kube/krt"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -26,13 +28,11 @@ var _ Route = &HttpRouteIR{}
 type HttpRouteIR struct {
 	ObjectSource `json:",inline"`
 	SourceObject metav1.Object
-	// +krtEqualsTodo compare parent refs when determining equality
-	ParentRefs []gwv1.ParentReference
+	ParentRefs   []gwv1.ParentReference
 
-	// +krtEqualsTodo ensure hostname list differences are observed
 	Hostnames        []string
 	AttachedPolicies AttachedPolicies
-	// +krtEqualsTodo include rule array comparisons (beyond versionEquals) or annotate why not
+	// +noKrtEquals rulesEqual compares the parts resolved from other objects (backends, policies, extension refs, errors); Matches and Name come from the spec, which versionEquals covers
 	Rules []HttpRouteRuleIR
 
 	// PrecedenceWeight specifies the weight of this route relative to other route.
@@ -74,6 +74,8 @@ func (c HttpRouteIR) Equals(in HttpRouteIR) bool {
 	// note - if we stop setting cluster to black whole here (and always set it to the expect cluster name) we can remove the backend equality check.
 	return c.ObjectSource == in.ObjectSource &&
 		versionEquals(c.SourceObject, in.SourceObject) &&
+		parentRefsEqual(c.ParentRefs, in.ParentRefs) &&
+		slices.Equal(c.Hostnames, in.Hostnames) &&
 		c.AttachedPolicies.Equals(in.AttachedPolicies) &&
 		c.rulesEqual(in) &&
 		c.PrecedenceWeight == in.PrecedenceWeight &&
@@ -122,9 +124,8 @@ func (c HttpRouteIR) rulesEqual(in HttpRouteIR) bool {
 var _ Route = &HttpRouteIR{}
 
 type TcpRouteIR struct {
-	ObjectSource `json:",inline"`
-	SourceObject *gwv1a2.TCPRoute
-	// +krtEqualsTodo include parent references when computing equality
+	ObjectSource     `json:",inline"`
+	SourceObject     *gwv1a2.TCPRoute
 	ParentRefs       []gwv1.ParentReference
 	AttachedPolicies AttachedPolicies
 	Backends         []BackendRefIR
@@ -144,7 +145,8 @@ func (c TcpRouteIR) ResourceName() string {
 
 func (c TcpRouteIR) Equals(in TcpRouteIR) bool {
 	return c.ObjectSource == in.ObjectSource &&
-		versionEquals(c.SourceObject, in.SourceObject) &&
+		typedVersionEquals(c.SourceObject, in.SourceObject) &&
+		parentRefsEqual(c.ParentRefs, in.ParentRefs) &&
 		c.AttachedPolicies.Equals(in.AttachedPolicies) &&
 		backendsEqual(c.Backends, in.Backends)
 }
@@ -162,15 +164,34 @@ func backendsEqual(a, b []BackendRefIR) bool {
 	return true
 }
 
+// typedVersionEquals is versionEquals for a typed object pointer. Passing a nil
+// pointer (*TCPRoute, *Gateway) straight to versionEquals wraps it in a non-nil metav1.Object, which
+// skips its nil guard and panics on the first getter.
+func typedVersionEquals[P interface {
+	comparable
+	metav1.Object
+}](a, b P) bool {
+	var zero P
+	if a == zero || b == zero {
+		return a == b
+	}
+	return versionEquals(a, b)
+}
+
+// parentRefsEqual compares parent references field by field (parentRefEquals). Producers
+// copy them from the route spec today, but comparing them directly keeps route attachment
+// correct even if a producer later defaults or rewrites them without a generation change.
+func parentRefsEqual(a, b []gwv1.ParentReference) bool {
+	return slices.EqualFunc(a, b, parentRefEquals)
+}
+
 var _ Route = &TcpRouteIR{}
 
 type TlsRouteIR struct {
 	ObjectSource `json:",inline"`
 	SourceObject *gwv1a2.TLSRoute
-	// +krtEqualsTodo include parent references when computing equality
-	ParentRefs []gwv1.ParentReference
+	ParentRefs   []gwv1.ParentReference
 
-	// +krtEqualsTodo ensure hostname list differences are observed
 	Hostnames        []string
 	AttachedPolicies AttachedPolicies
 	Backends         []BackendRefIR
@@ -190,7 +211,9 @@ func (c TlsRouteIR) ResourceName() string {
 
 func (c TlsRouteIR) Equals(in TlsRouteIR) bool {
 	return c.ObjectSource == in.ObjectSource &&
-		versionEquals(c.SourceObject, in.SourceObject) &&
+		typedVersionEquals(c.SourceObject, in.SourceObject) &&
+		parentRefsEqual(c.ParentRefs, in.ParentRefs) &&
+		slices.Equal(c.Hostnames, in.Hostnames) &&
 		c.AttachedPolicies.Equals(in.AttachedPolicies) &&
 		backendsEqual(c.Backends, in.Backends)
 }
