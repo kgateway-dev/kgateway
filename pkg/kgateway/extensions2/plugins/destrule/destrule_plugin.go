@@ -4,12 +4,15 @@ import (
 	"context"
 	"fmt"
 	"hash/fnv"
+	"math"
 	"slices"
+	"time"
 
 	envoyclusterv3 "github.com/envoyproxy/go-control-plane/envoy/config/cluster/v3"
 	envoycorev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	envoyendpointv3 "github.com/envoyproxy/go-control-plane/envoy/config/endpoint/v3"
 	envoy_type_v3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 	"istio.io/api/networking/v1alpha3"
 	"istio.io/istio/pkg/config/schema/gvr"
@@ -121,15 +124,23 @@ func (d *destrulePlugin) clusterOverlay(kctx krt.HandlerContext, ctx context.Con
 
 	trafficPolicy := getTrafficPolicy(destrule, uint32(in.GetPort())) //nolint:gosec // G115: BackendObjectIR port is int32 representing a port number, always in valid range
 	outlier := trafficPolicy.GetOutlierDetection()
-	if outlier == nil {
+	tcpKeepalive := trafficPolicy.GetConnectionPool().GetTcp().GetTcpKeepalive()
+	// Each setting applies on its own. Locality failover needs outlier
+	// detection to ever move traffic, so the locality LB config stays tied
+	// to it; TCP keepalive does not depend on either.
+	if outlier == nil && tcpKeepalive == nil {
 		return nil
 	}
 
 	return &sdk.ClusterOverlay{
 		Mutate: func(outCluster *envoyclusterv3.Cluster) {
-			applyLocalityLbConfig(trafficPolicy, outCluster)
-			applyOutlierDetection(outlier, outCluster)
-			applyTCPKeepalive(trafficPolicy, outCluster)
+			if outlier != nil {
+				applyLocalityLbConfig(trafficPolicy, outCluster)
+				applyOutlierDetection(outlier, outCluster)
+			}
+			if tcpKeepalive != nil {
+				applyTCPKeepalive(tcpKeepalive, outCluster)
+			}
 		},
 	}
 }
@@ -197,17 +208,7 @@ func applyOutlierDetection(outlier *v1alpha3.OutlierDetection, outCluster *envoy
 	outCluster.OutlierDetection = out
 }
 
-func applyTCPKeepalive(trafficPolicy *v1alpha3.TrafficPolicy, outCluster *envoyclusterv3.Cluster) {
-	tcpSettings := trafficPolicy.GetConnectionPool().GetTcp()
-	if tcpSettings == nil {
-		return
-	}
-
-	tcpKeepalive := tcpSettings.GetTcpKeepalive()
-	if tcpKeepalive == nil {
-		return
-	}
-
+func applyTCPKeepalive(tcpKeepalive *v1alpha3.ConnectionPoolSettings_TCPSettings_TcpKeepalive, outCluster *envoyclusterv3.Cluster) {
 	if outCluster.GetUpstreamConnectionOptions() == nil {
 		outCluster.UpstreamConnectionOptions = &envoyclusterv3.UpstreamConnectionOptions{}
 	}
@@ -216,14 +217,30 @@ func applyTCPKeepalive(trafficPolicy *v1alpha3.TrafficPolicy, outCluster *envoyc
 	}
 
 	if tcpKeepalive.GetTime() != nil {
-		outCluster.GetUpstreamConnectionOptions().GetTcpKeepalive().KeepaliveTime = &wrapperspb.UInt32Value{Value: uint32(tcpKeepalive.GetTime().GetSeconds())} //nolint:gosec // G115: TCP keepalive time in seconds, reasonable range for uint32
+		outCluster.GetUpstreamConnectionOptions().GetTcpKeepalive().KeepaliveTime = &wrapperspb.UInt32Value{Value: keepaliveSeconds(tcpKeepalive.GetTime())}
 	}
 	if tcpKeepalive.GetInterval() != nil {
-		outCluster.GetUpstreamConnectionOptions().GetTcpKeepalive().KeepaliveInterval = &wrapperspb.UInt32Value{Value: uint32(tcpKeepalive.GetInterval().GetSeconds())} //nolint:gosec // G115: TCP keepalive interval in seconds, reasonable range for uint32
+		outCluster.GetUpstreamConnectionOptions().GetTcpKeepalive().KeepaliveInterval = &wrapperspb.UInt32Value{Value: keepaliveSeconds(tcpKeepalive.GetInterval())}
 	}
 	if tcpKeepalive.GetProbes() > 0 {
 		outCluster.GetUpstreamConnectionOptions().GetTcpKeepalive().KeepaliveProbes = &wrapperspb.UInt32Value{Value: uint32(tcpKeepalive.GetProbes())} //nolint:gosec // G115: TCP keepalive probe count, reasonable range for uint32
 	}
+}
+
+// keepaliveSeconds converts a DestinationRule keepalive duration to the whole
+// seconds Envoy takes. A DestinationRule accepts millisecond precision, so a
+// positive duration rounds up: truncating would turn 500ms into 0, which is not
+// a usable keepalive time or interval. A zero or negative duration stays 0.
+func keepaliveSeconds(d *durationpb.Duration) uint32 {
+	dur := d.AsDuration()
+	if dur <= 0 {
+		return 0
+	}
+	secs := (dur + time.Second - 1) / time.Second
+	if secs > math.MaxUint32 {
+		return math.MaxUint32
+	}
+	return uint32(secs) //nolint:gosec // G115: bounded to [1, MaxUint32] above
 }
 
 func getPriorityInfoFromDestrule(localityLb *v1alpha3.LocalityLoadBalancerSetting) *endpoints.PriorityInfo {
