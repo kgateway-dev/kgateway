@@ -389,11 +389,20 @@ func SetRegistry(useBuiltinRegistry bool, r RegistererGatherer) {
 		registry = r
 	}
 
+	// Assign controller-runtime's registry only when it changes. Its metrics
+	// server reads metrics.Registry without registryLock, so a repeated call
+	// (one per controller start, as when tests run several controllers in one
+	// process) must leave the variable unwritten.
 	if !useBuiltinRegistry {
-		metrics.Registry = registry
+		if metrics.Registry != registry {
+			metrics.Registry = registry
+		}
 		return
 	}
 
+	if current, ok := metrics.Registry.(*builtinRegistry); ok && current.kgateway == registry {
+		return
+	}
 	// Keep controller-runtime's registry for its own registrations, and serve
 	// its metrics alongside ours, which are already registered in registry.
 	metrics.Registry = &builtinRegistry{

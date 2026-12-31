@@ -32,6 +32,7 @@ import (
 // package target) so a missing artifact fails loudly instead of silently
 // skipping.
 func TestPackagedChartRenderMatchesSource(t *testing.T) {
+	t.Parallel()
 	const chartName = "kgateway"
 
 	packagedChart, err := findPackagedChart(chartName)
@@ -47,6 +48,7 @@ func TestPackagedChartRenderMatchesSource(t *testing.T) {
 
 	for _, vc := range helmChartTemplateCases {
 		t.Run(vc.name, func(t *testing.T) {
+			t.Parallel()
 			source := normalizeChartVersionFields(string(renderChartAtPath(t, sourceChart, vc.valuesYAML, vc.apiVersions)))
 			packaged := normalizeChartVersionFields(string(renderChartAtPath(t, packagedChart, vc.valuesYAML, vc.apiVersions)))
 

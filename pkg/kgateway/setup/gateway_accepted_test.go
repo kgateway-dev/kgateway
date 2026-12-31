@@ -23,6 +23,7 @@ import (
 // is on a reserved port. Both used to write the Accepted condition and rewrote each other's
 // value at the deployer's retry rate.
 func TestGatewayAcceptedWithInvalidParametersAndNoValidPorts(t *testing.T) {
+	t.Parallel()
 	st, err := envtestutil.BuildSettings()
 	require.NoError(t, err)
 	setupEnvTestAndRun(t, st, func(t *testing.T, ctx context.Context, _ *krt.DebugHandler, client istiokube.CLIClient, _ int) {
