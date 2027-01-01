@@ -420,6 +420,43 @@ func TestOIDCConfigDiscoveryInvalidIssuerURL(t *testing.T) {
 	require.ErrorContains(t, err, "error parsing discovery URL")
 }
 
+func TestOIDCDiscoveryURLTrailingSlash(t *testing.T) {
+	tests := []struct {
+		name   string
+		issuer string
+		want   string
+	}{
+		{
+			name:   "root path",
+			issuer: "https://idp.example.com/",
+			want:   "https://idp.example.com/.well-known/openid-configuration",
+		},
+		{
+			name:   "issuer path",
+			issuer: "https://idp.example.com/tenant/",
+			want:   "https://idp.example.com/tenant/.well-known/openid-configuration",
+		},
+		{
+			name:   "issuer without trailing slash",
+			issuer: "https://idp.example.com/tenant",
+			want:   "https://idp.example.com/tenant/.well-known/openid-configuration",
+		},
+		{
+			name:   "escaped slash in issuer path",
+			issuer: "https://idp.example.com/tenant%2Fname/",
+			want:   "https://idp.example.com/tenant%2Fname/.well-known/openid-configuration",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := oidcDiscoveryURL(tt.issuer)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
 // TestOIDCConfigDiscoveryErrorMasksCredentials asserts a discovery failure names the discovery
 // URL without leaking the password from the issuer URI, whether the provider answers with an
 // error status or cannot be reached at all.
