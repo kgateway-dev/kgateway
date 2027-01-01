@@ -2,6 +2,7 @@ package grpcurl
 
 import (
 	"fmt"
+	"net"
 	"strconv"
 	"strings"
 )
@@ -12,7 +13,7 @@ type Option func(*Command)
 
 // Command represents a grpcurl command with its various flags and arguments.
 type Command struct {
-	Address        string   // Target server address (e.g., "host:port")
+	Address        string   // Host when Port is set, otherwise the complete target address.
 	Port           int      // Target server port (e.g., 8080)
 	Authority      string   // Authority header value (e.g., "example.com")
 	Symbol         string   // Service name, method name, or symbol to describe/list (e.g., "package.Service/Method" or "package.Service")
@@ -59,7 +60,9 @@ func (c *Command) ToArgs() []string {
 
 	if c.Address != "" {
 		if c.Port != 0 {
-			args = append(args, fmt.Sprintf("%s:%d", c.Address, c.Port))
+			// JoinHostPort adds its own brackets around IPv6 literals.
+			host := strings.Trim(c.Address, "[]")
+			args = append(args, net.JoinHostPort(host, strconv.Itoa(c.Port)))
 		} else {
 			args = append(args, c.Address)
 		}
