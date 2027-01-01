@@ -231,7 +231,7 @@ func selectedWorkloads(
 		selectedByServiceEntries := krt.Fetch(
 			ctx,
 			ServiceEntries,
-			krt.FilterSelectsNonEmpty(we.GetLabels()),
+			krt.FilterSelectsNonEmpty(maps.MergeCopy(we.GetLabels(), we.Spec.GetLabels())),
 			krt.FilterIndex(seNsIndex, we.GetNamespace()),
 		)
 		if len(selectedByServiceEntries) == 0 {
