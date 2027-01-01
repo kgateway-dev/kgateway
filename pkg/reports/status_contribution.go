@@ -36,6 +36,9 @@ const (
 	// GatewayParametersStatusSource contributions are the Gateway deployer's verdict on a
 	// Gateway's infrastructure parameters; see GatewayParametersStatus.
 	GatewayParametersStatusSource StatusSourceKind = "gateway-parameters"
+	// GatewayDeployStatusSource contributions are the Gateway deployer's verdict on applying
+	// a Gateway's proxy objects; see GatewayDeployStatus.
+	GatewayDeployStatusSource StatusSourceKind = "gateway-deploy"
 )
 
 // StatusSource identifies the translation unit that produced a contribution.
@@ -51,11 +54,12 @@ func (s StatusSource) String() string {
 }
 
 // StatusReport is the compact report fragment retained for one status owner.
-// Exactly one field is populated in a contribution. A reduction folds GatewayParameters into
-// Gateway, so it never carries GatewayParameters itself.
+// Exactly one field is populated in a contribution. A reduction folds GatewayParameters
+// and GatewayDeploy into Gateway, so it never carries either field itself.
 type StatusReport struct {
 	Gateway           *GatewayReport
 	GatewayParameters *GatewayParametersReport
+	GatewayDeploy     *GatewayDeployReport
 	ListenerSet       *ListenerSetReport
 	Route             *RouteReport
 	Policy            *PolicyReport
@@ -65,6 +69,7 @@ type StatusReport struct {
 func (r StatusReport) Equals(other StatusReport) bool {
 	return gatewayReportEqual(r.Gateway, other.Gateway) &&
 		gatewayParametersReportEqual(r.GatewayParameters, other.GatewayParameters) &&
+		gatewayDeployReportEqual(r.GatewayDeploy, other.GatewayDeploy) &&
 		listenerSetReportEqual(r.ListenerSet, other.ListenerSet) &&
 		routeReportEqual(r.Route, other.Route) &&
 		policyReportEqual(r.Policy, other.Policy) &&
@@ -211,8 +216,9 @@ func ReduceStatusContributions(contributions []StatusContribution) StatusReport 
 	// Only the source of the previously seen contribution needs tracking: the reports
 	// themselves say whether one was seen, since a non-nil contribution always clones to a
 	// non-nil report.
-	var gatewaySource, listenerSetSource, backendSource, gatewayParametersSource StatusSource
+	var gatewaySource, listenerSetSource, backendSource, gatewayParametersSource, gatewayDeploySource StatusSource
 	var gatewayParameters *GatewayParametersReport
+	var gatewayDeploy *GatewayDeployReport
 	for _, contribution := range contributions {
 		switch {
 		case contribution.Gateway != nil:
@@ -223,6 +229,10 @@ func ReduceStatusContributions(contributions []StatusContribution) StatusReport 
 			warnOnMultipleSingleWriterContributions("GatewayParameters", contribution, gatewayParametersSource, gatewayParameters != nil)
 			gatewayParameters = cloneGatewayParametersReport(contribution.GatewayParameters)
 			gatewayParametersSource = contribution.Source
+		case contribution.GatewayDeploy != nil:
+			warnOnMultipleSingleWriterContributions("GatewayDeploy", contribution, gatewayDeploySource, gatewayDeploy != nil)
+			gatewayDeploy = cloneGatewayDeployReport(contribution.GatewayDeploy)
+			gatewayDeploySource = contribution.Source
 		case contribution.ListenerSet != nil:
 			warnOnMultipleSingleWriterContributions("ListenerSet", contribution, listenerSetSource, reduced.ListenerSet != nil)
 			reduced.ListenerSet = cloneListenerSetReport(contribution.ListenerSet)
@@ -245,13 +255,19 @@ func ReduceStatusContributions(contributions []StatusContribution) StatusReport 
 			backendSource = contribution.Source
 		}
 	}
-	// The deployer's verdict is not a competing Gateway report but one input to it, merged
-	// after the loop so the order the two sources sort in cannot drop it. BuildGWStatus
-	// decides how it takes precedence over the translation report's own Accepted. Every
-	// Gateway the deployer reconciles is translated too, and translation always reports on a
-	// Gateway's listeners, so a verdict with no report only exists until translation catches up.
-	if gatewayParameters != nil && reduced.Gateway != nil {
-		reduced.Gateway.parameters = gatewayParameters
+	// The deployer's verdicts are not competing Gateway reports but inputs to it, merged
+	// after the loop so the order the sources sort in cannot drop them. BuildGWStatus
+	// decides how they take precedence over the translation report's own Accepted and
+	// Programmed conditions. Every Gateway the deployer reconciles is translated too, and
+	// translation always reports on a Gateway's listeners, so a verdict with no report only
+	// exists until translation catches up.
+	if reduced.Gateway != nil {
+		if gatewayParameters != nil {
+			reduced.Gateway.parameters = gatewayParameters
+		}
+		if gatewayDeploy != nil {
+			reduced.Gateway.deploy = gatewayDeploy
+		}
 	}
 	return reduced
 }

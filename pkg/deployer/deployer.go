@@ -312,14 +312,21 @@ func (d *Deployer) DeployObjsWithSource(ctx context.Context, objs []client.Objec
 	// conditions where a Pod starts before its RBAC resources exist.
 	SortByKindPriority(objs)
 
+	var applyErrs []error
 	for _, obj := range objs {
+		if ctx.Err() != nil {
+			applyErrs = append(applyErrs, ctx.Err())
+			break
+		}
 		u, err := kubeutils.ToUnstructured(obj)
 		if err != nil {
-			return fmt.Errorf("error converting object %s to unstructured: %w", kubeutils.NamespacedNameFrom(obj), err)
+			applyErrs = append(applyErrs, fmt.Errorf("error converting object %s to unstructured: %w", kubeutils.NamespacedNameFrom(obj), err))
+			continue
 		}
 		gvr, err := d.gvkToGVR(obj.GetObjectKind().GroupVersionKind())
 		if err != nil {
-			return fmt.Errorf("error getting GVR for object %s: %w", kubeutils.NamespacedNameFrom(obj), err)
+			applyErrs = append(applyErrs, fmt.Errorf("error getting GVR for object %s: %w", kubeutils.NamespacedNameFrom(obj), err))
+			continue
 		}
 
 		// Get the existing object from the cache to check if it needs to be updated
@@ -332,7 +339,8 @@ func (d *Deployer) DeployObjsWithSource(ctx context.Context, objs []client.Objec
 		switch {
 		case err == nil:
 			if err := d.validateExistingServiceOwnership(sourceObj, obj, existing); err != nil {
-				return err
+				applyErrs = append(applyErrs, err)
+				continue
 			}
 			// zero out fields that api server changes
 			existing.SetResourceVersion("")
@@ -372,13 +380,18 @@ func (d *Deployer) DeployObjsWithSource(ctx context.Context, objs []client.Objec
 		logger.Debug("deploying object", "kind", obj.GetObjectKind(), "namespace", obj.GetNamespace(), "name", obj.GetName())
 		js, err := json.Marshal(u.Object)
 		if err != nil {
-			return err
+			applyErrs = append(applyErrs, fmt.Errorf("error marshaling object %s %s/%s: %w", u.GetObjectKind().GroupVersionKind().String(), u.GetNamespace(), u.GetName(), err))
+			continue
 		}
 		if err := d.patcher(ctx, d.client, controllerName, gvr, u.GetName(), u.GetNamespace(), js); err != nil {
-			return fmt.Errorf("failed to apply object %s %s/%s: %w", u.GetObjectKind().GroupVersionKind().String(), u.GetNamespace(), u.GetName(), err)
+			applyErrs = append(applyErrs, fmt.Errorf("failed to apply object %s %s/%s: %w", u.GetObjectKind().GroupVersionKind().String(), u.GetNamespace(), u.GetName(), err))
+			if ctx.Err() != nil {
+				break
+			}
+			continue
 		}
 	}
-	return nil
+	return errors.Join(applyErrs...)
 }
 
 func (d *Deployer) validateExistingServiceOwnership(sourceObj, desiredObj client.Object, existingObj *unstructured.Unstructured) error {

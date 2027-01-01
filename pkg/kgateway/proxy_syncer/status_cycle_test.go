@@ -210,6 +210,7 @@ type statusCycleFixture struct {
 	routeWriter       statussync.Writer[*gwv1.HTTPRoute, gwv1.RouteStatus]
 	listenerSetWriter statussync.Writer[*gwv1.ListenerSet, gwv1.ListenerSetStatus]
 	paramsStatus      *reports.GatewayParametersStatus
+	deployStatus      *reports.GatewayDeployStatus
 	queue             *recordingQueue
 	// statusWrites counts status subresource writes that reached the API server for one
 	// resource plural (e.g. "gateways").
@@ -277,8 +278,9 @@ func newStatusCycleFixture(t *testing.T) statusCycleFixture {
 		krtopts.ToOptions("TranslationStatusContributions")...)
 	// The deployer's verdicts join translation's, as WithStatusContributions does in production.
 	paramsStatus := reports.NewGatewayParametersStatus(krtopts.ToOptions("GatewayParametersStatus")...)
+	deployStatus := reports.NewGatewayDeployStatus(krtopts.ToOptions("GatewayDeployStatus")...)
 	contributions := krt.JoinCollection([]krt.Collection[reports.StatusContribution]{
-		translated, paramsStatus.Contributions(),
+		translated, paramsStatus.Contributions(), deployStatus.Contributions(),
 	}, krtopts.ToOptions("StatusContributions")...)
 	byTarget := krtpkg.UnnamedIndex(contributions, func(contribution reports.StatusContribution) []reports.StatusKey {
 		return []reports.StatusKey{contribution.Target}
@@ -294,6 +296,7 @@ func newStatusCycleFixture(t *testing.T) statusCycleFixture {
 
 	fixture := statusCycleFixture{
 		paramsStatus:      paramsStatus,
+		deployStatus:      deployStatus,
 		gateways:          gateways,
 		routes:            routes,
 		listenerSets:      listenerSets,
@@ -551,6 +554,79 @@ func TestGatewayWriterReportsDeployerVerdict(t *testing.T) {
 	require.Equal(t, 2, f.statusWrites("gateways"))
 	waitForEcho(gwv1.GatewayReasonAccepted)
 	require.Equal(t, metav1.ConditionTrue, accepted().Status)
+}
+
+// TestGatewayWriterReportsDeployStatus covers the deployer's side of the Gateway Programmed
+// condition: a failed apply is written once, retries with the same error do not rewrite
+// status, and a subsequent success clears Programmed back to True.
+func TestGatewayWriterReportsDeployStatus(t *testing.T) {
+	f := newStatusCycleFixture(t)
+	ctx := context.Background()
+	gwNN := gatewayResource().NamespacedName
+	generation := f.liveGateway(t).Generation
+	programmed := func() *metav1.Condition {
+		return meta.FindStatusCondition(f.liveGateway(t).Status.Conditions, string(gwv1.GatewayConditionProgrammed))
+	}
+	settledPushes := func() int {
+		t.Helper()
+		last, stableSince, deadline := f.queue.count(gatewayResource()), time.Now(), time.Now().Add(5*time.Second)
+		for time.Since(stableSince) < 300*time.Millisecond {
+			require.True(t, time.Now().Before(deadline), "the Gateway's queue should go quiet")
+			time.Sleep(10 * time.Millisecond)
+			if n := f.queue.count(gatewayResource()); n != last {
+				last, stableSince = n, time.Now()
+			}
+		}
+		return last
+	}
+	waitForDesired := func(reason gwv1.GatewayConditionReason) {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			status, ok := f.gatewayWriter.Desired(gatewayResource(), f.liveGateway(t))
+			cond := meta.FindStatusCondition(status.Conditions, string(gwv1.GatewayConditionProgrammed))
+			return ok && cond != nil && cond.Reason == string(reason)
+		}, 5*time.Second, 10*time.Millisecond, "the writer should see the deploy verdict as reason %s", reason)
+	}
+	waitForEcho := func(reason gwv1.GatewayConditionReason) {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			cond := programmed()
+			return cond != nil && cond.Reason == string(reason)
+		}, 5*time.Second, 10*time.Millisecond, "the write should echo back with reason %s", reason)
+	}
+
+	deployErr := errors.New("failed to apply object /v1, Kind=Service cycle-ns/gw: spec.ipFamilies: immutable")
+	pushes := settledPushes()
+	f.deployStatus.Set(gwNN, generation, deployErr)
+	require.Eventually(t, func() bool { return f.queue.count(gatewayResource()) > pushes },
+		5*time.Second, 10*time.Millisecond, "a failed deploy verdict should enqueue the Gateway")
+	waitForDesired(reports.GatewayReasonDeployFailed)
+	f.gatewayWriter.ApplyStatus(ctx, gatewayResource())
+	require.Equal(t, 1, f.statusWrites("gateways"))
+	waitForEcho(reports.GatewayReasonDeployFailed)
+	cond := programmed()
+	require.Equal(t, metav1.ConditionFalse, cond.Status)
+	require.Equal(t, deployErr.Error(), cond.Message)
+	require.Equal(t, generation, cond.ObservedGeneration)
+
+	// A deployer retry publishes the same error again; nothing may be enqueued or written.
+	unchangedPushes := settledPushes()
+	f.deployStatus.Set(gwNN, generation, deployErr)
+	require.Never(t, func() bool { return f.queue.count(gatewayResource()) > unchangedPushes },
+		300*time.Millisecond, 10*time.Millisecond, "an unchanged deploy verdict should not enqueue the Gateway")
+	f.gatewayWriter.ApplyStatus(ctx, gatewayResource())
+	require.Equal(t, 1, f.statusWrites("gateways"), "an unchanged deploy verdict must not be written again")
+
+	// Once applying succeeds, the new verdict alone must clear Programmed back to True.
+	pushes = settledPushes()
+	f.deployStatus.Set(gwNN, generation, nil)
+	require.Eventually(t, func() bool { return f.queue.count(gatewayResource()) > pushes },
+		5*time.Second, 10*time.Millisecond, "a cleared deploy verdict should enqueue the Gateway")
+	waitForDesired(gwv1.GatewayReasonProgrammed)
+	f.gatewayWriter.ApplyStatus(ctx, gatewayResource())
+	require.Equal(t, 2, f.statusWrites("gateways"))
+	waitForEcho(gwv1.GatewayReasonProgrammed)
+	require.Equal(t, metav1.ConditionTrue, programmed().Status)
 }
 
 // TestStatusWritersAreIdempotent runs the same invariant through the exported harness, on

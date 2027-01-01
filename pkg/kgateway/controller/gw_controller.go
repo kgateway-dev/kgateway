@@ -70,6 +70,10 @@ type gatewayReconciler struct {
 	// from its parameters. The Gateway status writer turns a failure into
 	// Accepted=False/InvalidParameters; this controller never writes that condition itself.
 	paramsStatus *reports.GatewayParametersStatus
+	// deployStatus is where Reconcile reports whether each Gateway's rendered proxy objects
+	// were applied. The Gateway status writer turns a failure into
+	// Programmed=False/DeployFailed; this controller never writes that condition itself.
+	deployStatus *reports.GatewayDeployStatus
 
 	queue controllers.Queue
 }
@@ -102,6 +106,7 @@ func NewGatewayReconciler(
 
 	r.queue = controllers.NewQueue("GatewayController", controllers.WithReconciler(r.Reconcile), controllers.WithMaxAttempts(math.MaxInt), controllers.WithRateLimiter(rateLimiter))
 	r.paramsStatus = cfg.GatewayParametersStatus
+	r.deployStatus = cfg.GatewayDeployStatus
 
 	// Gateway event handler
 	r.gwClient.AddEventHandler(
@@ -281,6 +286,7 @@ func (r *gatewayReconciler) Reconcile(req types.NamespacedName) (rErr error) {
 		// ignore the event if the Gateway is not found. A subsequent event should handle this if needed
 		logger.Debug("gateway not found, skipping reconciliation", "ref", req)
 		r.paramsStatus.Remove(req)
+		r.deployStatus.Remove(req)
 		return nil
 	}
 
@@ -294,11 +300,13 @@ func (r *gatewayReconciler) Reconcile(req types.NamespacedName) (rErr error) {
 	if gwc.Spec.ControllerName != gwv1.GatewayController(r.controllerName) {
 		// Not our GatewayClass at all
 		r.paramsStatus.Remove(req)
+		r.deployStatus.Remove(req)
 		return nil
 	}
 	if wellknown.IsRetiredWaypointClass(gwc) {
 		logger.Debug("ignoring Gateway of a retired waypoint GatewayClass", "ref", req, "gwclass", gwc.Name)
 		r.paramsStatus.Remove(req)
+		r.deployStatus.Remove(req)
 		return nil
 	}
 
@@ -317,18 +325,21 @@ func (r *gatewayReconciler) Reconcile(req types.NamespacedName) (rErr error) {
 	}
 	r.paramsStatus.Set(req, gw.Generation, nil)
 	if noValidPorts {
+		r.deployStatus.Set(req, gw.Generation, nil)
 		return err
 	}
 	objs = r.deployer.SetNamespaceAndOwnerWithGVK(gw, wellknown.GatewayGVK, objs)
-	err = r.deployer.DeployObjsWithSource(ctx, objs, gw)
-	if err != nil {
-		return err
+	deployErr := r.deployer.DeployObjsWithSource(ctx, objs, gw)
+	if ctx.Err() != nil {
+		return deployErr
 	}
+	r.deployStatus.Set(req, gw.Generation, deployErr)
 
-	// Prune any PDB/HPA/VPA resources that are no longer desired
-	err = r.deployer.PruneRemovedResources(ctx, gw, objs)
-	if err != nil {
-		return fmt.Errorf("error pruning removed resources for Gateway %s: %w", req, err)
+	// Prune any PDB/HPA/VPA resources that are no longer desired, even when applying one
+	// object failed so a rejected Service apply does not block cleanup of other resources.
+	pruneErr := r.deployer.PruneRemovedResources(ctx, gw, objs)
+	if pruneErr != nil {
+		pruneErr = fmt.Errorf("error pruning removed resources for Gateway %s: %w", req, pruneErr)
 	}
 
 	// find the name/ns of the service we own so we can grab addresses
@@ -341,12 +352,12 @@ func (r *gatewayReconciler) Reconcile(req types.NamespacedName) (rErr error) {
 		}
 	}
 	// update status (whether we generated a service or not, for unmanaged)
-	err = r.updateStatus(ctx, gw, generatedSvc)
-	if err != nil {
-		return fmt.Errorf("error updating status for Gateway %s: %w", req, err)
+	statusErr := r.updateStatus(ctx, gw, generatedSvc)
+	if statusErr != nil {
+		statusErr = fmt.Errorf("error updating status for Gateway %s: %w", req, statusErr)
 	}
 
-	return nil
+	return errors.Join(deployErr, pruneErr, statusErr)
 }
 
 func (r *gatewayReconciler) updateStatus(ctx context.Context, gw *gwv1.Gateway, svcMeta *metav1.ObjectMeta) error {

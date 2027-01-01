@@ -55,6 +55,10 @@ type GatewayConfig struct {
 	// which the status syncer reports as the Gateway's Accepted=False/InvalidParameters.
 	// Without it, invalid parameters are not reported.
 	GatewayParametersStatus *reports.GatewayParametersStatus
+	// GatewayDeployStatus receives the deployer's verdict on applying each Gateway's proxy
+	// resources, which the status syncer reports as the Gateway's Programmed=False/DeployFailed.
+	// Without it, deploy failures are not reported in Gateway status.
+	GatewayDeployStatus *reports.GatewayDeployStatus
 }
 
 type HelmValuesGeneratorOverrideFunc func(inputs *deployer.Inputs) deployer.HelmValuesGenerator

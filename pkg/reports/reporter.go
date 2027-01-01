@@ -38,6 +38,9 @@ type GatewayReport struct {
 	// parameters is the deployer's verdict on the Gateway's infrastructure parameters,
 	// merged in by ReduceStatusContributions.
 	parameters *GatewayParametersReport
+	// deploy is the deployer's verdict on applying the Gateway's proxy objects,
+	// merged in by ReduceStatusContributions.
+	deploy *GatewayDeployReport
 }
 
 type ListenerSetReport struct {
