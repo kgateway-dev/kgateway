@@ -2,6 +2,7 @@ package trafficpolicy
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	envoyroutev3 "github.com/envoyproxy/go-control-plane/envoy/config/route/v3"
@@ -28,6 +29,7 @@ import (
 	apiannotations "github.com/kgateway-dev/kgateway/v2/api/annotations"
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/extensions2/pluginutils"
+	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/translator/metrics"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/utils"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/wellknown"
 	"github.com/kgateway-dev/kgateway/v2/pkg/logging"
@@ -315,22 +317,28 @@ func NewPlugin(ctx context.Context, commoncol *collections.CommonCollections, me
 			Name:      policyCR.Name,
 		}
 
-		policyIR, errors := constructor.ConstructIR(krtctx, policyCR)
+		finishMetrics := metrics.CollectTranslationMetrics(metrics.TranslatorMetricLabels{
+			Name:       objSrc.Name,
+			Namespace:  objSrc.Namespace,
+			Translator: objSrc.Kind,
+		})
+		policyIR, errs := constructor.ConstructIR(krtctx, policyCR)
 		if err := validateWithValidationLevel(ctx, policyIR, v, commoncol.Settings.ValidationMode, commoncol.Settings.EnableAuthMetadata); err != nil {
 			logger.Error("validation failed", "policy", policyCR.Name, "error", err)
-			errors = append(errors, err)
+			errs = append(errs, err)
 		}
 		precedenceWeight, err := pluginsdkutils.ParsePrecedenceWeightAnnotation(policyCR.Annotations, apiannotations.PolicyPrecedenceWeight)
 		if err != nil {
-			errors = append(errors, err)
+			errs = append(errs, err)
 		}
+		finishMetrics(errors.Join(errs...))
 
 		pol := &ir.PolicyWrapper{
 			ObjectSource:     objSrc,
 			Policy:           policyCR,
 			PolicyIR:         policyIR,
 			TargetRefs:       pluginsdkutils.TargetRefsToPolicyRefsWithSectionName(policyCR.Spec.TargetRefs, policyCR.Spec.TargetSelectors),
-			Errors:           errors,
+			Errors:           errs,
 			PrecedenceWeight: precedenceWeight,
 		}
 		return pol
