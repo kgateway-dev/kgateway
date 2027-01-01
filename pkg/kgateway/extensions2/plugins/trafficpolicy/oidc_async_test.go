@@ -189,7 +189,7 @@ func oauth2Extension(namespace, name, issuer string) *kgateway.GatewayExtension 
 				},
 				Credentials: kgateway.OAuth2Credentials{
 					ClientID:        "kgateway",
-					ClientSecretRef: corev1.LocalObjectReference{Name: "idp-client-secret"},
+					ClientSecretRef: &corev1.LocalObjectReference{Name: "idp-client-secret"},
 				},
 			},
 		},

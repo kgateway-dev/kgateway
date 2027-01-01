@@ -227,6 +227,52 @@ spec:
         port: 80
     messageTimeout: 2h
 ---
+# GatewayExtension: OAuth2 accepts a projected client assertion
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: oauth2-assertion
+spec:
+  oauth2:
+    backendRef:
+      name: oauth-provider
+      port: 443
+    issuerURI: https://auth.example.com
+    credentials:
+      clientID: client-id
+      clientAssertion: {}
+---
+_err: exactly one of the fields in [clientSecretRef clientAssertion] must be set
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: oauth2-both-credentials
+spec:
+  oauth2:
+    backendRef:
+      name: oauth-provider
+      port: 443
+    issuerURI: https://auth.example.com
+    credentials:
+      clientID: client-id
+      clientSecretRef:
+        name: oauth-client-secret
+      clientAssertion: {}
+---
+_err: exactly one of the fields in [clientSecretRef clientAssertion] must be set
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: oauth2-no-credentials
+spec:
+  oauth2:
+    backendRef:
+      name: oauth-provider
+      port: 443
+    issuerURI: https://auth.example.com
+    credentials:
+      clientID: client-id
+---
 # GatewayExtension: oauth2 jwt accepts remote JWKS fetch options
 apiVersion: gateway.kgateway.dev/v1alpha1
 kind: GatewayExtension
