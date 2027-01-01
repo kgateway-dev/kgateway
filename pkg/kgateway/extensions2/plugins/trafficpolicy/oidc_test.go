@@ -415,6 +415,47 @@ func TestOIDCConfigDiscoveryConcurrentDedup(t *testing.T) {
 	r.Equal(int64(1), requestCount.Load(), "extensions sharing an issuer should share one discovery")
 }
 
+func TestOIDCConfigDiscoveryIssuerPath(t *testing.T) {
+	tests := []struct {
+		name          string
+		issuerPath    string
+		discoveryPath string
+	}{
+		{name: "root", discoveryPath: "/.well-known/openid-configuration"},
+		{name: "root with trailing slash", issuerPath: "/", discoveryPath: "/.well-known/openid-configuration"},
+		{name: "tenant", issuerPath: "/tenant", discoveryPath: "/tenant/.well-known/openid-configuration"},
+		{name: "tenant with trailing slash", issuerPath: "/tenant/", discoveryPath: "/tenant/.well-known/openid-configuration"},
+		{name: "multiple trailing slashes", issuerPath: "/tenant//", discoveryPath: "/tenant/.well-known/openid-configuration"},
+		{name: "escaped path", issuerPath: "/tenant%2Fname/", discoveryPath: "/tenant%2Fname/.well-known/openid-configuration"},
+		{name: "interior slashes", issuerPath: "/tenant//name/", discoveryPath: "/tenant//name/.well-known/openid-configuration"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			want := oidcProviderConfig{
+				TokenEndpoint:         "https://example.com/token",
+				AuthorizationEndpoint: "https://example.com/auth",
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if req.URL.EscapedPath() != tt.discoveryPath {
+					http.NotFound(w, req)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode(want)
+			}))
+			defer server.Close()
+
+			issuer := server.URL + tt.issuerPath
+			o := newTestDiscoverer(t)
+			cfg, err := discoverSync(t, o, testExtensionSource, issuer, nil)
+			require.NoError(t, err)
+			require.Equal(t, &want, cfg)
+			require.Equal(t, issuer, o.stateOf(testExtensionSource).key.issuerURI)
+		})
+	}
+}
+
 func TestOIDCConfigDiscoveryInvalidIssuerURL(t *testing.T) {
 	_, err := oidcDiscoveryURL("://invalid-url")
 	require.ErrorContains(t, err, "error parsing discovery URL")
