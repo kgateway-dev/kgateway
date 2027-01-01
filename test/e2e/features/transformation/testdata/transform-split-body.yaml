@@ -1,0 +1,61 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: example-route-for-split-body
+spec:
+  parentRefs:
+    - name: gw
+  hostnames:
+    - "example-split-body.com"
+  rules:
+    - backendRefs:
+        - name: simple-svc
+          port: 8080
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: example-traffic-policy-for-split-body
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: example-route-for-split-body
+  transformation:
+    # The rendered body must cover every DATA frame, including the last one.
+    # Wrap the body so an untransformed frame passed after it is detectable.
+    request:
+      body:
+        parseAs: AsString
+        value: "[{{ body() }}]"
+---
+# h2c-frames (defaults.H2cFramesManifest) controls how the response body is
+# split across DATA frames.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: example-route-for-split-response-body
+spec:
+  parentRefs:
+    - name: gw
+  hostnames:
+    - "example-split-response-body.com"
+  rules:
+    - backendRefs:
+        - name: h2c-frames
+          port: 8080
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: example-traffic-policy-for-split-response-body
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: example-route-for-split-response-body
+  transformation:
+    response:
+      body:
+        parseAs: AsString
+        value: "[{{ body() }}]"

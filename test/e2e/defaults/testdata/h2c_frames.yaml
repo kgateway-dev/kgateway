@@ -1,0 +1,156 @@
+# h2c-frames: a backend that sends its response body in the DATA frames the
+# request asks for, to test how filters handle bodies split across frames and
+# the different ways a stream can end. See the comment at the top of main.go
+# for the query parameters. Service port 8080 speaks h2c (appProtocol), so
+# Envoy uses HTTP/2 upstream; the pod also accepts HTTP/1.1.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: h2c-frames
+  namespace: default
+data:
+  main.go: |
+    // h2c-frames serves a response body in the DATA frames a test asks for.
+    //
+    // Every path except /healthz takes these query parameters:
+    //
+    //	part   repeatable; each part is written and flushed as its own DATA frame
+    //	pause  duration to wait before each part after the first (default 0)
+    //	end    how the stream ends (default "data"):
+    //	         data      the last part goes in the final DATA frame with END_STREAM
+    //	         empty     the last part is flushed, then an empty DATA frame ends the stream
+    //	         trailers  a trailing HEADERS frame (x-end: trailers) ends the stream
+    //	status response status code (default 200)
+    //
+    // The server speaks HTTP/1.1 and prior-knowledge h2c on :8080. Over HTTP/1.1
+    // each part becomes its own chunk.
+    package main
+
+    import (
+    	"log"
+    	"net/http"
+    	"strconv"
+    	"time"
+    )
+
+    func frames(w http.ResponseWriter, r *http.Request) {
+    	q := r.URL.Query()
+    	parts := q["part"]
+    	pause, err := time.ParseDuration(q.Get("pause"))
+    	if q.Get("pause") != "" && err != nil {
+    		http.Error(w, "invalid pause: "+err.Error(), http.StatusBadRequest)
+    		return
+    	}
+    	status := http.StatusOK
+    	if s := q.Get("status"); s != "" {
+    		if status, err = strconv.Atoi(s); err != nil {
+    			http.Error(w, "invalid status: "+err.Error(), http.StatusBadRequest)
+    			return
+    		}
+    	}
+    	end := q.Get("end")
+    	switch end {
+    	case "":
+    		end = "data"
+    	case "data", "empty", "trailers":
+    	default:
+    		http.Error(w, "invalid end: "+end, http.StatusBadRequest)
+    		return
+    	}
+
+    	flusher := w.(http.Flusher)
+    	w.Header().Set("Content-Type", "text/plain")
+    	if end == "trailers" {
+    		w.Header().Set("Trailer", "x-end")
+    	}
+    	w.WriteHeader(status)
+    	flusher.Flush()
+
+    	for i, part := range parts {
+    		if i > 0 {
+    			time.Sleep(pause)
+    		}
+    		if _, err := w.Write([]byte(part)); err != nil {
+    			return
+    		}
+    		// Leave the last part unflushed for end=data: when the handler returns,
+    		// the server sends it in the DATA frame that carries END_STREAM.
+    		if i < len(parts)-1 || end != "data" {
+    			flusher.Flush()
+    		}
+    	}
+    	if end == "trailers" {
+    		w.Header().Set("x-end", "trailers")
+    	}
+    }
+
+    func main() {
+    	mux := http.NewServeMux()
+    	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+    		w.WriteHeader(http.StatusOK)
+    	})
+    	mux.HandleFunc("/", frames)
+
+    	var protocols http.Protocols
+    	protocols.SetHTTP1(true)
+    	protocols.SetUnencryptedHTTP2(true)
+    	server := &http.Server{Addr: ":8080", Handler: mux, Protocols: &protocols}
+    	log.Println("listening on :8080 (HTTP/1.1 and h2c)")
+    	log.Fatal(server.ListenAndServe())
+    }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: h2c-frames
+  namespace: default
+  labels:
+    app.kubernetes.io/name: h2c-frames
+spec:
+  selector:
+    app.kubernetes.io/name: h2c-frames
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+      appProtocol: kubernetes.io/h2c
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: h2c-frames
+  namespace: default
+  labels:
+    app.kubernetes.io/name: h2c-frames
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: h2c-frames
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: h2c-frames
+    spec:
+      terminationGracePeriodSeconds: 0
+      containers:
+        - name: h2c-frames
+          # Go 1.24+ serves h2c from the standard library, so no module download is needed.
+          image: golang:1.24
+          imagePullPolicy: IfNotPresent
+          command: ["go", "run", "/app/main.go"]
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            periodSeconds: 2
+          volumeMounts:
+            - name: code
+              mountPath: /app
+      volumes:
+        - name: code
+          configMap:
+            name: h2c-frames

@@ -575,7 +575,7 @@ func TestToRateLimitFilterConfig(t *testing.T) {
 							},
 							TransportApiVersion: envoycorev3.ApiVersion_V3,
 						},
-						Stage:                   0,
+						Stage:                   0, //nolint:staticcheck // SA1019: test-only use of a deprecated field
 						EnableXRatelimitHeaders: ratev3.RateLimit_OFF,
 						RequestType:             "both",
 						StatPrefix:              "",

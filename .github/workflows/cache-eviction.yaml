@@ -7,6 +7,13 @@ on:
 env:
   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+# Declared so this workflow does not depend on the repository's default
+# GITHUB_TOKEN permissions. actions: write is for deleting this PR's Actions
+# caches.
+permissions:
+  contents: read
+  actions: write
+
 jobs:
   evict-mod-cache-closed-pr:
     name: Evict Go Modules Cache for Closed PRs

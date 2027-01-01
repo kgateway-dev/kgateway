@@ -1,30 +1,47 @@
 package matchers_test
 
 import (
-	. "github.com/onsi/ginkgo/v2"
+	"testing"
+
 	. "github.com/onsi/gomega"
 
 	"github.com/kgateway-dev/kgateway/v2/test/gomega/matchers"
 )
 
-var _ = Describe("ContainSubstrings", func() {
-	DescribeTable("contains substrings",
-		func(expectedSubstrings []string) {
-			actualString := "this is the string"
-			Expect(actualString).To(matchers.ContainSubstrings(expectedSubstrings))
-		},
-		Entry("empty list", []string{}),
-		Entry("empty string", []string{""}),
-		Entry("single substring", []string{"this"}),
-		Entry("multiple substrings", []string{"the", "is", "this"}),
-	)
+func TestContainSubstrings(t *testing.T) {
+	const actualString = "this is the string"
 
-	DescribeTable("does not contain substrings",
-		func(expectedSubstrings []string) {
-			actualString := "this is the string"
-			Expect(actualString).NotTo(matchers.ContainSubstrings(expectedSubstrings))
-		},
-		Entry("missing substring", []string{"missing"}),
-		Entry("substring and missing substring", []string{"this", "missing"}),
-	)
-})
+	t.Run("contains substrings", func(t *testing.T) {
+		tests := []struct {
+			name               string
+			expectedSubstrings []string
+		}{
+			{"empty list", []string{}},
+			{"empty string", []string{""}},
+			{"single substring", []string{"this"}},
+			{"multiple substrings", []string{"the", "is", "this"}},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				g := NewWithT(t)
+				g.Expect(actualString).To(matchers.ContainSubstrings(tt.expectedSubstrings))
+			})
+		}
+	})
+
+	t.Run("does not contain substrings", func(t *testing.T) {
+		tests := []struct {
+			name               string
+			expectedSubstrings []string
+		}{
+			{"missing substring", []string{"missing"}},
+			{"substring and missing substring", []string{"this", "missing"}},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				g := NewWithT(t)
+				g.Expect(actualString).NotTo(matchers.ContainSubstrings(tt.expectedSubstrings))
+			})
+		}
+	})
+}

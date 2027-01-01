@@ -105,7 +105,7 @@ func TestFinalRouteConfigurationPreservesScopeSettings(t *testing.T) {
 	}, apply: func(cfg *envoyroutev3.RouteConfiguration) {
 		cfg.ResponseHeadersToAdd = []*envoycorev3.HeaderValueOption{{Header: &envoycorev3.HeaderValue{Key: "x-test", Value: "scope"}}}
 		for _, vh := range cfg.VirtualHosts {
-			vh.RateLimits = []*envoyroutev3.RateLimit{{
+			vh.RateLimits = []*envoyroutev3.RateLimit{{ //nolint:staticcheck // SA1019: test-only virtual host setting
 				Stage: wrapperspb.UInt32(1),
 				Actions: []*envoyroutev3.RateLimit_Action{{ActionSpecifier: &envoyroutev3.RateLimit_Action_GenericKey_{
 					GenericKey: &envoyroutev3.RateLimit_Action_GenericKey{DescriptorValue: "limited"},
@@ -135,11 +135,11 @@ func TestFinalRouteConfigurationIsolatesScopeFailures(t *testing.T) {
 		{
 			name: "virtual host rate limit",
 			mutate: func(cfg *envoyroutev3.RouteConfiguration) {
-				cfg.VirtualHosts[0].RateLimits = []*envoyroutev3.RateLimit{{Stage: wrapperspb.UInt32(11)}}
+				cfg.VirtualHosts[0].RateLimits = []*envoyroutev3.RateLimit{{Stage: wrapperspb.UInt32(11)}} //nolint:staticcheck // SA1019: test-only virtual host setting
 			},
 			reject: func(cfg *envoyroutev3.RouteConfiguration) bool {
 				for _, vh := range cfg.VirtualHosts {
-					if len(vh.RateLimits) > 0 {
+					if len(vh.RateLimits) > 0 { //nolint:staticcheck // SA1019: test-only virtual host setting
 						return true
 					}
 				}
@@ -164,11 +164,11 @@ func TestFinalRouteConfigurationIsolatesScopeFailures(t *testing.T) {
 			name: "empty virtual host rate limit",
 			mutate: func(cfg *envoyroutev3.RouteConfiguration) {
 				cfg.VirtualHosts[0].Routes = nil
-				cfg.VirtualHosts[0].RateLimits = []*envoyroutev3.RateLimit{{Stage: wrapperspb.UInt32(11)}}
+				cfg.VirtualHosts[0].RateLimits = []*envoyroutev3.RateLimit{{Stage: wrapperspb.UInt32(11)}} //nolint:staticcheck // SA1019: test-only virtual host setting
 			},
 			reject: func(cfg *envoyroutev3.RouteConfiguration) bool {
 				for _, vh := range cfg.VirtualHosts {
-					if len(vh.RateLimits) > 0 {
+					if len(vh.RateLimits) > 0 { //nolint:staticcheck // SA1019: test-only virtual host setting
 						return true
 					}
 				}
@@ -590,7 +590,7 @@ func TestHTTPSReplacementReportsFilterChainListener(t *testing.T) {
 		{
 			name: "virtual host",
 			reject: func(cfg *envoyroutev3.RouteConfiguration) bool {
-				return len(cfg.VirtualHosts) == 1 && len(cfg.VirtualHosts[0].RateLimits) > 0
+				return len(cfg.VirtualHosts) == 1 && len(cfg.VirtualHosts[0].RateLimits) > 0 //nolint:staticcheck // SA1019: test-only virtual host setting
 			},
 			scope: `virtual host "one"`,
 		},
@@ -610,7 +610,7 @@ func TestHTTPSReplacementReportsFilterChainListener(t *testing.T) {
 			h.reporter = reports.NewReporter(&rm)
 			attachRouteConfigPass(h, routeConfigPassFunc{apply: func(cfg *envoyroutev3.RouteConfiguration) {
 				cfg.ResponseHeadersToAdd = []*envoycorev3.HeaderValueOption{{Header: &envoycorev3.HeaderValue{Key: "x-test", Value: "shared"}}}
-				cfg.VirtualHosts[0].RateLimits = []*envoyroutev3.RateLimit{{Stage: wrapperspb.UInt32(11)}}
+				cfg.VirtualHosts[0].RateLimits = []*envoyroutev3.RateLimit{{Stage: wrapperspb.UInt32(11)}} //nolint:staticcheck // SA1019: test-only virtual host setting
 			}})
 			for gk, policies := range h.attachedPolicies.Policies {
 				policies[0].PolicyRef = &ir.AttachedPolicyRef{Kind: "TrafficPolicy", Namespace: "default", Name: "shared"}

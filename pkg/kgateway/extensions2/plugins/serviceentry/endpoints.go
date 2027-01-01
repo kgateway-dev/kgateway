@@ -84,7 +84,10 @@ func endpointsCollection(
 			if !isEDSServiceEntry(se) {
 				return nil
 			}
-			workloads := krt.Fetch(ctx, SelectedWorkloads, krt.FilterIndex(selectedWorkloadsIndex, serviceEntryKey(se)))
+			// An index lookup returns workloads in no particular order, and
+			// endpointsFromWorkloads keeps that order within each locality.
+			// Sort by key so the endpoint order is the same on every recompute.
+			workloads := krt.FetchSorted(ctx, SelectedWorkloads, krt.FilterIndex(selectedWorkloadsIndex, serviceEntryKey(se)))
 
 			return endpointsFromWorkloads(se, be, workloads)
 		},

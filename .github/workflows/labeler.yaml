@@ -1,14 +1,22 @@
-# This workflow parses the PR description to extract the change type and changelog for release notes.
+# This workflow checks that the PR description has a filled-in "# Description"
+# section, a valid /kind and a usable release-note block. The last two are the
+# fields hack/utils/releasenotes reads when a release is cut. It fails the PR
+# when any of them is missing or invalid.
+#
+# It runs on pull_request, not pull_request_target, so it gets a read-only token
+# and never needs an Actions event policy. It does not write labels: the release
+# notes read /kind from the PR body, so kind/* labels are no longer required.
+#
+# The workflow and job names stay "Labeler" / "labeler" because branch
+# protection requires a check with that name.
 name: Labeler
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, reopened, synchronize]
   merge_group:
     types: [checks_requested]
 
 permissions:
-  issues: write
-  pull-requests: write
   contents: read
 
 jobs:
@@ -16,8 +24,8 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # only run this step on PRs, not in the merge queue (we need to explicitly add the merge queue logic because making this check required
-      # causes it to get run in the merge queue as well)
+      # The check is required, so it also runs in the merge queue, where there
+      # is no PR body to read. The PR already passed it before it was queued.
       - name: Conditional skip for merge queue
         if: github.event_name == 'merge_group'
         run: |
@@ -26,12 +34,19 @@ jobs:
 
       - if: github.event_name != 'merge_group'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Sync /kind labels & enforce changelog fields
-        if: github.event_name != 'merge_group'
-        uses: kgateway-dev/pr-kind-labeler@7df01fd3b367aa68271aad255db94693e8f63f68 # main (2026-06-24)
         with:
-          # Github Actions cannot trigger Github Actions, but with this
-          # Personal Access Token we can make labels that trigger
-          # check-labels.yaml. Test this by editing your PR's description to
-          # have no kind and then editing it again to have a kind.
-          token: ${{ secrets.KGATEWAY_CI_TOKEN }}
+          persist-credentials: false
+
+      # hack/utils/releasenotes imports only the standard library, so it needs Go
+      # but no module cache.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        if: github.event_name != 'merge_group'
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Check Description, /kind and release note
+        if: github.event_name != 'merge_group'
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: go run ./hack/utils/releasenotes check

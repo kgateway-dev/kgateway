@@ -14,25 +14,25 @@ metadata:
       ((($gateway.service).extraLabels) | default dict)
     ) | nindent 4 }}
 spec:
-  type: {{ $gateway.service.type }}
+  type: {{ $gateway.service.type | quote }}
   {{- if $gateway.service.externalTrafficPolicy }}
-  externalTrafficPolicy: {{ $gateway.service.externalTrafficPolicy }}
+  externalTrafficPolicy: {{ $gateway.service.externalTrafficPolicy | quote }}
   {{- end }}
   {{- with $gateway.service.clusterIP }}
-  clusterIP: {{ . }}
+  clusterIP: {{ . | quote }}
   {{- end }}
   {{- with $gateway.service.loadBalancerClass }}
-  loadBalancerClass: {{ . }}
+  loadBalancerClass: {{ . | quote }}
   {{- end }}
   {{- with $gateway.service.loadBalancerIP }}
-  loadBalancerIP: {{ . }}
+  loadBalancerIP: {{ . | quote }}
   {{- end }}
   {{- with $gateway.service.loadBalancerSourceRanges }}
   loadBalancerSourceRanges:
     {{- toYaml . | nindent 4 }}
   {{- end }}
   {{- with $gateway.service.ipFamilyPolicy }}
-  ipFamilyPolicy: {{ . }}
+  ipFamilyPolicy: {{ . | quote }}
   {{- end }}
   {{- with $gateway.service.ipFamilies }}
   ipFamilies:

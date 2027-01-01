@@ -1,37 +1,25 @@
-Common Name: *
-Subject Alternative Names: *
-Organization: gateway
-Organization Unit:
-Locality:
-State:
-Country:
-Valid From: November 8, 2023
-Valid To: November 5, 2033
-Issuer: *, root
-Key Size: 2048 bit
-Serial Number: 0 (0x0)
+# Signed by "/CN=*/O=root" (issuer not in this repo; any CA with that subject works), valid 100 years. Regenerate with:
+#   openssl req -new -key tls.key -subj "/CN=*/O=gateway" -out ca-cert.csr
+#   openssl x509 -req -in ca-cert.csr -CA ca.crt -CAkey ca.key -sha256 -days 36500 \
+#     -extfile <(printf "basicConstraints=CA:FALSE\nkeyUsage=digitalSignature,nonRepudiation,keyEncipherment\nextendedKeyUsage=clientAuth,serverAuth\nsubjectAltName=DNS:*") \
+#     -out ca-cert.crt
 -----BEGIN CERTIFICATE-----
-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
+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
+dAfHLjRUTu1pZkG4APSBkO0eYg==
 -----END CERTIFICATE-----

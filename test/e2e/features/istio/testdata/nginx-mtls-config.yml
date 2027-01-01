@@ -1,29 +1,3 @@
-# Generate a set of self-signed CA, tls.key, tls.crt, example.key, example.crt for the mtls tests:
-
-# openssl genrsa -out ca.key 2048
-# openssl req -x509 -new -nodes -key ca.key -sha256 -days 3650 -out ca.crt \
-#  -subj '/CN=kgateway-root-ca/O=kgateway/C=US' \
-#  -extensions v3_ca \
-#  -config <(printf "[v3_ca]\nbasicConstraints=CA:TRUE\nkeyUsage=keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always,issuer")
-
-# openssl genrsa -out tls.key 2048
-# openssl req -new -key tls.key -out tls.csr \
-#  -subj '/CN=kgateway-client/O=kgateway/C=US' \
-#  -config <(printf "[req]\ndistinguished_name = req\n[req]\nCN=kgateway-client\nO=kgateway\nC=US\nreq_extensions = v3_req\n[v3_req]\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=clientAuth")
-# openssl x509 -req -in tls.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
-#  -out tls.crt -days 365 -sha256 \
-#  -extensions v3_req \
-#  -extfile <(printf "[v3_req]\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=clientAuth")
-
-# openssl genrsa -out example.key 2048
-# openssl req -new -key example.key -out example.csr \
-#  -subj '/CN=nginx.nginx/O=nginx/C=US' \
-#  -config <(printf "[req]\ndistinguished_name = req\n[req]\nCN=nginx.nginx\nO=nginx\nC=US\nreq_extensions = v3_req\n[v3_req]\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth")
-# openssl x509 -req -in example.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
-#  -out example.crt -days 365 -sha256 \
-#  -extensions v3_req \
-#  -extfile <(printf "[v3_req]\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:nginx.nginx")
-
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -79,27 +53,32 @@ data:
         }
       }
     }
+  # Signed by "/CN=kgateway-root-ca/O=kgateway/C=US", valid 100 years. Regenerate with:
+  #   openssl req -new -key example.key -subj "/CN=nginx.nginx/O=nginx/C=US" -out example.csr
+  #   openssl x509 -req -in example.csr -CA ca.crt -CAkey ca.key -sha256 -days 36500 \
+  #     -extfile <(printf "keyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:nginx.nginx") \
+  #     -out example.crt
   example.crt: |
     -----BEGIN CERTIFICATE-----
-    MIIDeDCCAmCgAwIBAgIUAyJCQT7KkQqHi5FqfMKdwfkmibAwDQYJKoZIhvcNAQEL
+    MIIDejCCAmKgAwIBAgIUAyJCQT7KkQqHi5FqfMKdwfkmibAwDQYJKoZIhvcNAQEL
     BQAwOzEZMBcGA1UEAwwQa2dhdGV3YXktcm9vdC1jYTERMA8GA1UECgwIa2dhdGV3
-    YXkxCzAJBgNVBAYTAlVTMB4XDTI2MDcwNzE3NTcyMVoXDTM2MDcwNDE3NTcyMVow
-    MzEUMBIGA1UEAwwLbmdpbngubmdpbngxDjAMBgNVBAoMBW5naW54MQswCQYDVQQG
-    EwJVUzCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBALiPsyUA2V/6Byig
-    hZCRphTLxjPFlRuTbjZvXmss/dufAU7QLgKsS3HiIm3kbkglMRpFvtF8jPfyiQ+l
-    /Kv/GD0DOldCjPHmwyvjMm3FqhXT8mufIV9AkiuW0CywB86TQLNLbFXrjN4VUl9r
-    UZ2Q7eaQiGKns+0mUG9Abh4ghNet4KN1zrCyQzS/o7uNodfGiZT4B7YlBiGtJbKm
-    sM8LTXjK41ZSOv8MHZSLyETpHJvOFduw9xJtB8FMdpJ/RavWh0PLnyP9MTn6ZTUD
-    5qbHwckMlvIUYLj9nrimjFuaE57z9M4D6KfQZ5dtF7yhOLQf+G9jVNzO1NWmoShj
-    GunzNcsCAwEAAaN8MHowCwYDVR0PBAQDAgWgMBMGA1UdJQQMMAoGCCsGAQUFBwMB
-    MBYGA1UdEQQPMA2CC25naW54Lm5naW54MB0GA1UdDgQWBBRHmarDAnOqr59+kahl
-    rp909g+BlDAfBgNVHSMEGDAWgBSs2r5ss4XMEAkJ9mWMXa3z8O7qGzANBgkqhkiG
-    9w0BAQsFAAOCAQEAgcwnYYPvRZxNriS7Ne6TCabgm6WQOs6nnQfKMQmjet1JK3kE
-    U+XO4PcdCBmPBmGPkO+2FZ+661WqRh0jFA6RrMM5RhfcWDPx/VxbgF0LMsB+pHLY
-    H0sCuU4vpQDhMKnae726Agk7DPpepEsSXSuRIJGDgYMAzRERFokqNG0nunmAnEBp
-    9psyJgxoCntDHNi5JfYiRGE22eFo8MfHl2RY8wsZBtvxUNpHrLlCVmOha9icH0Gd
-    zXgJfVZTijKNwvaIOupO8OiucRyFjBhQEreK2mjkzl/UU/EVfBYbbgRGdaBxv+lh
-    TGH61C0jMp+bxO3GdtuBR6skiyY4HKtZwXUGgw==
+    YXkxCzAJBgNVBAYTAlVTMCAXDTI2MTIwNDAwMDAwMFoYDzIxMjYxMTEwMDAwMDAw
+    WjAzMRQwEgYDVQQDDAtuZ2lueC5uZ2lueDEOMAwGA1UECgwFbmdpbngxCzAJBgNV
+    BAYTAlVTMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuI+zJQDZX/oH
+    KKCFkJGmFMvGM8WVG5NuNm9eayz9258BTtAuAqxLceIibeRuSCUxGkW+0XyM9/KJ
+    D6X8q/8YPQM6V0KM8ebDK+MybcWqFdPya58hX0CSK5bQLLAHzpNAs0tsVeuM3hVS
+    X2tRnZDt5pCIYqez7SZQb0BuHiCE163go3XOsLJDNL+ju42h18aJlPgHtiUGIa0l
+    sqawzwtNeMrjVlI6/wwdlIvIROkcm84V27D3Em0HwUx2kn9Fq9aHQ8ufI/0xOfpl
+    NQPmpsfByQyW8hRguP2euKaMW5oTnvP0zgPop9Bnl20XvKE4tB/4b2NU3M7U1aah
+    KGMa6fM1ywIDAQABo3wwejAdBgNVHQ4EFgQUR5mqwwJzqq+ffpGoZa6fdPYPgZQw
+    HwYDVR0jBBgwFoAU8DWzysvor36BsFgd0zD5/cWPkgIwCwYDVR0PBAQDAgWgMBMG
+    A1UdJQQMMAoGCCsGAQUFBwMBMBYGA1UdEQQPMA2CC25naW54Lm5naW54MA0GCSqG
+    SIb3DQEBCwUAA4IBAQCHxaTFmhpCuofTfE2sJyEtXtlY7U8nQ9UHjpxvuVGHmGj0
+    XXHn4p7Orvt47vL/6riC9nJnFcgc9lvvDnfHmEIu8kJjqcvnq7GAQB6k2xhqw2M9
+    b7cbaPJmCOcgWwk0s1fJJ2W7djViDIBnejnxqiy9keNWgAuK/pVVYCSXSbPKVqpj
+    tFwiA06xABy2ugQWkwdcJoet4G60phlWPRdyjPQjy49lSCQNtfAyakOmLDjfAe4f
+    OtyWL9gLC7OOaNOISazdDYp2bjxTulMoHaTiAE4MKLFoRnuNlWEEyK8Y+auesTIT
+    2SDgVxTQP9Jo6f/KC5t1Aj9ynyZCpRP9pwOX32G+
     -----END CERTIFICATE-----
 
   example.key: |
@@ -132,27 +111,34 @@ data:
     50QpdjSltcgsKwXSuX9J7hYJ
     -----END PRIVATE KEY-----
 
+  # Self-signed, valid 100 years. Regenerate with:
+  #   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out ca.key   # key not kept in repo
+  #   openssl req -x509 -new -key ca.key -sha256 -days 36500 \
+  #     -subj "/CN=kgateway-root-ca/O=kgateway/C=US" \
+  #     -addext "basicConstraints=CA:TRUE" \
+  #     -addext "keyUsage=keyCertSign,cRLSign" \
+  #     -out ca.crt
   ca.crt: |
     -----BEGIN CERTIFICATE-----
-    MIIDYTCCAkmgAwIBAgIUFQknrNKJdAV48CjD0P6LdPfq3RcwDQYJKoZIhvcNAQEL
+    MIIDYzCCAkugAwIBAgIUFQknrNKJdAV48CjD0P6LdPfq3RcwDQYJKoZIhvcNAQEL
     BQAwOzEZMBcGA1UEAwwQa2dhdGV3YXktcm9vdC1jYTERMA8GA1UECgwIa2dhdGV3
-    YXkxCzAJBgNVBAYTAlVTMB4XDTI2MDcwNzE3NTcyMFoXDTM2MDcwNDE3NTcyMFow
-    OzEZMBcGA1UEAwwQa2dhdGV3YXktcm9vdC1jYTERMA8GA1UECgwIa2dhdGV3YXkx
-    CzAJBgNVBAYTAlVTMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqFek
-    bC6KxHn7uCQuVW0SY/FA07UFbo0XVd3mB9gV9Wn/I3zeFu4JlYbGqad1mSNNOBFQ
-    TWNs7vmAT9xM8fTwTuEzyglYkVHzEHMERTMQMu0i0iTXYrsQM6doVSXF1jD9VkfU
-    d9YwgyDqriPrTeasP3ZqyTzVA/0VC81RoMmOZjlITN85uYvE1SpzQGd0mNUlqUBk
-    //FiwtTUwYNYFXfrnRZLvoNjeq77qBznweUU7er4z8mdq91asAYXNiJmXO+HwNfZ
-    ex3RM66B8sdZMySG+eIIXvmWRb2hntTMD6nsOwmDDCR3/P5fNzmbPMfmgA/JONhX
-    uKeVPUIYvEBP476WcwIDAQABo10wWzAMBgNVHRMEBTADAQH/MAsGA1UdDwQEAwIB
-    BjAdBgNVHQ4EFgQUrNq+bLOFzBAJCfZljF2t8/Du6hswHwYDVR0jBBgwFoAUrNq+
-    bLOFzBAJCfZljF2t8/Du6hswDQYJKoZIhvcNAQELBQADggEBAG9B5I6uGKB3KxyQ
-    woM/JdMGYlbUYjWnSiadw04PwYwaQnwvkm8eBSOeE8qbPr8QhKysVxV9d0Aih12L
-    B7BD/uisP13rxYzipWWimaPpk6laM2jPi7dY0P+0WBoXEqzgisihQ7m4jiRdOwUg
-    TzhUtPyIvHK5dC56rjrs1vhBQo5iAk8BHCf37SGq9bjIIG2B8Q8KwnfrrK+AoQXi
-    YbHwLVVaGKWP+VnXBf4V4X24pIsPxytI0W66RHec3T2ubHFQ/eHg2IgR2qxAN84Y
-    TVYpi6Nj/Wp2DBooyfHFQnd5MMxE5gkOx9MsCTE3k+x/b6/WRuHvCpd4VKdWre2Q
-    X9miuPc=
+    YXkxCzAJBgNVBAYTAlVTMCAXDTI2MTIwNDAwMDAwMFoYDzIxMjYxMTEwMDAwMDAw
+    WjA7MRkwFwYDVQQDDBBrZ2F0ZXdheS1yb290LWNhMREwDwYDVQQKDAhrZ2F0ZXdh
+    eTELMAkGA1UEBhMCVVMwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDF
+    2udFRKLxGmW+qEXkgGyX4xipOBLhpBPfq53CSP5WSDds3vPbwRSyBtMtwTJ/+Twp
+    C/9iYRYaTn/qJ8ZMqMiaAZ13u/X/bhEvTGaqZhtfPF8Spnp79i2z7QdjY1F4cNYX
+    +ZK0J15HPqzsEoDM2s9iMkyPlTusiWxZw0dKR9+R3qORDkecbblixN6AqLMnWYN5
+    zhbqt51gG6nOAy967YggYRN1blDdqXQ0U33c2niqksCJmGrJU8QiPU6c1nVOWR0U
+    RGsAusmof3dkOQI1i0Duhgxu8UFI3pRUpnOYYnEh1jlFhjFZmqJFiQP2UoOi61d1
+    GmVpQfJgexRqeSQBoqMLAgMBAAGjXTBbMB0GA1UdDgQWBBTwNbPKy+ivfoGwWB3T
+    MPn9xY+SAjAfBgNVHSMEGDAWgBTwNbPKy+ivfoGwWB3TMPn9xY+SAjAMBgNVHRME
+    BTADAQH/MAsGA1UdDwQEAwIBBjANBgkqhkiG9w0BAQsFAAOCAQEAF8MkULIRK43A
+    5Tunv7kyczJi3pOOr1n1+/Jl4/UaMQdKF3vm/bRTfsV/NGHD1dTMFNaktr2312J9
+    6WOPxJZB/hmuSXYCMutZGnFEtgVwVsH7n+3XDjQLDvVvxpRkVyY7kedmdJOlDKDI
+    i6hz5+2rmUf9ov0H2Hwxv205iHb+PDhYRQXH2CSGRHy6eES85aDZxxILh7XiMkCv
+    haVBilPFeNkYmw1F36vnwrPM+MsRsQjQ6Kna2Ir2L/MQtiBPjypHt2ST45qBp/Ci
+    QTDmlghJ9d6uxM6o4oDi/ZqSkw+GINpltBx6w2Aho0DaaJMEe1juzZhbeavEG8+a
+    97SQnGrxsg==
     -----END CERTIFICATE-----
 ---
 apiVersion: apps/v1

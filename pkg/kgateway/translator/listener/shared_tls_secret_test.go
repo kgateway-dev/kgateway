@@ -17,6 +17,7 @@ import (
 
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/query"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/translator/listener"
+	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/wellknown"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
 	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/reporter"
 	"github.com/kgateway-dev/kgateway/v2/pkg/reports"
@@ -66,7 +67,7 @@ func httpsListenersSharingASecret(n int, queries query.GatewayQueries, statusRep
 					CertificateRefs: []gwv1.SecretObjectReference{{Name: "shared-tls"}},
 				},
 			},
-			Parent: gw,
+			Parent: gw, ParentGVK: wellknown.GatewayGVK,
 		}, nil, lr)
 	}
 	return ml, listenerReporters

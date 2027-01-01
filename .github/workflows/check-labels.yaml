@@ -6,6 +6,12 @@ on:
   merge_group:
     types: [checks_requested]
 
+# The merge queue runs this workflow with the base repository's token and
+# secrets, so keep the token read-only. The check reads labels from the event
+# payload, so it needs no other access.
+permissions:
+  contents: read
+
 jobs:
   check-labels:
     runs-on: ubuntu-latest

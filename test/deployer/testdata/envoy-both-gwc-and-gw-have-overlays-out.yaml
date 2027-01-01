@@ -109,7 +109,7 @@ data:
                                 string_match:
                                   exact: GET
                           route:
-                            prefix_rewrite: /stats/prometheus?usedonly
+                            prefix_rewrite: "/stats/prometheus?usedonly"
                             cluster: admin_port_cluster
                         - match:
                             prefix: "/stats"
@@ -118,7 +118,7 @@ data:
                                 string_match:
                                   exact: GET
                           route:
-                            prefix_rewrite: /stats
+                            prefix_rewrite: "/stats"
                             cluster: admin_port_cluster
                 http_filters:
                   - name: envoy.filters.http.router

@@ -78,15 +78,52 @@ func TestToolsGoModVersionMatchesRoot(t *testing.T) {
 		return string(m[1])
 	}
 
-	rootPath := filepath.Join(rootDir, "go.mod")
-	toolsPath := filepath.Join(rootDir, "tools", "go.mod")
-	for _, name := range []string{"go", "toolchain"} {
-		rootVersion, toolsVersion := directive(rootPath, name), directive(toolsPath, name)
-		if name == "go" && rootVersion == "" {
-			t.Fatalf("no 'go' directive found in %s", rootPath)
+	// toolsModFiles returns every go.mod under tools/, relative to the repo root,
+	// skipping the directories the go tool ignores (testdata, vendor, and names
+	// starting with "." or "_").
+	toolsModFiles := func() []string {
+		t.Helper()
+		var mods []string
+		err := filepath.WalkDir(filepath.Join(rootDir, "tools"), func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				if name := d.Name(); name == "testdata" || name == "vendor" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if d.Name() == "go.mod" {
+				rel, err := filepath.Rel(rootDir, path)
+				if err != nil {
+					return err
+				}
+				mods = append(mods, rel)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walk tools: %v", err)
 		}
-		if rootVersion != toolsVersion {
-			t.Errorf("%s directive mismatch: go.mod has %q but tools/go.mod has %q; they must be kept in sync", name, rootVersion, toolsVersion)
+		if len(mods) == 0 {
+			t.Fatalf("no go.mod files found under %s", filepath.Join(rootDir, "tools"))
+		}
+		return mods
+	}
+
+	rootPath := filepath.Join(rootDir, "go.mod")
+	// Every Go module under tools/ must stay on the root module's Go version.
+	for _, modPath := range toolsModFiles() {
+		toolsPath := filepath.Join(rootDir, modPath)
+		for _, name := range []string{"go", "toolchain"} {
+			rootVersion, toolsVersion := directive(rootPath, name), directive(toolsPath, name)
+			if name == "go" && rootVersion == "" {
+				t.Fatalf("no 'go' directive found in %s", rootPath)
+			}
+			if rootVersion != toolsVersion {
+				t.Errorf("%s directive mismatch: go.mod has %q but %s has %q; they must be kept in sync", name, rootVersion, modPath, toolsVersion)
+			}
 		}
 	}
 }
@@ -163,6 +200,51 @@ func TestEnvoyVersionTracksIstioVersion(t *testing.T) {
 			"Envoy and Istio versions must remain aligned; see issue 14011 for details: Envoy %d.%d should match Istio %d.%d plus 0.8",
 			envoyMajor, envoyMinor, istioMajor, istioMinor,
 		)
+	}
+}
+
+// `make osv-scan` and the OSV scan workflow must use the same scanner version,
+// so that local results match CI.
+func TestOSVScannerVersionsMatch(t *testing.T) {
+	t.Parallel()
+
+	rootDir := repoRoot(t)
+
+	makefilePath := filepath.Join(rootDir, "Makefile")
+	workflowPath := filepath.Join(rootDir, ".github", "workflows", "osv-scanner.yaml")
+	workflow, err := os.ReadFile(workflowPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", workflowPath, err)
+	}
+
+	makefileImage := makeVarValue(t, makefilePath, "OSV_SCANNER_IMAGE")
+	wantVersion := imageTag(t, makefileImage)
+
+	// The image scan job runs the image set in the workflow's env.
+	envMatch := regexp.MustCompile(`(?m)^\s*OSV_SCANNER_IMAGE:\s*(\S+)\s*$`).FindSubmatch(workflow)
+	if envMatch == nil {
+		t.Fatalf("could not find OSV_SCANNER_IMAGE in %s", workflowPath)
+	}
+	if workflowImage := string(envMatch[1]); workflowImage != makefileImage {
+		t.Errorf("OSV_SCANNER_IMAGE mismatch: Makefile has %q but %s has %q; they must be kept in sync", makefileImage, workflowPath, workflowImage)
+	}
+
+	// The source scan job runs actions pinned by commit SHA, with the version in
+	// a trailing comment.
+	uses := regexp.MustCompile(`(?m)^\s*(?:-\s+)?uses:\s*(google/osv-scanner-action/.*?)\s*$`).FindAllSubmatch(workflow, -1)
+	if len(uses) == 0 {
+		t.Fatalf("no google/osv-scanner-action steps found in %s", workflowPath)
+	}
+	pinnedAction := regexp.MustCompile(`^(\S+)@[0-9a-f]{40}\s+#\s*(v\S+)$`)
+	for _, use := range uses {
+		pin := pinnedAction.FindSubmatch(use[1])
+		if pin == nil {
+			t.Errorf("%q in %s must be pinned by commit SHA with a trailing version comment", use[1], workflowPath)
+			continue
+		}
+		if version := string(pin[2]); version != wantVersion {
+			t.Errorf("%s version mismatch: Makefile OSV_SCANNER_IMAGE has %q but %s has %q; they must be kept in sync", pin[1], wantVersion, workflowPath, version)
+		}
 	}
 }
 

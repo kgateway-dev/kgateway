@@ -8,9 +8,19 @@ import (
 	typev3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"istio.io/istio/pkg/kube/krt"
+	"istio.io/istio/pkg/kube/krt/krttest"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
+	gwv1b1 "sigs.k8s.io/gateway-api/apis/v1beta1"
 
+	apisettings "github.com/kgateway-dev/kgateway/v2/api/settings"
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
+	"github.com/kgateway-dev/kgateway/v2/pkg/krtcollections"
+	sdk "github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk"
+	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
+	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/krtutil"
 )
 
 func TestBuildStringListMatcher(t *testing.T) {
@@ -164,4 +174,35 @@ func TestBuildRateLimitFilterRuntimeKeysAreScopedByProviderNotDomain(t *testing.
 
 	assert.NotEqual(t, filterA.FilterEnforced.RuntimeKey, filterB.FilterEnforced.RuntimeKey,
 		"same-domain providers must still get distinct runtime keys so one provider's override can't clobber another's")
+}
+
+func TestResolveExtHttpServiceSortsHeadersToAdd(t *testing.T) {
+	mock := krttest.NewMock(t, []any{
+		ir.NewBackendObjectIR(ir.ObjectSource{Kind: "Service", Namespace: "default", Name: "ext-authz"}, 9000, "", ""),
+	})
+	col := krttest.GetMockCollection[ir.BackendObjectIR](mock)
+	policies := krtcollections.NewPolicyIndex(krtutil.KrtOptions{}, sdk.ContributesPolicies{}, apisettings.Settings{})
+	refgrants := krtcollections.NewRefGrantIndex(krttest.GetMockCollection[*gwv1b1.ReferenceGrant](mock), apisettings.ReferenceGrantPermissive)
+	backends := krtcollections.NewBackendIndex(krtutil.KrtOptions{}, policies, refgrants)
+	backends.AddBackends(schema.GroupKind{Kind: "Service"}, col)
+	col.WaitUntilSynced(nil)
+	for !backends.HasSynced() {
+		time.Sleep(time.Second / 10)
+	}
+
+	port := gwv1.PortNumber(9000)
+	svc := &kgateway.ExtHttpService{
+		BackendRef: gwv1.BackendRef{BackendObjectReference: gwv1.BackendObjectReference{Name: "ext-authz", Port: &port}},
+		AuthorizationRequest: &kgateway.AuthorizationRequest{HeadersToAdd: map[string]string{
+			"x-e": "5", "x-c": "3", "x-a": "1", "x-d": "4", "x-b": "2",
+		}},
+	}
+	src := ir.ObjectSource{Group: "gateway.kgateway.dev", Kind: "GatewayExtension", Namespace: "default", Name: "ext"}
+	got, err := ResolveExtHttpService(krt.TestingDummyContext{}, backends, src, svc)
+	require.NoError(t, err)
+	var keys []string
+	for _, h := range got.GetAuthorizationRequest().GetHeadersToAdd() {
+		keys = append(keys, h.GetKey()+"="+h.GetValue())
+	}
+	assert.Equal(t, []string{"x-a=1", "x-b=2", "x-c=3", "x-d=4", "x-e=5"}, keys)
 }

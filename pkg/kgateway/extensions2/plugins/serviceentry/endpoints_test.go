@@ -1,15 +1,21 @@
 package serviceentry
 
 import (
+	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	networking "istio.io/api/networking/v1alpha3"
 	networkingclient "istio.io/client-go/pkg/apis/networking/v1"
 	"istio.io/istio/pkg/kube/krt"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/kgateway-dev/kgateway/v2/pkg/krtcollections"
+	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/ir"
+	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/krtutil"
+	krtpkg "github.com/kgateway-dev/kgateway/v2/pkg/utils/krtutil"
 )
 
 // TestEndpointsFromWorkloads_SkipsNotReadyPods verifies that endpointsFromWorkloads
@@ -145,4 +151,64 @@ func TestEndpointsFromWorkloads_SkipsTerminatingPods(t *testing.T) {
 	assert.True(t, got["10.0.0.3"], "WorkloadEntry endpoint should be included")
 	assert.False(t, got["10.0.0.2"], "Terminating pod endpoint should be excluded even though Ready=true")
 	assert.Len(t, got, 2, "exactly the Ready pod and the WorkloadEntry endpoint should remain")
+}
+
+// TestEndpointsCollection_SortsWorkloadsInLocality verifies that endpoints in one
+// locality come out in workload key order, whatever order the selected-workloads
+// index returns them in.
+func TestEndpointsCollection_SortsWorkloadsInLocality(t *testing.T) {
+	se := &networkingclient.ServiceEntry{
+		ObjectMeta: metav1.ObjectMeta{Name: "autogen.server.server", Namespace: "istio-system"},
+		Spec: networking.ServiceEntry{
+			Hosts:            []string{"server.server.mesh.internal"},
+			Location:         networking.ServiceEntry_MESH_INTERNAL,
+			Resolution:       networking.ServiceEntry_STATIC,
+			WorkloadSelector: &networking.WorkloadSelector{Labels: map[string]string{"app": "server"}},
+			Ports: []*networking.ServicePort{
+				{Name: "http", Number: 80, Protocol: "HTTP"},
+			},
+		},
+	}
+	be := BuildServiceEntryBackendObjectIR(se, "server.server.mesh.internal", 80, "HTTP", nil, "")
+
+	const count = 20
+	workloads := make([]selectedWorkload, 0, count)
+	want := make([]string, 0, count)
+	for i := range count {
+		ip := fmt.Sprintf("10.0.0.%d", i+1)
+		workloads = append(workloads, selectedWorkload{
+			LocalityPod: krtcollections.LocalityPod{
+				Named:           krt.Named{Name: fmt.Sprintf("server-%02d", i), Namespace: "server"},
+				Addresses:       []string{ip},
+				AugmentedLabels: map[string]string{"app": "server"},
+				Ready:           true,
+			},
+			selectedBy: []krt.Named{{Name: se.Name, Namespace: se.Namespace}},
+		})
+		want = append(want, ip)
+	}
+
+	selected := krt.NewStaticCollection(nil, workloads)
+	index := krtpkg.UnnamedIndex(selected, func(o selectedWorkload) []string {
+		out := make([]string, 0, len(o.selectedBy))
+		for _, n := range o.selectedBy {
+			out = append(out, n.ResourceName())
+		}
+		return out
+	})
+	backends := krt.NewStaticCollection(nil, []ir.BackendObjectIR{be})
+
+	endpoints := endpointsCollection(backends, selected, index, krtutil.KrtOptions{})
+	endpoints.WaitUntilSynced(context.Background().Done())
+
+	got := endpoints.List()
+	require.Len(t, got, 1)
+	require.Len(t, got[0].LbEps, 1, "all workloads share one locality")
+	for _, lbeps := range got[0].LbEps {
+		addrs := make([]string, 0, len(lbeps))
+		for _, emd := range lbeps {
+			addrs = append(addrs, emd.GetEndpoint().GetAddress().GetSocketAddress().GetAddress())
+		}
+		assert.Equal(t, want, addrs)
+	}
 }

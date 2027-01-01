@@ -45,7 +45,7 @@ func (h *RoutesIndex) transformGRPCRulesToHttp(
 
 		// ignore errors as they are irrelevant, GRPCRoute currently does not support extensionRef
 		// see: https://github.com/kgateway-dev/kgateway/issues/11914
-		extensionRefs, _ := h.getExtensionRefs(kctx, src.Namespace, convertFiltersToHTTP(r.Filters), r.Name, srcAnnotations, opts...)
+		extensionRefs, _ := h.getExtensionRefs(kctx, src, convertFiltersToHTTP(r.Filters), r.Name, srcAnnotations, opts...)
 		var policies ir.AttachedPolicies
 		if r.Name != nil {
 			policies = ToAttachedPolicies(h.policies.GetTargetingPolicies(kctx, src, string(*r.Name), srcLabels), opts...)
@@ -119,13 +119,13 @@ func buildGRPCPathMatch(method *gwv1.GRPCMethodMatch) (string, gwv1.PathMatchTyp
 		pathType = gwv1.PathMatchRegularExpression
 		switch {
 		case method.Service != nil && method.Method != nil:
-			path = fmt.Sprintf("/%s/%s", string(*method.Service), string(*method.Method))
+			path = fmt.Sprintf("/(?:%s)/(?:%s)", string(*method.Service), string(*method.Method))
 		case method.Service != nil:
 			// Match any valid method name within the service
-			path = fmt.Sprintf("/%s/.+", string(*method.Service))
+			path = fmt.Sprintf("/(?:%s)/.+", string(*method.Service))
 		case method.Method != nil:
 			// Match any valid service name before the method
-			path = "/.+/" + string(*method.Method)
+			path = fmt.Sprintf("/.+/(?:%s)", string(*method.Method))
 		}
 	default: // gwv1.GRPCMethodMatchExact
 		switch {

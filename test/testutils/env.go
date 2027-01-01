@@ -45,6 +45,10 @@ const (
 	// SkipDump, if true, disables test dumping
 	SkipDump = "SKIP_DUMP"
 
+	// MaxFailureDumps caps how many failure dumps one bug report directory
+	// holds (default 10); further failures skip the dump. 0 or less removes the cap.
+	MaxFailureDumps = "MAX_FAILURE_DUMPS"
+
 	// InstallNamespace is the namespace in which kgateway is installed
 	InstallNamespace = "INSTALL_NAMESPACE"
 
@@ -60,12 +64,6 @@ const (
 	// GithubAction is used by Github Actions and is the name of the currently running action or ID of a step
 	// https://docs.github.com/en/actions/learn-github-actions/variables#default-environment-variables
 	GithubAction = "GITHUB_ACTION"
-
-	// ReleasedVersion can be used when running KubeE2E tests to have the test suite use a previously released version of kgateway
-	// If set to 'LATEST', the most recently released version will be used
-	// If set to another value, the test suite will use that version (ie '1.15.0-beta1')
-	// This is an optional value, so if it is not set, the test suite will use the locally built version of kgateway
-	ReleasedVersion = "RELEASED_VERSION"
 
 	// ClusterName is the name of the cluster used for e2e tests
 	ClusterName = "CLUSTER_NAME"
@@ -109,6 +107,11 @@ func ShouldFailFastAndPersist() bool {
 // waste your time and confuse you if each test case starts in a chaotic state.
 func ShouldSkipAllTeardown() bool {
 	return envutils.IsEnvTruthy(SkipAllTeardown)
+}
+
+// ShouldSkipDump returns true if failure dumps of the cluster state should be skipped.
+func ShouldSkipDump() bool {
+	return envutils.IsEnvTruthy(SkipDump)
 }
 
 func ShouldSkipBugReport() bool {
