@@ -21,6 +21,11 @@ type policyApplyOptions struct {
 	// errors instead. Scopes with a fail-closed replacement (route configuration, virtual
 	// host, route) set it; the others apply what the policy could still build.
 	skipErrored bool
+	// skipAttachmentState reports the policies' Accepted condition but not their attachment
+	// state. Set it where the translated config is not emitted, such as a delegating parent
+	// route rule, so that the policies are not reported attached to a target they do not
+	// apply to.
+	skipAttachmentState bool
 	// metadata, when set, receives the merge.<group kind> filter metadata of merged policies.
 	metadata **envoycorev3.Metadata
 	// reportErrored is called with each group kind's attached policies, after their
@@ -81,7 +86,7 @@ func applyPolicyGroup(
 	if opts.metadata != nil {
 		*opts.metadata = addMergeOriginsToFilterMetadata(gk, mergeOrigins, *opts.metadata)
 	}
-	if report {
+	if report && !opts.skipAttachmentState {
 		reportPolicyAttachmentStatus(opts.reporter, opts.ancestorRef, mergeOrigins, pols...)
 	}
 	return errs

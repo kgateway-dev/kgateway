@@ -47,11 +47,13 @@ const (
 	PolicyReasonAttached PolicyConditionReason = "Attached"
 
 	// PolicyReasonMerged is used with the "Attached" condition when the
-	// policy has been merged with other policies and attached to the targeted resources.
+	// policy has been merged with other policies and attached to the targeted resources,
+	// including when it is overridden on some of the targeted resources but still
+	// applies to others.
 	PolicyReasonMerged PolicyConditionReason = "Merged"
 
 	// PolicyReasonOverridden is used with the "Attached" condition when the
-	// policy is fully overridden on any targeted resource due to a conflict
+	// policy is fully overridden on every targeted resource due to a conflict
 	// with another policy of higher priority.
 	PolicyReasonOverridden PolicyConditionReason = "Overridden"
 

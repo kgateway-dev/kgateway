@@ -250,8 +250,14 @@ func addAttachmentCondition(conditions []metav1.Condition, attachmentState repor
 	// avoid modifying the existing Conditions on the report
 	existing := slices.Clone(conditions)
 
+	// attachmentState is the union of the states reported for every attachment of the
+	// policy under this ancestor (e.g. one per filter chain of a Gateway), so it can
+	// carry Overridden together with Attached or Merged when the policy is overridden
+	// on some of the ancestor's targets only. The policy is then still in effect on the
+	// others: report it as Merged, and as Overridden only when it is overridden on
+	// every target.
 	switch {
-	case attachmentState.Has(reporter.PolicyAttachmentStateOverridden):
+	case attachmentState == reporter.PolicyAttachmentStateOverridden:
 		meta.SetStatusCondition(&existing, metav1.Condition{
 			Type:    string(shared.PolicyConditionAttached),
 			Status:  metav1.ConditionFalse,
@@ -259,7 +265,8 @@ func addAttachmentCondition(conditions []metav1.Condition, attachmentState repor
 			Message: reporter.PolicyOverriddenMsg,
 		})
 
-	case attachmentState.Has(reporter.PolicyAttachmentStateMerged):
+	case attachmentState.Has(reporter.PolicyAttachmentStateMerged),
+		attachmentState.Has(reporter.PolicyAttachmentStateOverridden):
 		meta.SetStatusCondition(&existing, metav1.Condition{
 			Type:    string(shared.PolicyConditionAttached),
 			Status:  metav1.ConditionTrue,

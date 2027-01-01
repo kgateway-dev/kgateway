@@ -896,7 +896,10 @@ func (h *httpRouteConfigurationTranslator) runRoutePlugins(
 		reporter:    h.reporter,
 		ancestorRef: routeAncestorRef(in, h.listener.PolicyAncestorRef),
 		skipErrored: true,
-		metadata:    &out.Metadata,
+		// A delegating rule emits no route of its own (see finalizeRoute): its policies
+		// apply through the delegated child routes, which report their attachment state.
+		skipAttachmentState: in.Delegates,
+		metadata:            &out.Metadata,
 	}, func(pass *TranslationPass, pol *ir.PolicyAtt) error {
 		if pass != pctxPass {
 			pctxPass = pass
