@@ -520,6 +520,8 @@ func parseRedirectPath(redirectURI string) (string, error) {
 	if !found {
 		return "", fmt.Errorf("invalid redirect URI: %s; missing scheme", redirectURI)
 	}
+	// Envoy's path matcher ignores query parameters on the callback request.
+	hostAndPath, _, _ = strings.Cut(hostAndPath, "?")
 	_, path, found := strings.Cut(hostAndPath, "/")
 	if !found || path == "" {
 		return "", fmt.Errorf("invalid redirect URI: %s; missing path", redirectURI)
