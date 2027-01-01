@@ -1391,3 +1391,27 @@ func TestReportSessionPersistenceOverridden(t *testing.T) {
 		assert.NotPanics(t, func() { pass.applyRulePolicy(single, ruleIR{sessionPersistence: routeSP}, mergeOpts, newRoute()) })
 	})
 }
+
+func TestBuiltinPluginEqualsMirror(t *testing.T) {
+	newPlugin := func(m *mirrorIr) *builtinPlugin {
+		p := &builtinPlugin{filter: &filterIR{filterType: gwv1.HTTPRouteFilterRequestMirror}}
+		if m != nil {
+			p.filter.policy = m
+		}
+		return p
+	}
+
+	t.Run("mirror backend resolved later is not equal", func(t *testing.T) {
+		unresolved := newPlugin(nil)
+		resolved := newPlugin(&mirrorIr{Cluster: "mirror-svc"})
+		assert.False(t, unresolved.Equals(resolved), "resolving the mirror backend must change the IR")
+	})
+
+	t.Run("different mirror cluster is not equal", func(t *testing.T) {
+		assert.False(t, newPlugin(&mirrorIr{Cluster: "a"}).Equals(newPlugin(&mirrorIr{Cluster: "b"})))
+	})
+
+	t.Run("same mirror is equal", func(t *testing.T) {
+		assert.True(t, newPlugin(&mirrorIr{Cluster: "a"}).Equals(newPlugin(&mirrorIr{Cluster: "a"})))
+	})
+}
