@@ -265,3 +265,95 @@ spec:
                 port: 4317
         spawnUpstreamSpan: true
         operation: "%REQ(:METHOD)% %REQ(:AUTHORITY)%"
+---
+# ListenerPolicy: gRPC retry backoff maxInterval must not be less than baseInterval
+_err: 'maxInterval must be greater than or equal to baseInterval'
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: listener-policy-grpc-backoff-max-less-than-base
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: test-gateway
+  default:
+    httpSettings:
+      accessLog:
+      - grpcService:
+          logName: test
+          backendRef:
+            name: log-service
+            port: 50051
+          retryPolicy:
+            retryBackOff:
+              baseInterval: 1s
+              maxInterval: 500ms
+---
+# ListenerPolicy: gRPC retry backoff accepts maxInterval equal to baseInterval
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: listener-policy-grpc-backoff-max-equal-base
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: test-gateway
+  default:
+    httpSettings:
+      accessLog:
+      - grpcService:
+          logName: test
+          backendRef:
+            name: log-service
+            port: 50051
+          retryPolicy:
+            retryBackOff:
+              baseInterval: 1s
+              maxInterval: 1000ms
+---
+# ListenerPolicy: gRPC retry backoff accepts maxInterval greater than baseInterval
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: listener-policy-grpc-backoff-max-greater-than-base
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: test-gateway
+  default:
+    httpSettings:
+      accessLog:
+      - grpcService:
+          logName: test
+          backendRef:
+            name: log-service
+            port: 50051
+          retryPolicy:
+            retryBackOff:
+              baseInterval: 1s
+              maxInterval: 5s
+---
+# ListenerPolicy: gRPC retry backoff accepts an omitted maxInterval
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: listener-policy-grpc-backoff-max-omitted
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: test-gateway
+  default:
+    httpSettings:
+      accessLog:
+      - grpcService:
+          logName: test
+          backendRef:
+            name: log-service
+            port: 50051
+          retryPolicy:
+            retryBackOff:
+              baseInterval: 1s
