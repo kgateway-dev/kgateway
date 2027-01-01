@@ -40,6 +40,8 @@ type ListenerContext struct {
 	// Empty when the hook is not scoped to a specific FilterChain (e.g. ApplyListenerPlugin).
 	// Plugins implementing ApplyPostListener should mutate only the FilterChain whose Name matches.
 	FilterChainName string
+	// FilterChainTLS reports whether the FilterChain accepts TLS, terminated or passed through.
+	FilterChainTLS bool
 }
 
 type HttpFiltersContext struct {

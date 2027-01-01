@@ -240,21 +240,17 @@ func (t *Translator) runPostListenerPlugins(
 	l ir.ListenerIR,
 	out *envoylistenerv3.Listener,
 ) {
-	chains := make([]struct {
+	type chainInfo struct {
 		name             string
+		tls              bool
 		attachedPolicies ir.AttachedPolicies
-	}, 0, len(l.HttpFilterChain)+len(l.TcpFilterChain))
+	}
+	chains := make([]chainInfo, 0, len(l.HttpFilterChain)+len(l.TcpFilterChain))
 	for _, hfc := range l.HttpFilterChain {
-		chains = append(chains, struct {
-			name             string
-			attachedPolicies ir.AttachedPolicies
-		}{name: hfc.FilterChainName, attachedPolicies: hfc.AttachedPolicies})
+		chains = append(chains, chainInfo{name: hfc.FilterChainName, tls: hfc.TLS != nil, attachedPolicies: hfc.AttachedPolicies})
 	}
 	for _, tfc := range l.TcpFilterChain {
-		chains = append(chains, struct {
-			name             string
-			attachedPolicies ir.AttachedPolicies
-		}{name: tfc.FilterChainName, attachedPolicies: tfc.AttachedPolicies})
+		chains = append(chains, chainInfo{name: tfc.FilterChainName, tls: tfc.TLS != nil || tfc.TLSPassthrough, attachedPolicies: tfc.AttachedPolicies})
 	}
 
 	for _, chain := range chains {
@@ -265,6 +261,7 @@ func (t *Translator) runPostListenerPlugins(
 				Port:              l.BindPort,
 				Policy:            pol.PolicyIr,
 				FilterChainName:   chain.name,
+				FilterChainTLS:    chain.tls,
 				PolicyAncestorRef: gatewayPolicyAncestorRef(gw),
 			}, out)
 			return nil

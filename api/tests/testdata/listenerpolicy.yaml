@@ -265,3 +265,47 @@ spec:
                 port: 4317
         spawnUpstreamSpan: true
         operation: "%REQ(:METHOD)% %REQ(:AUTHORITY)%"
+---
+# ListenerPolicy: tlsFingerprinting accepts ja4
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: listener-policy-tls-fingerprinting-ja4
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: test-gateway
+  default:
+    tlsFingerprinting:
+      ja4: true
+---
+# ListenerPolicy: tlsFingerprinting requires at least one fingerprint
+_err: at least one of the fields in [ja4 ja3] must be set
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: listener-policy-tls-fingerprinting-empty
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: test-gateway
+  default:
+    tlsFingerprinting: {}
+---
+# ListenerPolicy: tlsFingerprinting accepts ja3 on a port
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: listener-policy-tls-fingerprinting-per-port
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: test-gateway
+  perPort:
+  - port: 443
+    listener:
+      tlsFingerprinting:
+        ja3: true

@@ -966,6 +966,7 @@ func (tc *tcpFilterChain) translateTcpFilterChain(
 			},
 			BackendRefs:      backends,
 			AttachedPolicies: tc.parents.listener.AttachedPolicies,
+			TLSPassthrough:   tlsConfig == nil,
 		}
 	default:
 		return nil
