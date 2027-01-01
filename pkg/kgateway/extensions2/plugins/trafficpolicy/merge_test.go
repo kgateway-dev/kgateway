@@ -9,6 +9,7 @@ import (
 	bufferv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/buffer/v3"
 	envoy_ext_authz_v3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/ext_authz/v3"
 	envoy_ext_proc_v3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/ext_proc/v3"
+	filesystembufferv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/file_system_buffer/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/wrapperspb"
@@ -621,6 +622,38 @@ func TestMergeHTTPUpgradeAndBufferConflictUsesHigherPriorityField(t *testing.T) 
 
 		assert.Same(t, httpUpgrade, p1.spec.httpUpgrade)
 		assert.Nil(t, p1.spec.buffer)
+	})
+}
+
+// A disk-backed buffer holds the whole request body just like the memory one, so it takes part in
+// the same buffer/httpUpgrade conflict resolution.
+func TestMergeHTTPUpgradeAndDiskBufferConflict(t *testing.T) {
+	p2Ref := &ir.AttachedPolicyRef{Name: "second-policy", Namespace: "default"}
+	httpUpgrade := &httpUpgradeIR{}
+	diskBuffer := &bufferIR{diskConfig: &filesystembufferv3.FileSystemBufferFilterConfig{}}
+
+	merge := func(p1, p2 *TrafficPolicy, strategy policy.MergeStrategy) {
+		MergeTrafficPolicies(p1, p2, p2Ref, nil, policy.MergeOptions{Strategy: strategy}, ir.MergeOrigins{}, TrafficPolicyMergeOpts{})
+	}
+
+	t.Run("HTTP upgrade prevents lower-priority disk buffer inheritance", func(t *testing.T) {
+		p1 := &TrafficPolicy{spec: trafficPolicySpecIr{httpUpgrade: httpUpgrade}}
+		p2 := &TrafficPolicy{spec: trafficPolicySpecIr{buffer: diskBuffer}}
+
+		merge(p1, p2, policy.AugmentedShallowMerge)
+
+		assert.Same(t, httpUpgrade, p1.spec.httpUpgrade)
+		assert.Nil(t, p1.spec.buffer)
+	})
+
+	t.Run("preferred parent disk buffer overrides child HTTP upgrade", func(t *testing.T) {
+		p1 := &TrafficPolicy{spec: trafficPolicySpecIr{httpUpgrade: httpUpgrade}}
+		p2 := &TrafficPolicy{spec: trafficPolicySpecIr{buffer: diskBuffer}}
+
+		merge(p1, p2, policy.OverridableShallowMerge)
+
+		assert.Same(t, diskBuffer, p1.spec.buffer)
+		assert.Nil(t, p1.spec.httpUpgrade)
 	})
 }
 

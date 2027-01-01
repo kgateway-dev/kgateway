@@ -72,6 +72,20 @@ func TestConstructHTTPUpgradeRejectsBuffer(t *testing.T) {
 	assert.Nil(t, out.httpUpgrade)
 }
 
+func TestConstructHTTPUpgradeRejectsDiskBuffer(t *testing.T) {
+	out := &trafficPolicySpecIr{}
+	err := constructHTTPUpgrade(kgateway.TrafficPolicySpec{
+		Buffer: &kgateway.Buffer{
+			MaxRequestSize: resource.NewQuantity(8*1024*1024, resource.BinarySI),
+			Storage:        &kgateway.BufferStorage{Disk: &kgateway.BufferDiskStorage{}},
+		},
+		HTTPUpgrade: []kgateway.ProtocolUpgradeConfig{{Type: "websocket"}},
+	}, out)
+
+	require.EqualError(t, err, "buffer cannot be used together with httpUpgrade")
+	assert.Nil(t, out.httpUpgrade)
+}
+
 func TestConstructHTTPUpgradeAllowsDisabledBuffer(t *testing.T) {
 	out := &trafficPolicySpecIr{}
 	err := constructHTTPUpgrade(kgateway.TrafficPolicySpec{

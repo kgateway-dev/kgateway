@@ -2,6 +2,7 @@ package trafficpolicy
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	envoyroutev3 "github.com/envoyproxy/go-control-plane/envoy/config/route/v3"
@@ -282,6 +283,7 @@ type trafficPolicyPluginGwPass struct {
 	// pass, so the name is a safe key.
 	requestMirrorConfigured map[string]struct{}
 	bufferInChain           map[string]*bufferChainEntry
+	diskBufferInChain       map[string]*diskBufferChainEntry
 	compressorInChain       map[string][]compressorEntry
 	decompressorInChain     map[string][]decompressorEntry
 	basicAuthInChain        map[string]*envoy_basic_auth_v3.BasicAuth
@@ -690,6 +692,29 @@ func (p *trafficPolicyPluginGwPass) HttpFilters(_ ir.HttpFiltersContext, fcc ir.
 		stagedFilters = append(stagedFilters, filter)
 	}
 
+	// Register the chain's single disk-backed buffer filter, for buffer policies that set
+	// storage.disk. Like the memory buffer filter it is disabled at the chain level and enabled
+	// per route by typed_per_filter_config.
+	if entry := p.diskBufferInChain[fcc.FilterChainName]; entry != nil {
+		filter := filters.MustNewStagedFilter(
+			fileSystemBufferFilterName,
+			entry.config,
+			entry.stage,
+		)
+		filter.Filter.Disabled = true
+		stagedFilters = append(stagedFilters, filter)
+	}
+
+	// Mixing memory and disk buffer policies on one chain is rejected with an error. Both buffer
+	// filters and every other filter of this plugin stay in the returned chain, so the error does
+	// not drop size limits or unrelated filters such as authentication. A route can then end up
+	// with both buffer filters enabled (for example a Gateway-level memory policy and a route-level
+	// disk policy), in which case the stricter limit applies.
+	var err error
+	if p.mixedBufferStorage(fcc.FilterChainName) {
+		err = fmt.Errorf("filter chain %s: %w", fcc.FilterChainName, errMixedBufferStorage)
+	}
+
 	if f := p.rbacInChain[fcc.FilterChainName]; f != nil {
 		filter := filters.MustNewStagedFilter(rbacFilterNamePrefix, f, filters.DuringStage(filters.AuthZStage))
 		stagedFilters = append(stagedFilters, filter)
@@ -716,10 +741,10 @@ func (p *trafficPolicyPluginGwPass) HttpFilters(_ ir.HttpFiltersContext, fcc ir.
 	}
 
 	if len(stagedFilters) == 0 {
-		return nil, nil
+		return nil, err
 	}
 
-	return stagedFilters, nil
+	return stagedFilters, err
 }
 
 func (p *trafficPolicyPluginGwPass) UpstreamHttpFilters(_ ir.HttpFiltersContext, fcc ir.FilterChainCommon) ([]filters.StagedUpstreamHttpFilter, error) {

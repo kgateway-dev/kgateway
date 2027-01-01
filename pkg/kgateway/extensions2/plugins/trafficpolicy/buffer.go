@@ -1,9 +1,12 @@
 package trafficpolicy
 
 import (
+	"errors"
 	"math"
 
+	asyncfilesv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/common/async_files/v3"
 	bufferv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/buffer/v3"
+	filesystembufferv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/file_system_buffer/v3"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
@@ -13,7 +16,24 @@ import (
 	"github.com/kgateway-dev/kgateway/v2/pkg/utils/cmputils"
 )
 
-const bufferFilterName = "envoy.filters.http.buffer"
+const (
+	bufferFilterName           = "envoy.filters.http.buffer"
+	fileSystemBufferFilterName = "envoy.filters.http.file_system_buffer"
+
+	// fileSystemBufferManagerID names the async file manager shared by every disk-backed buffer
+	// filter. Envoy keys async file managers by id, so all routes share one manager.
+	fileSystemBufferManagerID = "kgateway-buffer"
+	// defaultDiskMemoryBufferBytes matches Envoy's own default for memory_buffer_bytes_limit and
+	// the documented default of Buffer.Storage.Disk.MemoryBufferSize.
+	defaultDiskMemoryBufferBytes = 1024 * 1024
+)
+
+// errMixedBufferStorage is returned when a filter chain carries both memory and disk buffer
+// policies. Supporting both filters on one chain would also require keeping request decompressors
+// ahead of whichever buffer filter runs first, so it is rejected instead.
+var errMixedBufferStorage = errors.New("buffer.storage.disk cannot be combined with memory buffer policies " +
+	"(buffer without storage, or buffer.disable) on the same listener; set storage.disk on every buffer " +
+	"policy for the listener or use separate listeners")
 
 // defaultBufferFilterStage places the buffer filter immediately ahead of the transformation
 // filter, which puts it behind authentication, authorization and rate limiting: a request those
@@ -21,7 +41,12 @@ const bufferFilterName = "envoy.filters.http.buffer"
 var defaultBufferFilterStage = filters.RelativeToStage(filters.AcceptedStage, -2)
 
 type bufferIR struct {
+	// perRoute is the memory buffer filter's route override. It is nil when the policy uses disk
+	// storage, in which case diskConfig is set instead.
 	perRoute *bufferv3.BufferPerRoute
+	// diskConfig is the file_system_buffer filter's route config, set only when the policy sets
+	// storage.disk. Exactly one of perRoute and diskConfig is non-nil.
+	diskConfig *filesystembufferv3.FileSystemBufferFilterConfig
 	// filterStage is where this policy asks the chain's buffer filter to be placed. It is a
 	// chain-level property rather than a per-route one, see bufferChainEntry.
 	//
@@ -45,12 +70,28 @@ func (b *bufferIR) Equals(other PolicySubIR) bool {
 	if !cmputils.PointerValsEqual(b.filterStage, otherBuffer.filterStage) {
 		return false
 	}
-	return proto.Equal(b.perRoute, otherBuffer.perRoute)
+	return proto.Equal(b.perRoute, otherBuffer.perRoute) &&
+		proto.Equal(b.diskConfig, otherBuffer.diskConfig)
 }
 
-// Validate performs validation on the buffer component
-// Note: buffer validation is not needed as it's a single uint32 field
-func (b *bufferIR) Validate() error { return nil }
+// Validate performs validation on the buffer component. The memory buffer override is a single
+// uint32 field and needs none; the disk config is checked against the proto constraints and the
+// size split constructBuffer derived from maxRequestSize and memoryBufferSize.
+func (b *bufferIR) Validate() error {
+	if b == nil || b.diskConfig == nil {
+		return nil
+	}
+	if err := b.diskConfig.ValidateAll(); err != nil {
+		return err
+	}
+	if path := b.diskConfig.GetStorageBufferPath(); path != nil && path.GetValue() == "" {
+		return errors.New("buffer.storage.disk.path must not be empty")
+	}
+	if b.diskConfig.GetRequest().GetStorageBufferBytesLimit().GetValue() == 0 {
+		return errors.New("buffer.storage.disk.memoryBufferSize (default 1Mi) must be less than buffer.maxRequestSize")
+	}
+	return nil
+}
 
 // constructBuffer constructs the buffer policy IR from the policy specification.
 func constructBuffer(spec kgateway.TrafficPolicySpec, out *trafficPolicySpecIr) {
@@ -74,19 +115,87 @@ func constructBuffer(spec kgateway.TrafficPolicySpec, out *trafficPolicySpecIr) 
 			// Log error and use max uint32 value as fallback
 			bufferSize = math.MaxUint32
 		}
+		// A policy that buffers always expresses a placement, falling back to the documented
+		// default when it does not name one. CEL rejects filterStage alongside disable, so the
+		// spec field is only ever read on this branch.
+		filterStage = new(convertFilterStageSpec(spec.Buffer.FilterStage, defaultBufferFilterStage))
+		if spec.Buffer.Storage != nil && spec.Buffer.Storage.Disk != nil {
+			out.buffer = &bufferIR{
+				diskConfig:  constructDiskBuffer(uint64(bufferSize), spec.Buffer.Storage.Disk), //nolint:gosec // G115: validated non-negative above
+				filterStage: filterStage,
+			}
+			return
+		}
 		perRoute.Override = &bufferv3.BufferPerRoute_Buffer{
 			Buffer: &bufferv3.Buffer{
 				MaxRequestBytes: &wrapperspb.UInt32Value{Value: uint32(bufferSize)}, //nolint:gosec // G115: validated above
 			},
 		}
-		// A policy that buffers always expresses a placement, falling back to the documented
-		// default when it does not name one. CEL rejects filterStage alongside disable, so the
-		// spec field is only ever read on this branch.
-		filterStage = new(convertFilterStageSpec(spec.Buffer.FilterStage, defaultBufferFilterStage))
 	}
 	out.buffer = &bufferIR{
 		perRoute:    perRoute,
 		filterStage: filterStage,
+	}
+}
+
+// constructDiskBuffer builds the file_system_buffer route config enforcing maxRequestBytes.
+//
+// Envoy rejects a request once memory_buffer_bytes_limit + storage_buffer_bytes_limit bytes have
+// been buffered, so the limit is split between the two. The request behavior must be fully_buffer:
+// Envoy only answers an oversized request with 413 when the filter always fully buffers, and the
+// default, stream_when_possible, can forward an oversized request upstream instead. Responses are
+// bypassed, because only the request size is limited and an oversized buffered response would
+// turn into a 500.
+//
+// When memoryBufferSize is not less than maxRequestSize the storage limit is left at 0 rather
+// than underflowing, and bufferIR.Validate reports the policy as invalid.
+func constructDiskBuffer(maxRequestBytes uint64, disk *kgateway.BufferDiskStorage) *filesystembufferv3.FileSystemBufferFilterConfig {
+	memoryBytes := uint64(defaultDiskMemoryBufferBytes)
+	if disk.MemoryBufferSize != nil {
+		memoryBytes = 0
+		if v := disk.MemoryBufferSize.Value(); v > 0 {
+			memoryBytes = uint64(v)
+		}
+	}
+	var storageBytes uint64
+	if memoryBytes < maxRequestBytes {
+		storageBytes = maxRequestBytes - memoryBytes
+	}
+
+	config := newFileSystemBufferBaseConfig()
+	config.Request = &filesystembufferv3.StreamConfig{
+		Behavior: &filesystembufferv3.BufferBehavior{
+			Behavior: &filesystembufferv3.BufferBehavior_FullyBuffer_{
+				FullyBuffer: &filesystembufferv3.BufferBehavior_FullyBuffer{},
+			},
+		},
+		MemoryBufferBytesLimit:  &wrapperspb.UInt64Value{Value: memoryBytes},
+		StorageBufferBytesLimit: &wrapperspb.UInt64Value{Value: storageBytes},
+	}
+	if disk.Path != nil {
+		config.StorageBufferPath = &wrapperspb.StringValue{Value: *disk.Path}
+	}
+	return config
+}
+
+// newFileSystemBufferBaseConfig returns the parts of the file_system_buffer config shared by the
+// chain-level filter and every route config: the async file manager, which Envoy requires for any
+// direction that is not bypassed, and a bypassed response direction.
+func newFileSystemBufferBaseConfig() *filesystembufferv3.FileSystemBufferFilterConfig {
+	return &filesystembufferv3.FileSystemBufferFilterConfig{
+		ManagerConfig: &asyncfilesv3.AsyncFileManagerConfig{
+			Id: fileSystemBufferManagerID,
+			ManagerType: &asyncfilesv3.AsyncFileManagerConfig_ThreadPool_{
+				ThreadPool: &asyncfilesv3.AsyncFileManagerConfig_ThreadPool{ThreadCount: 1},
+			},
+		},
+		Response: &filesystembufferv3.StreamConfig{
+			Behavior: &filesystembufferv3.BufferBehavior{
+				Behavior: &filesystembufferv3.BufferBehavior_Bypass_{
+					Bypass: &filesystembufferv3.BufferBehavior_Bypass{},
+				},
+			},
+		},
 	}
 }
 
@@ -114,8 +223,72 @@ func (e *bufferChainEntry) filterStage() filters.FilterStage[filters.WellKnownFi
 	return *e.stage
 }
 
+// diskBufferChainEntry is the single file_system_buffer filter installed in a filter chain whose
+// buffer policies use disk storage. It follows the same one-filter-per-chain, earliest-stage-wins
+// rules as bufferChainEntry.
+type diskBufferChainEntry struct {
+	config *filesystembufferv3.FileSystemBufferFilterConfig
+	// stage is never nil once an entry exists: only buffering policies produce a disk config.
+	stage filters.FilterStage[filters.WellKnownFilterStage]
+}
+
+// bufferStageInChain returns the stage of the chain's buffer filter, memory or disk, and whether
+// the chain has one. If a misconfigured chain carries both, the earlier stage is returned so that
+// request decompression still runs ahead of both.
+func bufferStageInChain(p *trafficPolicyPluginGwPass, fcn string) (filters.FilterStage[filters.WellKnownFilterStage], bool) {
+	memory, disk := p.bufferInChain[fcn], p.diskBufferInChain[fcn]
+	switch {
+	case memory != nil && disk != nil:
+		if filters.FilterStageComparison(disk.stage, memory.filterStage()) < 0 {
+			return disk.stage, true
+		}
+		return memory.filterStage(), true
+	case memory != nil:
+		return memory.filterStage(), true
+	case disk != nil:
+		return disk.stage, true
+	}
+	return defaultBufferFilterStage, false
+}
+
+// mixedBufferStorage reports whether the chain carries both memory and disk buffer policies,
+// which is rejected; see errMixedBufferStorage.
+func (p *trafficPolicyPluginGwPass) mixedBufferStorage(fcn string) bool {
+	return p.bufferInChain[fcn] != nil && p.diskBufferInChain[fcn] != nil
+}
+
+func (p *trafficPolicyPluginGwPass) handleDiskBuffer(fcn string, pCtxTypedFilterConfig *ir.TypedFilterConfigMap, buffer *bufferIR) {
+	// The route config carries the full request and response settings. Envoy merges route
+	// configs over the chain-level one field by field, so it would also work without the
+	// manager config, but repeating it keeps each route config self-contained.
+	pCtxTypedFilterConfig.AddTypedConfig(fileSystemBufferFilterName, buffer.diskConfig)
+
+	stage := defaultBufferFilterStage
+	if buffer.filterStage != nil {
+		stage = *buffer.filterStage
+	}
+	if p.diskBufferInChain == nil {
+		p.diskBufferInChain = make(map[string]*diskBufferChainEntry)
+	}
+	entry, ok := p.diskBufferInChain[fcn]
+	if !ok {
+		p.diskBufferInChain[fcn] = &diskBufferChainEntry{
+			config: newFileSystemBufferBaseConfig(),
+			stage:  stage,
+		}
+		return
+	}
+	if filters.FilterStageComparison(stage, entry.stage) < 0 {
+		entry.stage = stage
+	}
+}
+
 func (p *trafficPolicyPluginGwPass) handleBuffer(fcn string, pCtxTypedFilterConfig *ir.TypedFilterConfigMap, buffer *bufferIR) {
 	if buffer == nil {
+		return
+	}
+	if buffer.diskConfig != nil {
+		p.handleDiskBuffer(fcn, pCtxTypedFilterConfig, buffer)
 		return
 	}
 

@@ -363,3 +363,126 @@ spec:
       stage: AuthN
       predicate: Before
       weight: 1
+---
+# TrafficPolicy Buffer with disk storage
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: buffer-with-disk-storage
+spec:
+  buffer:
+    maxRequestSize: 1Gi
+    storage:
+      disk:
+        path: /var/run/kgateway-buffer
+        memoryBufferSize: 2Mi
+---
+# TrafficPolicy Buffer with disk storage and integer sizes
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: buffer-with-disk-storage-integer-sizes
+spec:
+  buffer:
+    maxRequestSize: 4194304
+    storage:
+      disk:
+        memoryBufferSize: 65536
+---
+# TrafficPolicy Buffer with disk storage and the default memory buffer size
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: buffer-with-disk-storage-default-memory
+spec:
+  buffer:
+    maxRequestSize: 2Mi
+    storage:
+      disk: {}
+---
+# TrafficPolicy Buffer storage with disable
+_err: storage cannot be set when disable is set
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: buffer-storage-with-disable
+spec:
+  buffer:
+    disable: {}
+    storage:
+      disk: {}
+---
+# TrafficPolicy Buffer storage without disk
+_err: exactly one of the fields in [disk] must be set
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: buffer-storage-without-disk
+spec:
+  buffer:
+    maxRequestSize: 1Gi
+    storage: {}
+---
+# TrafficPolicy Buffer disk memoryBufferSize not less than maxRequestSize
+_err: storage.disk.memoryBufferSize (default 1Mi) must be less than maxRequestSize
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: buffer-disk-memory-not-less-than-max
+spec:
+  buffer:
+    maxRequestSize: 1Mi
+    storage:
+      disk:
+        memoryBufferSize: 1Mi
+---
+# TrafficPolicy Buffer disk default memoryBufferSize not less than maxRequestSize
+_err: storage.disk.memoryBufferSize (default 1Mi) must be less than maxRequestSize
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: buffer-disk-default-memory-not-less-than-max
+spec:
+  buffer:
+    maxRequestSize: 512Ki
+    storage:
+      disk: {}
+---
+# TrafficPolicy Buffer disk memoryBufferSize as integer not less than maxRequestSize
+_err: storage.disk.memoryBufferSize (default 1Mi) must be less than maxRequestSize
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: buffer-disk-integer-memory-not-less-than-max
+spec:
+  buffer:
+    maxRequestSize: 64Ki
+    storage:
+      disk:
+        memoryBufferSize: 65536
+---
+# TrafficPolicy Buffer disk memoryBufferSize must be positive
+_err: memoryBufferSize must be greater than 0 and less than 4Gi
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: buffer-disk-zero-memory
+spec:
+  buffer:
+    maxRequestSize: 1Gi
+    storage:
+      disk:
+        memoryBufferSize: 0
+---
+# TrafficPolicy Buffer disk path must not be empty
+_err: spec.buffer.storage.disk.path
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: buffer-disk-empty-path
+spec:
+  buffer:
+    maxRequestSize: 1Gi
+    storage:
+      disk:
+        path: ""
