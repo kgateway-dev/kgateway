@@ -156,13 +156,19 @@ func TestRewarmEndsPerAssignmentSent(t *testing.T) {
 	policy.onStreamResponse(t.Context(), 1, cdsRequest, response(envoyresource.ClusterType,
 		rewarmCluster("a", 2*time.Second), rewarmCluster("b", 2*time.Second), rewarmCluster("new", time.Second)))
 	require.Equal(t, map[string]struct{}{"a": {}, "b": {}}, policy.streams[1].rewarm, "a new cluster is not a re-definition")
+	require.Equal(t, map[string]map[string]struct{}{
+		"a": {"a": {}},
+		"b": {"b": {}},
+	}, policy.streams[1].rewarmClusters)
 
 	policy.onStreamResponse(t.Context(), 1, edsRequest, response(envoyresource.EndpointType,
 		&envoyendpointv3.ClusterLoadAssignment{ClusterName: "new"}, &envoyendpointv3.ClusterLoadAssignment{ClusterName: "b"}))
 	require.Equal(t, map[string]struct{}{"a": {}}, policy.streams[1].rewarm)
+	require.Equal(t, map[string]map[string]struct{}{"a": {"a": {}}}, policy.streams[1].rewarmClusters)
 
 	policy.onStreamResponse(t.Context(), 1, cdsRequest, response(envoyresource.ClusterType, rewarmCluster("new", time.Second)))
 	require.Empty(t, policy.streams[1].rewarm, "a removed cluster no longer warms")
+	require.Empty(t, policy.streams[1].rewarmClusters)
 }
 
 // serviceCluster is an EDS cluster whose endpoints Envoy requests under
@@ -219,6 +225,7 @@ func TestRewarmTracksTheEndpointResourceName(t *testing.T) {
 		&envoyendpointv3.ClusterLoadAssignment{ClusterName: "shared-service"}))
 	require.Empty(t, stream().rewarm, "an endpoint response for the service ends the mark")
 	require.Empty(t, stream().rewarmBy)
+	require.Empty(t, stream().rewarmClusters)
 
 	policy.onStreamResponse(t.Context(), 1, cdsRequest, cds(3*time.Second, "backend"))
 	require.Equal(t, map[string]struct{}{"shared-service": {}}, stream().rewarm)
@@ -228,10 +235,42 @@ func TestRewarmTracksTheEndpointResourceName(t *testing.T) {
 	policy.onStreamResponse(t.Context(), 1, cdsRequest, cds(time.Second, "b1", "b2"))
 	policy.onStreamResponse(t.Context(), 1, cdsRequest, cds(2*time.Second, "b1", "b2"))
 	require.Equal(t, map[string]struct{}{"shared": {}}, stream().rewarm)
+	require.Equal(t, map[string]map[string]struct{}{"shared": {"b1": {}, "b2": {}}}, stream().rewarmClusters)
 	policy.onStreamResponse(t.Context(), 1, cdsRequest, cds(2*time.Second, "b2"))
 	require.Equal(t, map[string]struct{}{"shared": {}}, stream().rewarm, "the other cluster on the service still warms")
+	require.Equal(t, map[string]map[string]struct{}{"shared": {"b2": {}}}, stream().rewarmClusters)
 	policy.onStreamResponse(t.Context(), 1, cdsRequest, cds(2*time.Second))
 	require.Empty(t, stream().rewarm)
+	require.Empty(t, stream().rewarmClusters)
+}
+
+func TestRewarmDoneClearsOnlyClustersForEndpoint(t *testing.T) {
+	st := &streamState{}
+	st.markRewarmCluster("a", "shared")
+	st.markRewarmCluster("b", "shared")
+	st.markRewarmCluster("c", "other")
+
+	st.rewarmDone("shared")
+
+	require.Equal(t, map[string]struct{}{"other": {}}, st.rewarm)
+	require.Equal(t, map[string]string{"c": "other"}, st.rewarmBy)
+	require.Equal(t, map[string]map[string]struct{}{"other": {"c": {}}}, st.rewarmClusters)
+}
+
+func TestRewarmClusterChangesEndpointName(t *testing.T) {
+	st := &streamState{}
+	st.markRewarmCluster("c", "a")
+	st.markRewarmCluster("c", "b")
+
+	require.Equal(t, map[string]struct{}{"b": {}}, st.rewarm)
+	require.Equal(t, map[string]string{"c": "b"}, st.rewarmBy)
+	require.Equal(t, map[string]map[string]struct{}{"b": {"c": {}}}, st.rewarmClusters)
+
+	st.unmarkRewarmCluster("c")
+
+	require.Empty(t, st.rewarm)
+	require.Empty(t, st.rewarmBy)
+	require.Empty(t, st.rewarmClusters)
 }
 
 // End to end in both ADS modes: a re-defined cluster whose endpoints are
