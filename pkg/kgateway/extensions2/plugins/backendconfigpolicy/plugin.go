@@ -72,10 +72,24 @@ type BackendConfigPolicyIR struct {
 
 var logger = logging.New("plugin/backendconfigpolicy")
 
-var _ ir.PolicyIR = &BackendConfigPolicyIR{}
+var (
+	_ ir.PolicyIR     = &BackendConfigPolicyIR{}
+	_ ir.PolicyHashIR = &BackendConfigPolicyIR{}
+)
 
 func (d *BackendConfigPolicyIR) CreationTime() time.Time {
 	return d.ct
+}
+
+// PolicyHash covers the TLS config because its certificates come from a Secret:
+// rotating it changes the CDS cluster but not the policy's generation, and Envoy
+// needs a new EDS response to finish warming the changed cluster. The creation
+// time tells apart recreated policies, whose generation starts over.
+func (d *BackendConfigPolicyIR) PolicyHash() uint64 {
+	hasher := fnv.New64a()
+	utils.HashUint64(hasher, uint64(d.ct.UnixNano())) //nolint:gosec // G115: only hashed, so wrapping is harmless
+	utils.HashProtoWithHasher(hasher, d.tlsConfig)
+	return hasher.Sum64()
 }
 
 func (d *BackendConfigPolicyIR) Equals(other any) bool {
