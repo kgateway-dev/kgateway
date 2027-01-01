@@ -1237,6 +1237,17 @@ func TestBasic(t *testing.T) {
 			},
 		})
 	})
+
+	t.Run("TrafficPolicy with header modifiers filter stage", func(t *testing.T) {
+		test(t, translatorTestCase{
+			inputFiles: []string{"traffic-policy/header-modifiers-filter-stage.yaml"},
+			outputFile: "traffic-policy/header-modifiers-filter-stage.yaml",
+			gwNN: types.NamespacedName{
+				Namespace: "default",
+				Name:      "test",
+			},
+		})
+	})
 	t.Run("TrafficPolicy with header modifiers from secret (same namespace)", func(t *testing.T) {
 		test(t, translatorTestCase{
 			inputFiles: []string{"traffic-policy/header-modifiers-from-secret.yaml"},

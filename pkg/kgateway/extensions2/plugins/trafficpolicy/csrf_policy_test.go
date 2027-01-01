@@ -20,9 +20,12 @@ import (
 func TestCsrfFilterOrder(t *testing.T) {
 	const chainName = "test-filter-chain"
 	pass := &trafficPolicyPluginGwPass{
-		corsInChain:           map[string]*corsv3.Cors{chainName: {}},
-		csrfInChain:           map[string]*csrfv3.CsrfPolicy{chainName: {}},
-		headerMutationInChain: map[string]*header_mutationv3.HeaderMutationPerRoute{chainName: {}},
+		corsInChain: map[string]*corsv3.Cors{chainName: {}},
+		csrfInChain: map[string]*csrfv3.CsrfPolicy{chainName: {}},
+		headerMutationInChain: map[string]*headerMutationChainEntry{chainName: {
+			filter: &header_mutationv3.HeaderMutationPerRoute{},
+			stage:  defaultHeaderModifiersFilterStage,
+		}},
 		setTransformationInChain: map[string]bool{
 			chainName: true,
 		},
