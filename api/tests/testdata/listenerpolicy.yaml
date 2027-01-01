@@ -265,3 +265,42 @@ spec:
                 port: 4317
         spawnUpstreamSpan: true
         operation: "%REQ(:METHOD)% %REQ(:AUTHORITY)%"
+---
+# ListenerPolicy: clientCertificateValidation accepts trustChainVerification AcceptUntrusted with mode Require
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: listener-policy-mtls-accept-untrusted
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: test-gateway
+  default:
+    clientCertificateValidation:
+      mode: Require
+      trustChainVerification: AcceptUntrusted
+      caCertificateRefs:
+      - name: ca-cert
+        kind: Secret
+        group: ""
+---
+# ListenerPolicy: clientCertificateValidation rejects an unknown trustChainVerification
+_err: 'spec.default.clientCertificateValidation.trustChainVerification: Unsupported value: "Skip"'
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: listener-policy-mtls-invalid-trust-chain
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: test-gateway
+  default:
+    clientCertificateValidation:
+      mode: Require
+      trustChainVerification: Skip
+      caCertificateRefs:
+      - name: ca-cert
+        kind: Secret
+        group: ""
