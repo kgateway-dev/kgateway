@@ -121,6 +121,9 @@ spec:
       backendRef:
         name: ratelimit
         port: 8081
+      initialMetadata:
+        foo: bar
+        bar: baz
       requestTimeout: 200ms # this timeout is specific to the grpcService
     domain: "api-gateway"
     timeout: "50ms"

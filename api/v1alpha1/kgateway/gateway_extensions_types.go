@@ -144,6 +144,10 @@ type ExtGrpcService struct {
 	// +optional
 	Authority *string `json:"authority,omitempty"`
 
+	// InitialMetadata specifies additional metadata to add to gRPC streams or requests as headers.
+	// +optional
+	InitialMetadata map[string]string `json:"initialMetadata,omitempty"`
+
 	// RequestTimeout is the timeout for the gRPC request. This is the timeout for a specific request.
 	// +optional
 	// +kubebuilder:validation:Type=string

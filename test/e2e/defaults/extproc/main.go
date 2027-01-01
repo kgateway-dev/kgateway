@@ -22,6 +22,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
@@ -66,6 +67,10 @@ func (s *healthServer) List(ctx context.Context, in *grpc_health_v1.HealthListRe
 func (s *server) Process(srv service_ext_proc_v3.ExternalProcessor_ProcessServer) error {
 	logger.Info("process")
 	ctx := srv.Context()
+	meta, metaOK := metadata.FromIncomingContext(ctx)
+	if !metaOK {
+		return status.Errorf(codes.InvalidArgument, "cannot find metadata from incoming context")
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -134,6 +139,7 @@ func (s *server) Process(srv service_ext_proc_v3.ExternalProcessor_ProcessServer
 			if err != nil {
 				return err
 			}
+			addMetadataHeaders(headersResp, meta)
 			resp = &service_ext_proc_v3.ProcessingResponse{
 				Response: &service_ext_proc_v3.ProcessingResponse_ResponseHeaders{
 					ResponseHeaders: headersResp,
@@ -322,4 +328,28 @@ func getHeadersResponseFromInstructions(in *service_ext_proc_v3.HttpHeaders) (*s
 	}
 
 	return resp, nil
+}
+
+func addMetadataHeaders(resp *service_ext_proc_v3.HeadersResponse, meta metadata.MD) {
+	if resp.Response == nil {
+		resp.Response = &service_ext_proc_v3.CommonResponse{}
+	}
+	if resp.Response.HeaderMutation == nil {
+		resp.Response.HeaderMutation = &service_ext_proc_v3.HeaderMutation{}
+	}
+	for k, vs := range meta {
+		// Skip pseudo-headers
+		if len(k) == 0 || k[0] == ':' {
+			continue
+		}
+		for _, v := range vs {
+			resp.Response.HeaderMutation.SetHeaders = append(resp.Response.HeaderMutation.SetHeaders,
+				&envoycorev3.HeaderValueOption{
+					Header: &envoycorev3.HeaderValue{
+						Key:      "meta-" + k,
+						RawValue: []byte(v),
+					},
+				})
+		}
+	}
 }

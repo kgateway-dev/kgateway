@@ -94,6 +94,22 @@ func (s *testingSuite) TestExtProcWithGatewayTargetRef() {
 		})),
 	)
 
+	// Check that ext proc server has seen initial metadata
+	common.BaseGateway.Send(
+		s.T(),
+		&testmatchers.HttpResponse{
+			StatusCode: http.StatusOK,
+			Headers: map[string]any{
+				"meta-foobar": "baz",
+			},
+		},
+		curl.VerboseOutput(),
+		curl.WithHostHeader("www.example.com"),
+		curl.WithHeader("instructions", getInstructionsJson(instructions{
+			AddHeaders: map[string]string{"extproctest": "true"},
+		})),
+	)
+
 	// Second route rule0 - should also have ExtProc applied
 	common.BaseGateway.Send(
 		s.T(),

@@ -1847,6 +1847,13 @@ func (in *ExtGrpcService) DeepCopyInto(out *ExtGrpcService) {
 		*out = new(string)
 		**out = **in
 	}
+	if in.InitialMetadata != nil {
+		in, out := &in.InitialMetadata, &out.InitialMetadata
+		*out = make(map[string]string, len(*in))
+		for key, val := range *in {
+			(*out)[key] = val
+		}
+	}
 	if in.RequestTimeout != nil {
 		in, out := &in.RequestTimeout, &out.RequestTimeout
 		*out = new(v1.Duration)
