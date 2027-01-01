@@ -448,7 +448,10 @@ func buildStringListMatcher(headers []string) *envoymatcherv3.ListStringMatcher 
 	}
 }
 
-// FIXME: Should this live here instead of the global rate limit plugin?
+// buildRateLimitFilter constructs the Envoy RateLimit HTTP filter config from a RateLimitProvider
+// GatewayExtension. Like the other extension filter builders in this file (ExtProc, JWT), it lives
+// here so the filter config is built once during GatewayExtension IR translation and reused by the
+// global rate limit plugin.
 // providerName is the unique (namespace/name) resource name of the owning GatewayExtension -
 // unlike RateLimitProvider.Domain, it cannot collide across providers, so it is safe to use to
 // scope the filter_enabled/filter_enforced runtime keys below.
