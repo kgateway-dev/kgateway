@@ -578,7 +578,7 @@ func BuildRouteStatus(
 		// Get the status of the current parentRef conditions if they exist
 		var currentParentRefConditions []metav1.Condition
 		currentParentRefIdx := slices.IndexFunc(existingStatus.Parents, func(s gwv1.RouteParentStatus) bool {
-			return reflect.DeepEqual(s.ParentRef, parentRef)
+			return string(s.ControllerName) == controller && reflect.DeepEqual(s.ParentRef, parentRef)
 		})
 		if currentParentRefIdx != -1 {
 			currentParentRefConditions = existingStatus.Parents[currentParentRefIdx].Conditions

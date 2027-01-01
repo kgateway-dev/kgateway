@@ -115,6 +115,7 @@ func cycleRoute() *gwv1.HTTPRoute {
 		},
 		Status: gwv1.HTTPRouteStatus{RouteStatus: gwv1.RouteStatus{Parents: []gwv1.RouteParentStatus{
 			foreign("zzz-their-gw"),
+			foreign("gw"),
 			{
 				ParentRef:      cycleParentRef,
 				ControllerName: cycleController,
@@ -440,7 +441,7 @@ func TestStatusWritersConvergeAfterOneWrite(t *testing.T) {
 				for _, p := range live.Status.Parents {
 					names = append(names, p.ParentRef.Name)
 				}
-				require.Equal(t, []gwv1.ObjectName{"zzz-their-gw", "gw", "aaa-their-gw"}, names,
+				require.Equal(t, []gwv1.ObjectName{"zzz-their-gw", "gw", "gw", "aaa-their-gw"}, names,
 					"the merge keeps the live order: ours is updated in place and no parent is moved")
 			},
 		},

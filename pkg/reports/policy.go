@@ -160,7 +160,7 @@ func BuildPolicyStatus(
 		// Get the status of the current parentRef conditions if they exist
 		var currentParentRefConditions []metav1.Condition
 		currentParentRefIdx := slices.IndexFunc(currentStatus.Ancestors, func(s gwv1.PolicyAncestorStatus) bool {
-			return ParentRefEqual(s.AncestorRef, ancestorRef)
+			return string(s.ControllerName) == controller && ParentRefEqual(s.AncestorRef, ancestorRef)
 		})
 		if currentParentRefIdx != -1 {
 			currentParentRefConditions = currentStatus.Ancestors[currentParentRefIdx].Conditions
