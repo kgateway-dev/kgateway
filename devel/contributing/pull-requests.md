@@ -60,5 +60,6 @@ The PR body is generally the first place reviewers will look to gather context o
 - Include a description of the change in the PR body, where the *why* is made clear. This makes it easier to understand the change in the future
 - Enumerate all changes, even/especially minor ones, so the reviewer knows they are intentional
 - Link any relevant Slack conversations or design documents in the PR body so that they are not lost
+- For translation changes, follow the [translation terminology guide](translation-terminology.md): distinguish Gateway listeners from Envoy listeners, and SNI matching from HTTP virtual-host selection. Apply the same terms to the title, release note, and comments.
 
 When a PR merges into the target branch in kgateway, the changes are squashed into a single commit, whose message is the PR title. As such, it is important to have a clear title that describes the change.
