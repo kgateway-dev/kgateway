@@ -9,6 +9,7 @@ import (
 	"istio.io/istio/pkg/kube/controllers"
 	"istio.io/istio/pkg/kube/krt"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
@@ -48,9 +49,15 @@ import (
 // re-runs when the target appears or disappears.
 type PolicyTargetResolver func(kctx krt.HandlerContext, namespace, name, sectionName string) error
 
+// PolicyTargetMatcher reports whether any object of its kind in namespace matches the
+// selector. Same kctx dependency rules as resolvers.
+type PolicyTargetMatcher func(kctx krt.HandlerContext, namespace string, matchLabels map[string]string, sectionName string) error
+
 // policyTargetResolvers maps a target GroupKind to its resolver. Kinds without an entry are
 // not checked: a policy targeting them reports nothing extra, as before.
 type policyTargetResolvers map[schema.GroupKind]PolicyTargetResolver
+
+type policyTargetMatchers map[schema.GroupKind]PolicyTargetMatcher
 
 // newPolicyTargetResolvers builds resolvers for every kind kgateway's policies may target and
 // has an informer for: the Gateway API kinds, Service, Backend, and every alias kind a backend
@@ -123,6 +130,59 @@ func newPolicyTargetResolvers(
 	return resolvers
 }
 
+func newPolicyTargetMatchers(
+	commonCols *collections.CommonCollections,
+	backendPlugins map[schema.GroupKind]sdk.BackendPlugin,
+) policyTargetMatchers {
+	matchers := policyTargetMatchers{}
+	if commonCols == nil {
+		return matchers
+	}
+	if commonCols.RawGateways != nil {
+		matchers[wellknown.GatewayGVK.GroupKind()] = objectTargetMatcher(commonCols.RawGateways, wellknown.GatewayGVK.Kind, nil,
+			func(gw *gwv1.Gateway) []string {
+				return namesOf(gw.Spec.Listeners, func(l gwv1.Listener) string { return string(l.Name) })
+			})
+	}
+	if commonCols.RawListenerSets != nil {
+		for _, gvk := range wellknown.AllListenerSetGVKs() {
+			matchers[gvk.GroupKind()] = objectTargetMatcher(commonCols.RawListenerSets, gvk.Kind,
+				func(ls *gwv1.ListenerSet) bool {
+					return statussync.ObjectGVKOrDefault(ls, wellknown.ListenerSetGVK).GroupKind() == gvk.GroupKind()
+				},
+				func(ls *gwv1.ListenerSet) []string {
+					return namesOf(ls.Spec.Listeners, func(l gwv1.ListenerEntry) string { return string(l.Name) })
+				})
+		}
+	}
+	if commonCols.RawHTTPRoutes != nil {
+		matchers[wellknown.HTTPRouteGVK.GroupKind()] = objectTargetMatcher(commonCols.RawHTTPRoutes, wellknown.HTTPRouteGVK.Kind, nil,
+			func(route *gwv1.HTTPRoute) []string {
+				return namesOf(route.Spec.Rules, func(r gwv1.HTTPRouteRule) string { return string(ptr.Deref(r.Name, "")) })
+			})
+	}
+	if commonCols.RawGRPCRoutes != nil {
+		matchers[wellknown.GRPCRouteGVK.GroupKind()] = objectTargetMatcher(commonCols.RawGRPCRoutes, wellknown.GRPCRouteGVK.Kind, nil,
+			func(route *gwv1.GRPCRoute) []string {
+				return namesOf(route.Spec.Rules, func(r gwv1.GRPCRouteRule) string { return string(ptr.Deref(r.Name, "")) })
+			})
+	}
+	if commonCols.RawTCPRoutes != nil {
+		matchers[wellknown.TCPRouteGVK.GroupKind()] = objectTargetMatcher(commonCols.RawTCPRoutes, wellknown.TCPRouteGVK.Kind, nil, nil)
+	}
+	if commonCols.RawTLSRoutes != nil {
+		matchers[wellknown.TLSRouteGVK.GroupKind()] = objectTargetMatcher(commonCols.RawTLSRoutes, wellknown.TLSRouteGVK.Kind, nil, nil)
+	}
+	if commonCols.Services != nil {
+		matchers[wellknown.ServiceGVK.GroupKind()] = objectTargetMatcher(commonCols.Services, wellknown.ServiceGVK.Kind, nil, nil)
+	}
+	if backends := backendPlugins[wellknown.BackendGVK.GroupKind()].RawBackends; backends != nil {
+		matchers[wellknown.BackendGVK.GroupKind()] = objectTargetMatcher(backends, wellknown.BackendGVK.Kind, nil, nil)
+	}
+
+	return matchers
+}
+
 // NewObjectPolicyTargetResolver returns a resolver that reports a target missing when col has
 // no object under namespace/name. When the ref carries a sectionName and sectionNames is set,
 // the section must be one of the names it returns for the object; a nil sectionNames leaves
@@ -152,6 +212,32 @@ func objectTargetResolver[T controllers.Object](
 		}
 		if sectionName != "" && sectionNames != nil && !slices.Contains(sectionNames(*obj), sectionName) {
 			return fmt.Errorf("sectionName %q not found in %s %s/%s", sectionName, kind, namespace, name)
+		}
+		return nil
+	}
+}
+
+// objectTargetMatcher checks if any of the obj in col match the passed labels. sectionName rules
+// apply just like in objectTargetResolver
+func objectTargetMatcher[T controllers.Object](
+	col krt.Collection[T],
+	kind string,
+	matches func(obj T) bool,
+	sectionNames func(obj T) []string,
+) PolicyTargetMatcher {
+	return func(kctx krt.HandlerContext, namespace string, matchLabels map[string]string, sectionName string) error {
+		obj := krt.FetchOne(kctx, col,
+			krt.FilterGeneric(func(o any) bool {
+				t, ok := o.(T)
+				return ok && t.GetNamespace() == namespace
+			}),
+			krt.FilterLabel(matchLabels))
+
+		if obj == nil || (matches != nil && !matches(*obj)) {
+			return noMatchingTargetsError(kind, namespace, matchLabels)
+		}
+		if sectionName != "" && sectionNames != nil && !slices.Contains(sectionNames(*obj), sectionName) {
+			return fmt.Errorf("sectionName %q not found in %s %s", sectionName, kind, namespace)
 		}
 		return nil
 	}
@@ -219,20 +305,25 @@ func targetNotFoundError(kind, namespace, name string) error {
 	return fmt.Errorf("%s %s/%s not found", kind, namespace, name)
 }
 
+func noMatchingTargetsError(kind, namespace string, matchLabels map[string]string) error {
+	return fmt.Errorf("no %s in %s match %s", kind, namespace, labels.Set(matchLabels))
+}
+
 // policyTargetStatusContributions emits one contribution per policy that has at least one
 // explicit targetRef the resolvers cannot resolve, and nothing for every other policy. policies
 // may hold every policy kind at once: a PolicyWrapper's key already includes its group and kind.
 func policyTargetStatusContributions(
 	policies krt.Collection[ir.PolicyWrapper],
 	resolvers policyTargetResolvers,
+	matchers policyTargetMatchers,
 	krtopts krtutil.KrtOptions,
 ) krt.Collection[reports.StatusContribution] {
 	return krt.NewCollection(policies, func(kctx krt.HandlerContext, policy ir.PolicyWrapper) *reports.StatusContribution {
-		problems := unresolvedPolicyTargets(kctx, policy, resolvers)
-		if len(problems) == 0 {
+		problems, selectorProblems := unresolvedPolicyTargets(kctx, policy, resolvers, matchers)
+		if len(problems) == 0 && len(selectorProblems) == 0 {
 			return nil
 		}
-		contribution := policyTargetStatusContribution(policy, problems)
+		contribution := policyTargetStatusContribution(policy, problems, selectorProblems)
 		return &contribution
 	}, krtopts.ToOptions("PolicyTargetStatusContributions")...)
 }
@@ -240,9 +331,18 @@ func policyTargetStatusContributions(
 // unresolvedPolicyTargets returns one message per explicit targetRef that does not resolve, in
 // targetRefs order. Label selectors (refs without a Name) and kinds without a resolver are
 // skipped: a selector matching nothing is a valid state, not a missing target.
-func unresolvedPolicyTargets(kctx krt.HandlerContext, policy ir.PolicyWrapper, resolvers policyTargetResolvers) []string {
-	var problems []string
+func unresolvedPolicyTargets(kctx krt.HandlerContext, policy ir.PolicyWrapper, resolvers policyTargetResolvers, matchers policyTargetMatchers) ([]string, []string) {
+	var problems, selectorProblems []string
 	for _, ref := range policy.TargetRefs {
+		if len(ref.MatchLabels) > 0 {
+			match, ok := matchers[schema.GroupKind{Group: ref.Group, Kind: ref.Kind}]
+			if !ok {
+				continue
+			}
+			if err := match(kctx, policy.Namespace, ref.MatchLabels, ref.SectionName); err != nil {
+				selectorProblems = append(selectorProblems, err.Error())
+			}
+		}
 		if ref.Name == "" {
 			continue
 		}
@@ -254,12 +354,12 @@ func unresolvedPolicyTargets(kctx krt.HandlerContext, policy ir.PolicyWrapper, r
 			problems = append(problems, err.Error())
 		}
 	}
-	return problems
+	return problems, selectorProblems
 }
 
 // policyTargetStatusContribution wraps the policy's target report as the single contribution
 // of the policy-target source for that policy.
-func policyTargetStatusContribution(policy ir.PolicyWrapper, problems []string) reports.StatusContribution {
+func policyTargetStatusContribution(policy ir.PolicyWrapper, problems []string, selectorProblems []string) reports.StatusContribution {
 	return reports.StatusContribution{
 		Target: reports.StatusKey{
 			GroupKind:      schema.GroupKind{Group: policy.Group, Kind: policy.Kind},
@@ -269,12 +369,12 @@ func policyTargetStatusContribution(policy ir.PolicyWrapper, problems []string) 
 			Kind: reports.PolicyTargetStatusSource,
 			Name: policy.ResourceName(),
 		},
-		StatusReport: reports.StatusReport{Policy: buildPolicyTargetReport(policy, problems)},
+		StatusReport: reports.StatusReport{Policy: buildPolicyTargetReport(policy, problems, selectorProblems)},
 	}
 }
 
 // buildPolicyTargetReport reports the unresolved targets on the policy's summary ancestor.
-func buildPolicyTargetReport(policy ir.PolicyWrapper, problems []string) *reports.PolicyReport {
+func buildPolicyTargetReport(policy ir.PolicyWrapper, problems []string, selectorProblems []string) *reports.PolicyReport {
 	reportMap := reports.NewPolicyReportMap()
 	var generation int64
 	if policy.Policy != nil {
@@ -291,20 +391,38 @@ func buildPolicyTargetReport(policy ir.PolicyWrapper, problems []string) *report
 	// reducer keeps the generation of whichever contribution sorts first for the policy, so the
 	// per-condition value below only matters for builders that copy conditions verbatim, such
 	// as BackendTLSPolicy's.
-	ancestor.SetCondition(reporter.PolicyCondition{
-		Type:               string(shared.PolicyConditionAccepted),
-		Status:             metav1.ConditionFalse,
-		Reason:             string(shared.PolicyReasonTargetNotFound),
-		Message:            strings.Join(problems, "; "),
-		ObservedGeneration: generation,
-	})
-	ancestor.SetCondition(reporter.PolicyCondition{
-		Type:               string(shared.PolicyConditionAttached),
-		Status:             metav1.ConditionFalse,
-		Reason:             string(shared.PolicyReasonTargetNotFound),
-		Message:            reporter.PolicyTargetNotFoundMsg,
-		ObservedGeneration: generation,
-	})
+	if len(problems) > 0 {
+		ancestor.SetCondition(reporter.PolicyCondition{
+			Type:               string(shared.PolicyConditionAccepted),
+			Status:             metav1.ConditionFalse,
+			Reason:             string(shared.PolicyReasonTargetNotFound),
+			Message:            strings.Join(problems, "; "),
+			ObservedGeneration: generation,
+		})
+		ancestor.SetCondition(reporter.PolicyCondition{
+			Type:               string(shared.PolicyConditionAttached),
+			Status:             metav1.ConditionFalse,
+			Reason:             string(shared.PolicyReasonTargetNotFound),
+			Message:            reporter.PolicyTargetNotFoundMsg,
+			ObservedGeneration: generation,
+		})
+	} else if len(selectorProblems) > 0 {
+		ancestor.SetCondition(reporter.PolicyCondition{
+			Type:               string(shared.PolicyConditionAccepted),
+			Status:             metav1.ConditionTrue,
+			Reason:             string(shared.PolicyReasonNoMatchingTargets),
+			Message:            strings.Join(selectorProblems, "; "),
+			ObservedGeneration: generation,
+		})
+		ancestor.SetCondition(reporter.PolicyCondition{
+			Type:               string(shared.PolicyConditionAttached),
+			Status:             metav1.ConditionFalse,
+			Reason:             string(shared.PolicyReasonNoMatchingTargets),
+			Message:            reporter.PolicyNoMatchingTargets,
+			ObservedGeneration: generation,
+		})
+	}
+
 	return reportMap.PolicyReport(key)
 }
 
@@ -323,18 +441,19 @@ func GeneratePolicyTargetReports(
 ) reports.ReportMap {
 	extra := processStatusSyncerOptions(opts...).policyTargetResolvers
 	resolvers := newPolicyTargetResolvers(commonCols, plugins.ContributesBackends, extra)
+	matchers := newPolicyTargetMatchers(commonCols, plugins.ContributesBackends)
 	out := reports.NewPolicyReportMap()
 	for _, plugin := range plugins.ContributesPolicies {
 		if plugin.Policies == nil {
 			continue
 		}
 		for _, policy := range plugin.Policies.List() {
-			problems := unresolvedPolicyTargets(krt.TestingDummyContext{}, policy, resolvers)
-			if len(problems) == 0 {
+			problems, selectorProblems := unresolvedPolicyTargets(krt.TestingDummyContext{}, policy, resolvers, matchers)
+			if len(problems) == 0 && len(selectorProblems) == 0 {
 				continue
 			}
 			key := reporter.PolicyKey{Group: policy.Group, Kind: policy.Kind, Namespace: policy.Namespace, Name: policy.Name}
-			out.Policies[key] = buildPolicyTargetReport(policy, problems)
+			out.Policies[key] = buildPolicyTargetReport(policy, problems, selectorProblems)
 		}
 	}
 	return out

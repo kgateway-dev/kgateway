@@ -70,6 +70,10 @@ const (
 	// StatusSummary ancestor entry (see pkg/kgateway/proxy_syncer/policy_target_status.go), since
 	// a missing target has no Gateway ancestor to report under.
 	PolicyReasonTargetNotFound PolicyConditionReason = "TargetNotFound"
+
+	// PolicyReasonNoMatchingTargets is used with the "Accepted" conditions when a selector's policies
+	// don't match any resources
+	PolicyReasonNoMatchingTargets PolicyConditionReason = "NoMatchingTargets"
 )
 
 // PolicyDisable is used to disable a policy.

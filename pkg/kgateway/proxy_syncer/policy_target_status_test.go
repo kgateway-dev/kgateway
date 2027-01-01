@@ -134,7 +134,7 @@ func newPolicyTargetFixtureWithOptions(t *testing.T, opts []StatusSyncerOption, 
 		krtopts.ToOptions("Gateways")...)
 	ruleName := gwv1.SectionName("rule-a")
 	routes := krt.NewStaticCollection(nil, []*gwv1.HTTPRoute{{
-		ObjectMeta: metav1.ObjectMeta{Name: "route-a", Namespace: policyTargetTestNS},
+		ObjectMeta: metav1.ObjectMeta{Name: "route-a", Namespace: policyTargetTestNS, Labels: map[string]string{"app": "web"}},
 		Spec:       gwv1.HTTPRouteSpec{Rules: []gwv1.HTTPRouteRule{{Name: &ruleName}}},
 	}}, krtopts.ToOptions("HTTPRoutes")...)
 	tcpRoutes := krt.NewStaticCollection(nil, []*gwv1a2.TCPRoute{{
@@ -164,22 +164,27 @@ func newPolicyTargetFixtureWithOptions(t *testing.T, opts []StatusSyncerOption, 
 		serviceEntryBackend("se-other-ns", "other", "other.example.com"),
 	}, krtopts.ToOptions("ServiceEntryBackends")...)
 
-	resolvers := newPolicyTargetResolvers(&collections.CommonCollections{
+	comCols := &collections.CommonCollections{
 		RawGateways:     gateways.AsCollection(),
 		RawListenerSets: listenerSets,
 		RawHTTPRoutes:   routes,
 		RawTCPRoutes:    tcpRoutes,
 		RawTLSRoutes:    tlsRoutes,
 		Services:        services,
-	}, map[schema.GroupKind]sdk.BackendPlugin{
+	}
+
+	backendPlugins := map[schema.GroupKind]sdk.BackendPlugin{
 		wellknown.ServiceEntryGVK.GroupKind(): {
 			Backends:   serviceEntryBackends,
 			AliasKinds: []schema.GroupKind{wellknown.HostnameGVK.GroupKind(), wellknown.ServiceEntryGVK.GroupKind()},
-		},
-	}, processStatusSyncerOptions(opts...).policyTargetResolvers)
+		}}
+
+	resolvers := newPolicyTargetResolvers(comCols, backendPlugins, processStatusSyncerOptions(opts...).policyTargetResolvers)
+
+	matchers := newPolicyTargetMatchers(comCols, backendPlugins)
 
 	policyCol := krt.NewMutableCollection(nil, policies, krtopts.ToOptions("Policies")...)
-	contributions := policyTargetStatusContributions(policyCol.AsCollection(), resolvers, krtopts)
+	contributions := policyTargetStatusContributions(policyCol.AsCollection(), resolvers, matchers, krtopts)
 	require.True(t, contributions.WaitUntilSynced(t.Context().Done()), "contributions should sync")
 	return policyTargetFixture{gateways: gateways, policies: policyCol, contributions: contributions}
 }
@@ -223,11 +228,14 @@ func TestPolicyTargetStatusContributions(t *testing.T) {
 	partial := trafficPolicyWrapper("partial", 1, httpRouteRef("route-a", ""), httpRouteRef("route-b-typo", ""))
 	badSection := trafficPolicyWrapper("bad-section", 1, gatewayRef("gw", "https"), httpRouteRef("route-a", "rule-z"))
 	unknownKind := trafficPolicyWrapper("unknown-kind", 1, ir.PolicyRef{Group: "example.com", Kind: "Widget", Name: "missing"})
+	selectorOnlyMatch := trafficPolicyWrapper("selector-only-match", 1, ir.PolicyRef{
+		Group: wellknown.HTTPRouteGVK.Group, Kind: wellknown.HTTPRouteGVK.Kind, MatchLabels: map[string]string{"app": "web"},
+	})
 	selectorOnly := trafficPolicyWrapper("selector-only", 1, ir.PolicyRef{
 		Group: wellknown.HTTPRouteGVK.Group, Kind: wellknown.HTTPRouteGVK.Kind, MatchLabels: map[string]string{"app": "none"},
 	})
 
-	f := newPolicyTargetFixture(t, resolved, missingGateway, partial, badSection, unknownKind, selectorOnly)
+	f := newPolicyTargetFixture(t, resolved, missingGateway, partial, badSection, unknownKind, selectorOnly, selectorOnlyMatch)
 
 	byPolicy := map[string]reports.StatusContribution{}
 	for _, c := range f.contributions.List() {
@@ -236,7 +244,10 @@ func TestPolicyTargetStatusContributions(t *testing.T) {
 
 	require.NotContains(t, byPolicy, "resolved", "every target resolves, so nothing to report")
 	require.NotContains(t, byPolicy, "unknown-kind", "kinds without a resolver are not claimed")
-	require.NotContains(t, byPolicy, "selector-only", "a selector matching nothing is not a missing target")
+	require.NotContains(t, byPolicy, "selector-only-match", "the selector web should match")
+	require.Contains(t, byPolicy, "selector-only", "a selector not matching should return a NoMatchingTargets status")
+	noMatchAccepted := noMatchingTargetsCondition(t, byPolicy["selector-only"], selectorOnly)
+	require.NotEmpty(t, noMatchAccepted.Message)
 
 	accepted := acceptedCondition(t, byPolicy["missing-gateway"], missingGateway)
 	require.Equal(t, "Gateway default/missing not found", accepted.Message)
@@ -248,6 +259,37 @@ func TestPolicyTargetStatusContributions(t *testing.T) {
 	accepted = acceptedCondition(t, byPolicy["bad-section"], badSection)
 	require.Equal(t, `sectionName "https" not found in Gateway default/gw; sectionName "rule-z" not found in HTTPRoute default/route-a`,
 		accepted.Message)
+}
+
+func noMatchingTargetsCondition(t *testing.T, c reports.StatusContribution, policy ir.PolicyWrapper) metav1.Condition {
+	t.Helper()
+	require.Equal(t, reports.PolicyTargetStatusSource, c.Source.Kind)
+	require.Equal(t, policy.ResourceName(), c.Source.Name)
+	require.Equal(t, policy.Kind, c.Target.Kind)
+	require.Equal(t, policy.Name, c.Target.Name)
+	require.NotNil(t, c.Policy, "contribution should carry a policy report")
+	require.Len(t, c.Policy.Ancestors, 1, "unmatched selectors should share one ancestor")
+
+	status := reports.BuildPolicyStatus(c.Policy, reporter.PolicyKey{
+		Group: policy.Group, Kind: policy.Kind, Namespace: policy.Namespace, Name: policy.Name,
+	}, "test-controller", gwv1.PolicyStatus{})
+	require.NotNil(t, status)
+	require.Len(t, status.Ancestors, 1)
+	ancestor := status.Ancestors[0]
+	require.True(t, reports.ParentRefEqual(reporter.PolicyStatusSummaryAncestorRef(), ancestor.AncestorRef),
+		"the ancestor should be the summary entry, with explicit group and kind: %+v", ancestor.AncestorRef)
+
+	attached := meta.FindStatusCondition(ancestor.Conditions, string(shared.PolicyConditionAttached))
+	require.NotNil(t, attached)
+	require.Equal(t, metav1.ConditionFalse, attached.Status)
+	require.Equal(t, string(shared.PolicyReasonNoMatchingTargets), attached.Reason)
+
+	accepted := meta.FindStatusCondition(ancestor.Conditions, string(shared.PolicyConditionAccepted))
+	require.NotNil(t, accepted)
+	require.Equal(t, metav1.ConditionTrue, accepted.Status)
+	require.Equal(t, string(shared.PolicyReasonNoMatchingTargets), accepted.Reason)
+	require.Equal(t, policy.Policy.GetGeneration(), accepted.ObservedGeneration)
+	return *accepted
 }
 
 // TestPolicyTargetStatusContributionsListenerSetFlavors pins that a ListenerSet target is
@@ -418,7 +460,7 @@ func TestPolicyTargetReportThroughBackendTLSPolicyBuilder(t *testing.T) {
 		TargetRefs: []ir.PolicyRef{serviceRef("missing")},
 	}
 
-	report := buildPolicyTargetReport(policy, []string{"Service default/missing not found"})
+	report := buildPolicyTargetReport(policy, []string{"Service default/missing not found"}, []string{})
 	status := backendtlspolicy.BuildDesiredPolicyStatus(report, btp, "test-controller")
 	require.NotNil(t, status)
 	require.Len(t, status.Ancestors, 1)
@@ -533,7 +575,7 @@ func TestPolicyTargetContributionMergesWithGatewayAncestors(t *testing.T) {
 	contributions := reports.StatusContributionsFromReportMap(
 		reports.StatusSource{Kind: reports.GatewayStatusSource, Name: "default/gw"}, gatewayReports)
 	contributions = append(contributions,
-		policyTargetStatusContribution(policy, []string{"HTTPRoute default/route-b-typo not found"}))
+		policyTargetStatusContribution(policy, []string{"HTTPRoute default/route-b-typo not found"}, []string{}))
 
 	reduced := reports.ReduceStatusContributions(contributions)
 	status := reports.BuildPolicyStatus(reduced.Policy, key, "test-controller", gwv1.PolicyStatus{})
@@ -619,7 +661,8 @@ func runStatusSummaryRemoval(
 		}
 	}, krtopts.ToOptions("BackendTLSPolicyWrappers")...)
 	targetContributions := policyTargetStatusContributions(policies,
-		newPolicyTargetResolvers(&collections.CommonCollections{Services: services.AsCollection()}, nil, nil), krtopts)
+		newPolicyTargetResolvers(&collections.CommonCollections{Services: services.AsCollection()}, nil, nil),
+		newPolicyTargetMatchers(&collections.CommonCollections{Services: services.AsCollection()}, nil), krtopts)
 
 	// Gateway translation's contribution, standing in for a second targetRef that is routed.
 	gatewayAncestor := gwv1.ParentReference{

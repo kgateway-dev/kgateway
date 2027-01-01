@@ -429,7 +429,7 @@ func (s *ProxySyncer) Init(ctx context.Context, krtopts krtutil.KrtOptions) {
 	}
 	allPolicies := krt.JoinCollection(policyCols, krtopts.ToOptions("PolicyTargetPolicies")...)
 	policyTargetContributions := policyTargetStatusContributions(allPolicies,
-		newPolicyTargetResolvers(s.commonCols, s.plugins.ContributesBackends, s.extraPolicyTargetResolvers), krtopts)
+		newPolicyTargetResolvers(s.commonCols, s.plugins.ContributesBackends, s.extraPolicyTargetResolvers), newPolicyTargetMatchers(s.commonCols, s.plugins.ContributesBackends), krtopts)
 
 	// All status paths now meet as independently keyed contributions. Policy
 	// ancestors from Gateway translation, Backend translation, and targetRef
