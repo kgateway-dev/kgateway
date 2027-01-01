@@ -209,7 +209,8 @@ type RemoteJWKS struct {
 	// +optional
 	RetryPolicy *JWKSRetryPolicy `json:"retryPolicy,omitempty"`
 
-	// Timeout for fetching the remote JWKS. If not specified, defaults to 5s.
+	// Timeout for the whole remote JWKS fetch, including any retries that RetryPolicy
+	// configures. If not specified, defaults to 5s.
 	// +optional
 	// +kubebuilder:validation:Type=string
 	// +kubebuilder:validation:MaxLength=32
