@@ -3,15 +3,6 @@ before:
   hooks:
     - go mod tidy
     - go mod download
-    # Build the Rust dynamic module for amd64 and arm64 before any Docker images are built.
-    # cargo zigbuild cross-compiles without needing QEMU; the container runs on the host
-    # platform and targets the specified RUST_BUILD_ARCH.
-    # The registry cache lets the e2e image builds skip the Rust build when its sources
-    # are unchanged. `make release` sets ENVOY_MODULES_CACHE_KEY (see the Makefile).
-    # Writing the cache needs registry auth, so ignore-error keeps unauthenticated
-    # pull_request runs working.
-    - docker buildx build --output=type=local,dest=_output/rust/amd64 --target=export --build-arg=RUST_BUILD_ARCH=x86_64 --cache-from=type=registry,ref={{ .Env.IMAGE_REGISTRY }}/envoy-modules-cache:amd64-{{ .Env.ENVOY_MODULES_CACHE_KEY }} --cache-to=type=registry,ref={{ .Env.IMAGE_REGISTRY }}/envoy-modules-cache:amd64-{{ .Env.ENVOY_MODULES_CACHE_KEY }},mode=max,ignore-error=true {{ if isEnvSet "DOCKER_NO_CACHE" }}--no-cache{{ end }} -f internal/envoy_modules/Dockerfile internal/envoy_modules/
-    - docker buildx build --output=type=local,dest=_output/rust/arm64 --target=export --build-arg=RUST_BUILD_ARCH=aarch64 --cache-from=type=registry,ref={{ .Env.IMAGE_REGISTRY }}/envoy-modules-cache:arm64-{{ .Env.ENVOY_MODULES_CACHE_KEY }} --cache-to=type=registry,ref={{ .Env.IMAGE_REGISTRY }}/envoy-modules-cache:arm64-{{ .Env.ENVOY_MODULES_CACHE_KEY }},mode=max,ignore-error=true {{ if isEnvSet "DOCKER_NO_CACHE" }}--no-cache{{ end }} -f internal/envoy_modules/Dockerfile internal/envoy_modules/
 builds:
   - id: controller
     main: ./cmd/kgateway
@@ -60,20 +51,21 @@ builds:
       - amd64
       - arm64
 dockers:
+  # The release workflow builds each Rust module natively with `make release-envoy-module`.
+  # `make release` passes the module directory to Buildx as an additional context.
+  # RELEASE_ENVOY_MODULE_DIR is set only by `make release`; run goreleaser through it.
   - image_templates:
       - &controller_arm_image "{{ .Env.IMAGE_REGISTRY }}/{{ .Env.CONTROLLER_IMAGE_REPO }}:{{ .Env.ARTIFACT_TAG }}-arm64"
     use: buildx
     dockerfile: &controller_dockerfile cmd/kgateway/Dockerfile
     goos: linux
     goarch: arm64
-    extra_files:
-      - _output/rust/arm64/librust_module.so
     build_flag_templates:
       - "--platform=linux/arm64"
       - "--build-arg=GOARCH=arm64"
       - "--build-arg=ENVOY_IMAGE={{ .Env.ENVOY_IMAGE }}"
       - "--build-arg=BASE_IMAGE={{ .Env.DISTROLESS_BASE_IMAGE }}"
-      - "--build-arg=RUST_MODULE_DIR=_output/rust/arm64"
+      - "--build-context=rust-module={{ .Env.RELEASE_ENVOY_MODULE_DIR }}/arm64"
       - "--cache-from=type=registry,ref={{ .Env.IMAGE_REGISTRY }}/kgateway-cache:arm64"
       - "--cache-to=type=registry,ref={{ .Env.IMAGE_REGISTRY }}/kgateway-cache:arm64,mode=max,ignore-error=true"
       - '{{ if isEnvSet "DOCKER_NO_CACHE" }}--pull{{ else }}--progress=auto{{ end }}'
@@ -84,14 +76,12 @@ dockers:
     dockerfile: *controller_dockerfile
     goos: linux
     goarch: amd64
-    extra_files:
-      - _output/rust/amd64/librust_module.so
     build_flag_templates:
       - "--platform=linux/amd64"
       - "--build-arg=GOARCH=amd64"
       - "--build-arg=ENVOY_IMAGE={{ .Env.ENVOY_IMAGE }}"
       - "--build-arg=BASE_IMAGE={{ .Env.DISTROLESS_BASE_IMAGE }}"
-      - "--build-arg=RUST_MODULE_DIR=_output/rust/amd64"
+      - "--build-context=rust-module={{ .Env.RELEASE_ENVOY_MODULE_DIR }}/amd64"
       - "--cache-from=type=registry,ref={{ .Env.IMAGE_REGISTRY }}/kgateway-cache:amd64"
       - "--cache-to=type=registry,ref={{ .Env.IMAGE_REGISTRY }}/kgateway-cache:amd64,mode=max,ignore-error=true"
       - '{{ if isEnvSet "DOCKER_NO_CACHE" }}--pull{{ else }}--progress=auto{{ end }}'
@@ -132,14 +122,13 @@ dockers:
     goarch: arm64
     extra_files:
       - cmd/envoyinit/docker-entrypoint.sh
-      - _output/rust/arm64/librust_module.so
     build_flag_templates:
       - "--platform=linux/arm64"
       - "--build-arg=GOARCH=arm64"
       - "--build-arg=ENTRYPOINT_SCRIPT=/cmd/envoyinit/docker-entrypoint.sh"
       - "--build-arg=ENVOY_IMAGE={{ .Env.ENVOY_IMAGE }}"
       - "--build-arg=BASE_IMAGE={{ .Env.DISTROLESS_BASE_IMAGE }}"
-      - "--build-arg=RUST_MODULE_DIR=_output/rust/arm64"
+      - "--build-context=rust-module={{ .Env.RELEASE_ENVOY_MODULE_DIR }}/arm64"
       - "--cache-from=type=registry,ref={{ .Env.IMAGE_REGISTRY }}/envoy-wrapper-cache:arm64"
       - "--cache-to=type=registry,ref={{ .Env.IMAGE_REGISTRY }}/envoy-wrapper-cache:arm64,mode=max,ignore-error=true"
       - '{{ if isEnvSet "DOCKER_NO_CACHE" }}--pull{{ else }}--progress=auto{{ end }}'
@@ -152,14 +141,13 @@ dockers:
     goarch: amd64
     extra_files:
       - cmd/envoyinit/docker-entrypoint.sh
-      - _output/rust/amd64/librust_module.so
     build_flag_templates:
       - "--platform=linux/amd64"
       - "--build-arg=GOARCH=amd64"
       - "--build-arg=ENTRYPOINT_SCRIPT=/cmd/envoyinit/docker-entrypoint.sh"
       - "--build-arg=ENVOY_IMAGE={{ .Env.ENVOY_IMAGE }}"
       - "--build-arg=BASE_IMAGE={{ .Env.DISTROLESS_BASE_IMAGE }}"
-      - "--build-arg=RUST_MODULE_DIR=_output/rust/amd64"
+      - "--build-context=rust-module={{ .Env.RELEASE_ENVOY_MODULE_DIR }}/amd64"
       - "--cache-from=type=registry,ref={{ .Env.IMAGE_REGISTRY }}/envoy-wrapper-cache:amd64"
       - "--cache-to=type=registry,ref={{ .Env.IMAGE_REGISTRY }}/envoy-wrapper-cache:amd64,mode=max,ignore-error=true"
       - '{{ if isEnvSet "DOCKER_NO_CACHE" }}--pull{{ else }}--progress=auto{{ end }}'
