@@ -83,3 +83,31 @@ func TestSecretTLSValidationFollowsSecretUpdates(t *testing.T) {
 	}, 10*time.Second, 10*time.Millisecond, "the update should reach the collection")
 	assert.NoError(t, getSecret().ValidateTLS(), "the fixed Secret should be validated again")
 }
+
+// TestOAuth2HMACSecretVisibleOutsideDiscoveryNamespaces checks that the controller can read its OAuth2 HMAC
+// Secret even when discoveryNamespaceSelectors does not select the controller's namespace.
+func TestOAuth2HMACSecretVisibleOutsideDiscoveryNamespaces(t *testing.T) {
+	ctx := t.Context()
+	ref := wellknown.OAuth2HMACSecret
+
+	fakeClient := apifake.NewClient(t,
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ref.Namespace}},
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "apps", Labels: map[string]string{"kgateway-discovery": "enabled"}}},
+		&corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: ref.Name, Namespace: ref.Namespace},
+			Data:       map[string][]byte{wellknown.OAuth2HMACSecretKey: []byte("key")},
+		},
+	)
+	commoncol, err := collections.NewCommonCollections(
+		ctx, krtutil.NewKrtOptions(ctx.Done(), nil), fakeClient, wellknown.DefaultGatewayControllerName,
+		apisettings.Settings{DiscoveryNamespaceSelectors: `[{"matchLabels":{"kgateway-discovery":"enabled"}}]`},
+	)
+	require.NoError(t, err)
+	fakeClient.RunAndWait(ctx.Done())
+	require.Eventually(t, commoncol.Secrets.HasSynced, 10*time.Second, 10*time.Millisecond, "secrets should sync")
+
+	require.Eventually(t, func() bool {
+		secret, err := commoncol.Secrets.GetSecretWithoutRefGrant(krt.TestingDummyContext{}, ref.Name, ref.Namespace)
+		return err == nil && secret != nil
+	}, 3*time.Second, 10*time.Millisecond, "the OAuth2 HMAC Secret should be visible regardless of discovery namespace selectors")
+}

@@ -21,6 +21,7 @@ import (
 	"github.com/kgateway-dev/kgateway/v2/pkg/apiclient"
 	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/wellknown"
 	"github.com/kgateway-dev/kgateway/v2/pkg/logging"
+	"github.com/kgateway-dev/kgateway/v2/pkg/pluginsdk/collections"
 	"github.com/kgateway-dev/kgateway/v2/pkg/utils/kubeutils"
 )
 
@@ -44,7 +45,7 @@ func NewController(
 ) *controller {
 	c := &controller{
 		secretClient: kclient.NewFiltered[*corev1.Secret](client, kclient.Filter{
-			ObjectFilter:  client.ObjectFilter(),
+			ObjectFilter:  collections.WithOAuth2HMACSecret(client.ObjectFilter()),
 			FieldSelector: "metadata.name=" + wellknown.OAuth2HMACSecret.Name,
 			Namespace:     wellknown.OAuth2HMACSecret.Namespace,
 		}),

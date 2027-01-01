@@ -158,7 +158,7 @@ func NewCommonCollections(
 		client,
 		kclient.Filter{
 			FieldSelector: apiclient.SecretsFieldSelector,
-			ObjectFilter:  client.ObjectFilter(),
+			ObjectFilter:  WithOAuth2HMACSecret(client.ObjectFilter()),
 		},
 	)
 	k8sSecretsRaw := krt.WrapClient(secretClient, krt.WithStop(krtOptions.Stop), krt.WithName("Secrets") /* no debug here - we don't want raw secrets printed*/)

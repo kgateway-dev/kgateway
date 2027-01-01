@@ -29,6 +29,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+
+	"github.com/kgateway-dev/kgateway/v2/pkg/kgateway/wellknown"
 )
 
 type discoveryNamespacesFilter struct {
@@ -207,4 +209,29 @@ func (d *discoveryNamespacesFilter) isSelectedLocked(labels labels.Set) bool {
 	}
 
 	return false
+}
+
+// oauth2HMACSecretFilter wraps a DynamicObjectFilter so that the controller's own OAuth2 HMAC Secret is
+// always selected, even if discovery namespace selectors do not select the controller's namespace.
+type oauth2HMACSecretFilter struct {
+	kubetypes.DynamicObjectFilter
+}
+
+func (f oauth2HMACSecretFilter) Filter(obj any) bool {
+	if o := controllers.ExtractObject(obj); o != nil {
+		if _, ok := o.(*corev1.Secret); ok &&
+			o.GetNamespace() == wellknown.OAuth2HMACSecret.Namespace &&
+			o.GetName() == wellknown.OAuth2HMACSecret.Name {
+			return true
+		}
+	}
+	return f.DynamicObjectFilter.Filter(obj)
+}
+
+// WithOAuth2HMACSecret returns a filter that additionally always selects the OAuth2 HMAC Secret.
+func WithOAuth2HMACSecret(f kubetypes.DynamicObjectFilter) kubetypes.DynamicObjectFilter {
+	if f == nil {
+		return nil
+	}
+	return oauth2HMACSecretFilter{f}
 }
