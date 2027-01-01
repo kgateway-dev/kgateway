@@ -47,7 +47,7 @@ type TrafficPolicyList struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.httpUpgrade) || ((!has(self.targetRefs) || self.targetRefs.all(r, r.kind == 'Gateway' || r.kind == 'HTTPRoute' || r.kind.endsWith('ListenerSet'))) && (!has(self.targetSelectors) || self.targetSelectors.all(r, r.kind == 'Gateway' || r.kind == 'HTTPRoute' || r.kind.endsWith('ListenerSet'))))",message="httpUpgrade can only be used when targeting Gateway, HTTPRoute, or ListenerSet resources"
 // +kubebuilder:validation:XValidation:rule="!has(self.httpUpgrade) || self.httpUpgrade.all(x, self.httpUpgrade.exists_one(y, y.type.lowerAscii() == x.type.lowerAscii()))",message="httpUpgrade types must be unique ignoring ASCII case"
 // +kubebuilder:validation:XValidation:rule="!(has(self.retry) && has(self.retry.perTryTimeout) && has(self.timeouts) && has(self.timeouts.request) && duration(self.timeouts.request) != duration('0s') && duration(self.retry.perTryTimeout) > duration(self.timeouts.request))",message="retry.perTryTimeout cannot be longer than timeouts.request unless timeouts.request is 0s"
-// +kubebuilder:validation:XValidation:rule="!has(self.buffer) || has(self.buffer.disable) || !has(self.httpUpgrade) || self.httpUpgrade.size() == 0",message="buffer cannot be used together with httpUpgrade unless buffering is disabled"
+// +kubebuilder:validation:XValidation:rule="!has(self.buffer) || has(self.buffer.disable) || !has(self.httpUpgrade) || self.httpUpgrade.all(u, has(u.disable))",message="buffer cannot be used together with an enabled httpUpgrade unless buffering is disabled"
 type TrafficPolicySpec struct {
 	// TargetRefs specifies the target resources by reference to attach the policy to.
 	// +optional
@@ -286,6 +286,7 @@ type RequestMirrorPolicy struct {
 
 // ProtocolUpgradeConfig specifies configuration for an HTTP protocol upgrade.
 // +kubebuilder:validation:XValidation:rule="!has(self.connect) || self.type.lowerAscii() == 'connect'",message="connect configuration is only allowed when type is CONNECT"
+// +kubebuilder:validation:XValidation:rule="!(has(self.disable) && has(self.connect))",message="connect cannot be set when disable is set"
 type ProtocolUpgradeConfig struct {
 	// Type is the case-insensitive protocol upgrade token, such as "websocket",
 	// "CONNECT", or "spdy/3.1". Do not configure the same token more than once,
@@ -299,6 +300,15 @@ type ProtocolUpgradeConfig struct {
 	// is "CONNECT".
 	// +optional
 	Connect *ConnectConfig `json:"connect,omitempty"`
+
+	// Disable turns this upgrade type off for the targeted routes, even when
+	// it is enabled for the whole listener by a ListenerPolicy
+	// upgradeConfig.enabledUpgrades entry or by a broader TrafficPolicy.
+	// Requests on these routes that ask for this upgrade are rejected with
+	// HTTP 403. Requests without an upgrade are not affected. A disabled
+	// upgrade does not conflict with buffer.
+	// +optional
+	Disable *shared.PolicyDisable `json:"disable,omitempty"`
 }
 
 // ConnectConfig specifies how CONNECT requests are forwarded upstream.

@@ -8,6 +8,7 @@ import (
 
 	envoyroutev3 "github.com/envoyproxy/go-control-plane/envoy/config/route/v3"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/kgateway-dev/kgateway/v2/api/v1alpha1/kgateway"
 )
@@ -47,7 +48,8 @@ func constructHTTPUpgrade(spec kgateway.TrafficPolicySpec, out *trafficPolicySpe
 	if len(spec.HTTPUpgrade) == 0 {
 		return nil
 	}
-	if spec.Buffer != nil && spec.Buffer.Disable == nil {
+	if spec.Buffer != nil && spec.Buffer.Disable == nil &&
+		slices.ContainsFunc(spec.HTTPUpgrade, func(u kgateway.ProtocolUpgradeConfig) bool { return u.Disable == nil }) {
 		return errors.New("buffer cannot be used together with httpUpgrade")
 	}
 
@@ -61,6 +63,11 @@ func constructHTTPUpgrade(spec kgateway.TrafficPolicySpec, out *trafficPolicySpe
 		seen[canonicalType] = struct{}{}
 
 		config := &envoyroutev3.RouteAction_UpgradeConfig{UpgradeType: upgrade.Type}
+		if upgrade.Disable != nil {
+			config.Enabled = wrapperspb.Bool(false)
+			configs = append(configs, config)
+			continue
+		}
 		if upgrade.Connect != nil && upgrade.Connect.Terminate != nil && *upgrade.Connect.Terminate {
 			config.ConnectConfig = &envoyroutev3.RouteAction_UpgradeConfig_ConnectConfig{}
 		}
@@ -69,6 +76,17 @@ func constructHTTPUpgrade(spec kgateway.TrafficPolicySpec, out *trafficPolicySpe
 
 	out.httpUpgrade = &httpUpgradeIR{configs: configs}
 	return nil
+}
+
+// enablesAny reports whether the IR enables at least one upgrade type. An IR
+// that only disables upgrades does not conflict with request buffering.
+func (h *httpUpgradeIR) enablesAny() bool {
+	if h == nil {
+		return false
+	}
+	return slices.ContainsFunc(h.configs, func(c *envoyroutev3.RouteAction_UpgradeConfig) bool {
+		return c.GetEnabled() == nil || c.GetEnabled().GetValue()
+	})
 }
 
 func applyHTTPUpgrade(upgrade *httpUpgradeIR, action *envoyroutev3.RouteAction) {

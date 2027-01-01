@@ -153,9 +153,9 @@ func MergeTrafficPolicies(
 	// p1 so their mutual exclusion can be resolved once, after all field merges.
 	// MergePolicies folds valid policies from left to right, and the resolver
 	// restores the invariant after every fold: a merged policy never contains
-	// both an enabled buffer and an HTTP upgrade.
+	// both an enabled buffer and an enabled HTTP upgrade.
 	p1HadBuffer := bufferEnabled(p1.spec.buffer)
-	p1HadHTTPUpgrade := p1.spec.httpUpgrade != nil
+	p1HadHTTPUpgrade := p1.spec.httpUpgrade.enablesAny()
 
 	mergeFuncs := []func(*TrafficPolicy, *TrafficPolicy, *ir.AttachedPolicyRef, ir.MergeOrigins, policy.MergeOptions, ir.MergeOrigins, TrafficPolicyMergeOpts){
 		mergeExtProc,
@@ -732,7 +732,7 @@ func resolveBufferHTTPUpgradeConflict(
 	mergeOrigins ir.MergeOrigins,
 	p1HadBuffer, p1HadHTTPUpgrade bool,
 ) {
-	if !bufferEnabled(p1.spec.buffer) || p1.spec.httpUpgrade == nil {
+	if !bufferEnabled(p1.spec.buffer) || !p1.spec.httpUpgrade.enablesAny() {
 		return
 	}
 
@@ -751,7 +751,7 @@ func resolveBufferHTTPUpgradeConflict(
 		case bufferEnabled(p2.spec.buffer):
 			p1.spec.httpUpgrade = nil
 			delete(mergeOrigins, "httpUpgrade")
-		case p2.spec.httpUpgrade != nil:
+		case p2.spec.httpUpgrade.enablesAny():
 			p1.spec.buffer = nil
 			delete(mergeOrigins, "buffer")
 		}
