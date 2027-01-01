@@ -1,6 +1,7 @@
 package destrule
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 
@@ -130,31 +131,45 @@ func newDestruleIndex(destRuleCollection krt.Collection[DestinationRuleWrapper])
 	return idx
 }
 
+// FetchDestRulesFor returns the DestinationRule that applies to a client in
+// proxyNs with podLabels for hostname, or nil if there is none. Among the rules
+// visible to the client, one defined in the client's own namespace takes
+// precedence over one defined elsewhere, whatever its exportTo. Remaining ties
+// go to the oldest rule, then to the lowest namespace and name.
 func (d *DestinationRuleIndex) FetchDestRulesFor(kctx krt.HandlerContext, proxyNs string, hostname string, podLabels map[string]string) *DestinationRuleWrapper {
 	if hostname == "" {
 		return nil
 	}
 
-	key := NsWithHostname{
-		Ns:       exportAllNs,
-		Hostname: hostname,
-	}
-	destrules := krt.Fetch(kctx, d.Destrules, krt.FilterIndex(d.ByHostname, key), krt.FilterSelects(podLabels))
-	if len(destrules) == 0 {
+	// Always fetch both keys, even when the first one matches. Each fetch
+	// registers the KRT dependency that reruns the client when a rule is added
+	// under that key, so skipping one leaves the client on a stale rule.
+	var destrules []DestinationRuleWrapper
+	for _, ns := range []string{proxyNs, exportAllNs} {
 		key := NsWithHostname{
-			Ns:       proxyNs,
+			Ns:       ns,
 			Hostname: hostname,
 		}
-		destrules = krt.Fetch(kctx, d.Destrules, krt.FilterIndex(d.ByHostname, key), krt.FilterSelects(podLabels))
+		destrules = append(destrules, krt.Fetch(kctx, d.Destrules, krt.FilterIndex(d.ByHostname, key), krt.FilterSelects(podLabels))...)
 	}
 	if len(destrules) == 0 {
 		return nil
 	}
-	// use oldest. TODO -  we need to merge them.
-	oldestDestRule := slices.MinFunc(destrules, func(i DestinationRuleWrapper, j DestinationRuleWrapper) int {
-		return i.CreationTimestamp.Time.Compare(j.CreationTimestamp.Time)
+	// TODO - we need to merge them.
+	selected := slices.MinFunc(destrules, func(i, j DestinationRuleWrapper) int {
+		if iLocal, jLocal := i.Namespace == proxyNs, j.Namespace == proxyNs; iLocal != jLocal {
+			if iLocal {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Or(
+			i.CreationTimestamp.Time.Compare(j.CreationTimestamp.Time),
+			cmp.Compare(i.Namespace, j.Namespace),
+			cmp.Compare(i.Name, j.Name),
+		)
 	})
-	return &oldestDestRule
+	return &selected
 }
 
 func getLocalityLbSetting(trafficPolicy *v1alpha3.TrafficPolicy) *v1alpha3.LocalityLoadBalancerSetting {
