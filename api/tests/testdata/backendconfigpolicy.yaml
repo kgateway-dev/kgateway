@@ -515,3 +515,35 @@ spec:
     ringHash:
       minimumRingSize: 16
       maximumRingSize: 16
+---
+# BackendConfigPolicy: tcpKeepalive durations must be whole seconds
+_errs:
+- 'spec.tcpKeepalive.keepAliveTime: Invalid value: "1500ms": invalid duration value: only whole seconds are supported'
+- 'spec.tcpKeepalive.keepAliveInterval: Invalid value: "1m30s500ms": invalid duration value: only whole seconds are supported'
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: backend-config-tcp-keepalive-subsecond
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: test-service
+  tcpKeepalive:
+    keepAliveTime: 1500ms
+    keepAliveInterval: 1m30s500ms
+---
+# BackendConfigPolicy: tcpKeepalive accepts whole-second durations
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: BackendConfigPolicy
+metadata:
+  name: backend-config-tcp-keepalive-whole-seconds
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: test-service
+  tcpKeepalive:
+    keepAliveProbes: 3
+    keepAliveTime: 1h30m
+    keepAliveInterval: 1m30s
